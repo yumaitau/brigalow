@@ -70,17 +70,48 @@ impl Tenant {
         Ok(key)
     }
 
-    pub async fn credential(&self, hash: &str, kind: &str) -> Result<Option<Credential>, Error> {
+    /// An API token that works.
+    pub async fn token(&self, hash: &str) -> Result<Option<Credential>, Error> {
+        self.credential(hash, "api", None, false).await
+    }
+    /// A browser's session that works. With `idle`, it has to have been used in that many seconds. `active` means
+    /// that a person is using it now, and not only a page that refreshes itself.
+    pub async fn session(
+        &self,
+        hash: &str,
+        idle: Option<i64>,
+        active: bool,
+    ) -> Result<Option<Credential>, Error> {
+        self.credential(hash, "session", idle, active).await
+    }
+    /// Whether this session would still work if somebody had been using it.
+    pub async fn locked(&self, hash: &str, idle: i64) -> Result<bool, Error> {
+        Ok(self.session(hash, None, false).await?.is_some()
+            && self.session(hash, Some(idle), false).await?.is_none())
+    }
+    async fn credential(
+        &self,
+        hash: &str,
+        kind: &str,
+        idle: Option<i64>,
+        active: bool,
+    ) -> Result<Option<Credential>, Error> {
         let mut tx = self.begin().await?;
         type Row = (Uuid, Json<Principal>, Option<String>, i64, i64);
         let row: Option<Row> = sqlx::query_as(concat!("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint,coalesce(floor(extract(epoch FROM made_at))::bigint,0) FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()
              AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked AND a.actor IN (principal->>'actor', principal->>'credential_owner'))
+             AND ($4::bigint IS NULL OR coalesce(active_at,made_at,'-infinity')>clock_timestamp()-make_interval(secs=>$4::double precision))
              AND NOT (kind='api' AND ", maker_left!(), ")"))
-            .bind(self.org_id).bind(hash).bind(kind).fetch_optional(&mut *tx).await?;
+            .bind(self.org_id).bind(hash).bind(kind).bind(idle).fetch_optional(&mut *tx).await?;
         // A busy token would otherwise write something for every request.
         if let Some((id, ..)) = row.as_ref().filter(|_| kind == "api") {
             sqlx::query("UPDATE brigalow.credentials SET used_at=clock_timestamp() WHERE org_id=$1 AND id=$2
                          AND (used_at IS NULL OR used_at<clock_timestamp()-interval '1 hour')")
+                .bind(self.org_id).bind(id).execute(&mut *tx).await?;
+        }
+        if let Some((id, ..)) = row.as_ref().filter(|_| active) {
+            sqlx::query("UPDATE brigalow.credentials SET active_at=clock_timestamp() WHERE org_id=$1 AND id=$2
+                         AND (active_at IS NULL OR active_at<clock_timestamp()-interval '30 seconds')")
                 .bind(self.org_id).bind(id).execute(&mut *tx).await?;
         }
         tx.commit().await?;

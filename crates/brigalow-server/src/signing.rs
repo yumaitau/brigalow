@@ -524,7 +524,8 @@ pub(crate) async fn prepare(
     lab: bool,
 ) -> std::result::Result<SignRequest, brigalow_store::Error> {
     let (state, by) = (state.clone(), by.clone());
-    let work = tokio::spawn(async move {
+    let address = brigalow_store::address();
+    let work = tokio::spawn(brigalow_store::coming_from(address, async move {
         let (tenant, id) = (state.store.tenant(by.org_id), input.request_id);
         let saving = tenant.prepare_sign(&by, project, input, lab);
         let prepared = within(PATIENCE, saving).await;
@@ -538,7 +539,7 @@ pub(crate) async fn prepare(
             Err(_) => {}
         }
         prepared
-    });
+    }));
     work.await.unwrap_or(Err(brigalow_store::Error::Database))
 }
 /// What other systems hear about a request that was just saved. The signing queue tells them how any others end.

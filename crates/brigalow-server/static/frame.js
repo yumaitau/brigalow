@@ -18,3 +18,26 @@ addEventListener("keydown", (event) => {
 addEventListener("click", (event) => {
   for (const filter of open()) if (!filter.contains(event.target)) filter.open = false;
 });
+// A page that nobody is using locks. The server decides, and this hides what's on the screen. While somebody is reading, it
+// tells the server now and then, because reading sends nothing by itself. Another tab may still be in use, so it asks first.
+const app = document.querySelector("[data-lock]");
+if (app) {
+  const limit = app.dataset.lock * 1000;
+  let used = Date.now();
+  let told = used;
+  const ask = (headers) => fetch(app.dataset.active, { headers });
+  const hide = () => location.replace(location.pathname + location.search);
+  const using = () => {
+    used = Date.now();
+    if (used - told < limit / 5) return;
+    told = used;
+    ask({}).then((answer) => answer.status === 401 && hide(), () => {});
+  };
+  for (const kind of ["pointerdown", "pointermove", "keydown", "wheel", "scroll", "touchmove"]) {
+    addEventListener(kind, using, { passive: true, capture: true });
+  }
+  setInterval(() => {
+    if (Date.now() - used < limit) return;
+    ask({ "HX-Request": "true" }).then((answer) => answer.status === 401 && hide(), hide);
+  }, 10000);
+}

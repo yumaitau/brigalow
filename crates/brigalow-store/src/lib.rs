@@ -237,6 +237,21 @@ impl Store {
     }
 }
 
+tokio::task_local! {
+    static ADDRESS: Option<std::net::IpAddr>;
+}
+/// Runs `work` for a request from this network address. What it writes in the audit log says so. Work that Brigalow does
+/// by itself has no address.
+pub async fn coming_from<T>(
+    address: Option<std::net::IpAddr>,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    ADDRESS.scope(address, work).await
+}
+/// The address of the request that this is for, to hand on to a task that outlives it.
+pub fn address() -> Option<std::net::IpAddr> {
+    ADDRESS.try_with(|a| *a).ok().flatten()
+}
 impl Tenant {
     /// The organisation everything here is limited to.
     pub fn org(&self) -> Uuid {
@@ -330,8 +345,11 @@ impl Tenant {
         actor: &str,
         action: &str,
         subject: &str,
-        details: serde_json::Value,
+        mut details: serde_json::Value,
     ) -> Result<Entry, Error> {
+        if let (Some(address), Some(details)) = (address(), details.as_object_mut()) {
+            details.insert("network_address".into(), address.to_string().into());
+        }
         let head: Option<(i64, String)> = sqlx::query_as("SELECT seq, entry->>'entry_hash' FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 1")
             .bind(self.org_id).fetch_optional(&mut **tx).await?;
         let (seq, prev) = match head {

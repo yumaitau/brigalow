@@ -340,6 +340,18 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "credential.revoked" => said("ended a sign-in or API token"),
         "access.refused" if d["reason"] == "blocked" => said("tried to sign in, but is blocked"),
         "access.refused" => said("signed in but has no access yet"),
+        "access.denied" => (
+            "was refused something their role doesn\u{2019}t allow".into(),
+            format!("{} {}", text("method"), entry.subject),
+        ),
+        "access.denials_suppressed" => said("refused more actions this hour than it writes down"),
+        "access.sign_in_failed" => (
+            "couldn\u{2019}t finish a sign-in".into(),
+            format!("Through {}", entry.subject),
+        ),
+        "access.sign_ins_suppressed" => {
+            said("had more failed sign-ins this hour than it writes down")
+        }
         "pipeline.refused" => ("tried to use Brigalow, but was refused".into(), refused(d)),
         "pipeline.refusals_suppressed" => (
             "stopped recording refused pipelines for up to an hour".into(),
@@ -821,7 +833,7 @@ pub async fn export(
         .await?;
     let last = tenant.last_entry().await?;
     let start = match query.format {
-        Format::Csv => "Entry,Time (UTC),Who,Login or ID,What,File,Details\r\n",
+        Format::Csv => "Entry,Time (UTC),Who,Login or ID,What,File,Details,Network address\r\n",
         Format::Jsonl => "",
     };
     let first = futures_util::stream::once(async move {
@@ -868,6 +880,11 @@ pub async fn export(
                             cell(&line.what),
                             cell(&line.file.map(|(name, _)| name).unwrap_or_default()),
                             cell(&line.more),
+                            cell(
+                                entry.details["network_address"]
+                                    .as_str()
+                                    .unwrap_or_default(),
+                            ),
                         ];
                         out += &cells.join(",");
                         out += "\r\n";

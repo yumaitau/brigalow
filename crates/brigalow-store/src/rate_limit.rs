@@ -4,34 +4,50 @@ use crate::{Error, Tenant};
 pub const REFUSALS_PER_HOUR: u32 = 50;
 const HOUR: u32 = 3600;
 impl Tenant {
-    /// Whether to record this refusal: once an hour for each `key`, and only so many in all.
+    /// Whether to record this refused pipeline: once an hour for each `key`, and only so many in all.
     pub async fn take_refusal_slot(&self, key: &str, actor: &str) -> Result<bool, Error> {
+        let spent = ("pipeline.refusals_suppressed", "refusal-audit-budget");
+        self.take_one_of_few("refusal", key, actor, spent).await
+    }
+    /// The same for something a person's role doesn't allow. It has its own limit, so neither can hide the other.
+    pub async fn take_denial_slot(&self, key: &str, actor: &str) -> Result<bool, Error> {
+        let spent = ("access.denials_suppressed", "denial-audit-budget");
+        self.take_one_of_few("denial", key, actor, spent).await
+    }
+    /// And for a sign-in that didn't finish. Anyone who can reach the site can cause those.
+    pub async fn take_sign_in_slot(&self, key: &str) -> Result<bool, Error> {
+        let spent = ("access.sign_ins_suppressed", "sign-in-audit-budget");
+        self.take_one_of_few("sign-in", key, "system", spent).await
+    }
+    async fn take_one_of_few(
+        &self,
+        kind: &str,
+        key: &str,
+        actor: &str,
+        spent: (&str, &str),
+    ) -> Result<bool, Error> {
         if key.is_empty() {
             return Err(Error::Invalid);
         }
+        let all = format!("{kind}s");
         // Looked at first, so strangers can't fill this table either.
         let mut tx = self.begin().await?;
         let full: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM brigalow.rate_limits WHERE org_id=$1 AND credential='refusals'
+            "SELECT EXISTS (SELECT 1 FROM brigalow.rate_limits WHERE org_id=$1 AND credential=$3
              AND count>$2 AND resets_at>floor(extract(epoch FROM clock_timestamp()))::bigint)",
         )
         .bind(self.org_id)
         .bind(i64::from(REFUSALS_PER_HOUR))
+        .bind(&all)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(!full
             && self
-                .take_budget_slot(&format!("refused:{key}"), actor, 1, HOUR, None)
+                .take_budget_slot(&format!("{kind}:{key}"), actor, 1, HOUR, None)
                 .await?
             && self
-                .take_budget_slot(
-                    "refusals",
-                    "system",
-                    REFUSALS_PER_HOUR,
-                    HOUR,
-                    Some(("pipeline.refusals_suppressed", "refusal-audit-budget")),
-                )
+                .take_budget_slot(&all, "system", REFUSALS_PER_HOUR, HOUR, Some(spent))
                 .await?)
     }
     /// Database-clock fixed window anchored at first use; shared across server replicas.

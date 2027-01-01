@@ -329,6 +329,13 @@ class DeployHelpersTest(unittest.TestCase):
         again = deploy.finish_new_key(deploy.start_new_key(after, "script-signing-2028-02"))
         self.assertEqual(again["old_script_key_names"], ["script-signing", "script-signing-2027-02"])
 
+    def test_only_a_site_that_chose_the_session_rules_gets_them(self):
+        # Versions before 1.109 don't start with these, and going back to one uses the same settings.
+        self.assertEqual((deploy.session_rules({}), deploy.sign_out({}, "https://login.test")), ("", {}))
+        rules = tomllib.loads(deploy.session_rules({"lock_after": 15}))
+        self.assertEqual(rules, {"session": {"lock_after_minutes": 15}, "client_address": {"header": "x-forwarded-for", "proxies": 1}})
+        self.assertEqual(deploy.sign_out({"lock_after": 15}, "https://login.test"), {"logout_url": "https://login.test/oauth2/v2.0/logout"})
+
     def test_leaving_the_option_out_never_signs_more_without_review(self):
         self.assertEqual(deploy.choose_without_review({"org": "o"}, None), {"org": "o", "without_review": "plain"})
         for choice in deploy.WITHOUT_REVIEW:

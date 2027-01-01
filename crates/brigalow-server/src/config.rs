@@ -324,6 +324,8 @@ pub struct Config {
     pub siem: Vec<crate::feeds::Config>,
     pub threat_feeds: Vec<crate::threats::Config>,
     pub email: Vec<crate::mail::Config>,
+    pub session: crate::sessions::Config,
+    pub client_address: Option<crate::sessions::ClientAddress>,
     hsm_pin: Option<Secret>,
 }
 impl fmt::Debug for Config {
@@ -371,6 +373,8 @@ struct FileConfig {
     siem: Option<Vec<crate::feeds::Config>>,
     threat_feeds: Option<Vec<crate::threats::Config>>,
     email: Option<Vec<crate::mail::Config>>,
+    session: Option<crate::sessions::Config>,
+    client_address: Option<crate::sessions::ClientAddress>,
 }
 
 pub(crate) fn secret_file(path: &Path) -> Result<String, ConfigError> {
@@ -584,6 +588,8 @@ impl Config {
             siem: file.siem.unwrap_or_default(),
             threat_feeds: file.threat_feeds.unwrap_or_default(),
             email: file.email.unwrap_or_default(),
+            session: file.session.unwrap_or_default(),
+            client_address: file.client_address,
             mode,
             bind,
             db_host,

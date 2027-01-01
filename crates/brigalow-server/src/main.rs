@@ -118,6 +118,11 @@ async fn run() -> Result<(), &'static str> {
         )?;
         portal.threats = brigalow_server::threats::build(&portal_config.threat_feeds)?;
         portal.mail = brigalow_server::mail::build(&portal_config.email, site.as_deref())?;
+        portal.lock = portal_config.session.lock()?;
+        portal.address = portal_config.client_address.clone();
+        if portal.address.as_ref().is_some_and(|a| !a.valid()) {
+            return Err("client_address needs the name of a header, and from 1 to 5 proxies");
+        }
         Ok::<_, &'static str>(portal)
     })
     .await

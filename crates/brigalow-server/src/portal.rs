@@ -99,6 +99,9 @@ pub struct Portal {
     pub feeds: Vec<Arc<crate::feeds::Feed>>,
     pub threats: Vec<Arc<crate::threats::Feed>>,
     pub mail: Vec<Arc<crate::mail::Mailer>>,
+    /// How many seconds a session can go unused before it locks.
+    pub lock: Option<i64>,
+    pub address: Option<crate::sessions::ClientAddress>,
 }
 impl Portal {
     pub fn new(
@@ -153,6 +156,8 @@ impl Portal {
             feeds: crate::feeds::build(feeds)?,
             threats: vec![],
             mail: vec![],
+            lock: None,
+            address: None,
         })
     }
 }

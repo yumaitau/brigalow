@@ -65,6 +65,7 @@ const REASON: &str = "This removes the profiles of service accounts too.\nSkip a
 /// Alex reviews. Sam writes scripts. The guides in the README follow the same two people.
 fn shell(at: &'static str) -> Shell {
     Shell {
+        lock: Some(crate::sessions::LONGEST),
         at,
         org: Uuid::from_u128(1),
         org_name: "Department of Examples".into(),

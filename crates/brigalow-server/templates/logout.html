@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="0;url={{ url }}">{% endblock %}
+{% block title %}Signing you out · Brigalow{% endblock %}
+{% block content %}
+<section class="panel">
+<div class="panel-header"><h1>You’re signed out of Brigalow</h1><p>Your organisation’s sign-in is next, so that nobody else can use this browser as you. Other sites that use the same sign-in may sign you out too.</p></div>
+<div class="panel-body"><p>If nothing happens, choose Continue.</p><p class="actions"><a data-slot="button" data-variant="solid" href="{{ url }}">Continue</a></p></div>
+</section>
+{% endblock %}

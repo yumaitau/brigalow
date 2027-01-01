@@ -1,5 +1,5 @@
 /// The version, as people know it. The documents and the tag have the same number.
-pub const VERSION: &str = "1.108";
+pub const VERSION: &str = "1.109";
 pub mod again;
 pub mod approvals;
 pub mod auth;
@@ -27,6 +27,7 @@ mod register;
 pub mod retention;
 pub mod scanner;
 pub mod secret;
+pub mod sessions;
 pub mod settings;
 mod siem;
 pub mod signing;
@@ -213,12 +214,17 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/projects", post(web::project_form))
         .route("/orgs/{org}/projects/{id}", get(web::project_page))
         .route("/orgs/{org}/logout", post(web::logout))
+        .route("/orgs/{org}/active", get(sessions::active))
         .layer(DefaultBodyLimit::max(65536))
         .merge(intake::routes())
         .merge(folders::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             confirm::first,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            sessions::watch,
         ))
         .layer(middleware::from_fn(web::security))
         .with_state(state)

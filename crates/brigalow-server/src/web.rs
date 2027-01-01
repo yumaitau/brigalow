@@ -108,8 +108,16 @@ pub(crate) struct ErrorTemplate {
     pub actions: Vec<(String, &'static str)>,
     pub support: Option<Arc<Support>>,
 }
+/// Brigalow's own session has ended. This goes on to end the one with the sign-in service.
+#[derive(Template)]
+#[template(path = "logout.html")]
+pub(crate) struct LogoutTemplate {
+    pub url: String,
+}
 /// The frame around every signed-in page.
 pub(crate) struct Shell {
+    /// How many seconds somebody can leave a page before it locks.
+    pub lock: Option<i64>,
     pub at: &'static str,
     pub org: Uuid,
     pub org_name: String,
@@ -222,6 +230,7 @@ impl Shell {
         Ok((
             Self {
                 at,
+                lock: state.portal.lock,
                 org,
                 org_name: tenant.organisation_name().await?.unwrap_or_default(),
                 name: tenant
@@ -326,7 +335,7 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
         ),
         StatusCode::UNAUTHORIZED => (
             "You\u{2019}re signed out",
-            "Sign in to continue.",
+            "That happens after a while, or sooner when nobody is using the page. Sign in to continue.",
         ),
         StatusCode::FORBIDDEN => (
             "You can\u{2019}t do that",
@@ -576,6 +585,47 @@ pub(crate) async fn session(
     crate::rate_limit::check(state, &credential.principal, &credential.id.to_string()).await?;
     Ok(credential)
 }
+/// Who sent a request that was refused, if Brigalow knows. It doesn't count as using a session.
+pub(crate) async fn whoever(
+    state: &AppState,
+    headers: &HeaderMap,
+    org: Uuid,
+) -> std::result::Result<Option<String>, brigalow_store::Error> {
+    let tenant = state.store.tenant(org);
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    let found = match bearer {
+        Some(bearer) => {
+            let ours = bearer.strip_prefix("Bearer brg_");
+            let Some((_, secret)) = ours.and_then(|t| t.split_once('.')) else {
+                return Ok(None);
+            };
+            tenant.token(&auth::hash(secret)).await?
+        }
+        None => {
+            let held = cookie(headers, "__Host-brigalow");
+            let Some((_, secret)) = held.as_deref().and_then(|c| c.split_once('.')) else {
+                return Ok(None);
+            };
+            let hash = auth::hash(secret);
+            tenant.session(&hash, state.portal.lock, false).await?
+        }
+    };
+    Ok(found.map(|c| c.principal.actor))
+}
+/// Whether this browser has a session that locked because nobody used it.
+async fn locked(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<bool> {
+    let held = cookie(headers, "__Host-brigalow");
+    let secret = held.as_deref().and_then(|c| c.split_once('.'));
+    Ok(match (state.portal.lock, secret) {
+        (Some(idle), Some((_, secret))) => {
+            let hash = auth::hash(secret);
+            state.store.tenant(org).locked(&hash, idle).await?
+        }
+        _ => false,
+    })
+}
 async fn find_session(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<Credential> {
     let value = cookie(headers, "__Host-brigalow").ok_or(WebError(StatusCode::UNAUTHORIZED))?;
     let (given, token) = value
@@ -590,7 +640,11 @@ async fn find_session(state: &AppState, headers: &HeaderMap, org: Uuid) -> Resul
     state
         .store
         .tenant(org)
-        .credential(&auth::hash(token), "session")
+        .session(
+            &auth::hash(token),
+            state.portal.lock,
+            crate::sessions::in_use(headers),
+        )
         .await?
         .ok_or(WebError(StatusCode::UNAUTHORIZED))
 }
@@ -633,7 +687,7 @@ async fn identify(
             let credential = state
                 .store
                 .tenant(org)
-                .credential(&auth::hash(secret), "api")
+                .token(&auth::hash(secret))
                 .await?
                 .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
             crate::rate_limit::check(state, &credential.principal, &credential.id.to_string())
@@ -976,10 +1030,13 @@ pub async fn login(
     State(state): State<AppState>,
     Path((org, provider)): Path<(Uuid, String)>,
     Query(query): Query<LoginQuery>,
+    headers: HeaderMap,
 ) -> Result<Response> {
     let next = query.next.as_deref().and_then(|n| return_path(org, n));
+    // The sign-in service may still know this browser. After a lock, that isn't enough to let somebody in.
+    let fresh = locked(&state, &headers, org).await?;
     let login = identity(&state)?
-        .login(org, &provider, next, query.choose)
+        .login(org, &provider, next, query.choose, fresh)
         .await?;
     let mut response = Redirect::to(&login.url).into_response();
     response
@@ -1179,7 +1236,10 @@ pub async fn complete(
         Err(_) if session(&state, &headers, org).await.is_ok() => {
             return Ok(Redirect::to(&home).into_response())
         }
-        Err(refused) => return Err(refused.into()),
+        Err(refused) => {
+            crate::sessions::sign_in_failed(&state, org, &provider).await;
+            return Err(refused.into());
+        }
     };
     if let Some(kept) = resume
         .as_ref()
@@ -1340,7 +1400,14 @@ pub async fn logout(
         .tenant(org)
         .revoke_credential(credential.id, &credential.principal.actor)
         .await?;
-    let mut response = Redirect::to(&format!("/orgs/{org}/signed-out")).into_response();
+    // A form can't be sent on to another site, so this page goes there.
+    let mut response = match identity(&state)?.sign_out(org, &credential.principal.actor) {
+        Some(url) => {
+            let page = LogoutTemplate { url }.render();
+            Html(page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?).into_response()
+        }
+        None => Redirect::to(&format!("/orgs/{org}/signed-out")).into_response(),
+    };
     response.headers_mut().insert(
         header::SET_COOKIE,
         "__Host-brigalow=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"

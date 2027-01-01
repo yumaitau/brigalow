@@ -149,6 +149,7 @@ async fn fixture() -> Fixture {
                     client_id: client.into(),
                     authorization_url: format!("{issuer}/authorize"),
                     token_url: format!("{issuer}/token"),
+                    logout_url: None,
                     group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
                     subject_claim: auth::default_subject_claim(),
                     cli: None,
@@ -442,6 +443,7 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
                 scope: "openid profile".into(),
                 authorization_url: format!("{}/authorize", f.issuer),
                 token_url: format!("{}/token", f.issuer),
+                logout_url: None,
                 group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
                 subject_claim: subject.into(),
                 cli: cli.then(|| auth::CliConfig {
@@ -666,7 +668,11 @@ async fn at_id_01_pkce_nonce_groups_and_one_use_browser_bound_login() {
             401
         );
     }
-    let attempt = f.identity.login(org, "valid", None, false).await.unwrap();
+    let attempt = f
+        .identity
+        .login(org, "valid", None, false, false)
+        .await
+        .unwrap();
     let response = f.http.get(attempt.url).send().await.unwrap();
     let url = url::Url::parse(response.headers()["location"].to_str().unwrap()).unwrap();
     let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
@@ -690,7 +696,7 @@ async fn at_id_01_pkce_nonce_groups_and_one_use_browser_bound_login() {
     // Group mapping confers administration; it does not confer submitter/approver authority.
     // AT-ID-09. Nobody needs an account to start one, so however many there are, the next person still gets in.
     for _ in 0..1100 {
-        let started = f.identity.login(org, "valid", None, false).await;
+        let started = f.identity.login(org, "valid", None, false, false).await;
         assert!(started.is_ok());
     }
     let (cookie, csrf) = login(&f, org).await;

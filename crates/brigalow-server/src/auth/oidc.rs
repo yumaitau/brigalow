@@ -98,8 +98,30 @@ impl Identity {
         provider: &str,
         next: Option<String>,
         choose: bool,
+        fresh: bool,
     ) -> Result<Login, AuthError> {
-        self.start(org, provider, next, choose, None, None).await
+        let prompt = match (fresh, choose) {
+            (true, _) => Some("login"),
+            (_, true) => Some("select_account"),
+            _ => None,
+        };
+        self.start(org, provider, next, prompt, None, None).await
+    }
+    /// Where to send a browser so that the sign-in service forgets it too, if that's been set up.
+    pub fn sign_out(&self, org: Uuid, actor: &str) -> Option<String> {
+        let issuer = serde_json::from_str::<(String, String)>(actor).ok()?.0;
+        let all = self.config.authorities.iter();
+        let human = all
+            .filter(|a| a.org_id == org && a.issuer == issuer)
+            .find_map(|a| a.human.as_ref())?;
+        let mut url = url::Url::parse(human.logout_url.as_deref()?).ok()?;
+        url.query_pairs_mut()
+            .append_pair("client_id", &human.client_id)
+            .append_pair(
+                "post_logout_redirect_uri",
+                &format!("{}/orgs/{org}/signed-out", self.config.public_url),
+            );
+        Some(url.into())
     }
     /// Signs in someone who already is, with the service that vouched for them, before `resume` is used.
     pub async fn again(
@@ -116,7 +138,7 @@ impl Identity {
             .iter()
             .find(|a| a.org_id == org && a.human.is_some() && a.issuer == issuer)
             .ok_or(AuthError)?;
-        self.start(org, &provider.name, None, false, login, Some(resume))
+        self.start(org, &provider.name, None, None, login, Some(resume))
             .await
     }
     /// What the sign-in that this browser is in the middle of will carry on with.
@@ -132,7 +154,7 @@ impl Identity {
         org: Uuid,
         provider: &str,
         next: Option<String>,
-        choose: bool,
+        prompt: Option<&str>,
         login: Option<&str>,
         resume: Option<Resume>,
     ) -> Result<Login, AuthError> {
@@ -152,9 +174,8 @@ impl Identity {
             &nonce,
             &h.scope,
         )?;
-        if choose && !url.query_pairs().any(|(k, _)| k == "prompt") {
-            url.query_pairs_mut()
-                .append_pair("prompt", "select_account");
+        if let Some(prompt) = prompt.filter(|_| !url.query_pairs().any(|(k, _)| k == "prompt")) {
+            url.query_pairs_mut().append_pair("prompt", prompt);
         }
         if let Some(login) = login.filter(|_| !url.query_pairs().any(|(k, _)| k == "login_hint")) {
             url.query_pairs_mut().append_pair("login_hint", login);

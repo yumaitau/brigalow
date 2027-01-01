@@ -2881,6 +2881,7 @@ pub(crate) mod tests {
 
     fn test_shell(at: &'static str) -> Shell {
         Shell {
+            lock: None,
             at,
             org: Uuid::from_u128(1),
             org_name: "Department of Examples".into(),

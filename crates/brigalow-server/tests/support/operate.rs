@@ -4,6 +4,9 @@ use brigalow_server::feeds;
 use std::{io::BufRead, os::unix::fs::PermissionsExt};
 
 fn serve(f: &Fixture, org: Uuid) -> Router {
+    application(people_state(f, org))
+}
+fn people_state(f: &Fixture, org: Uuid) -> AppState {
     let authority = Authority {
         org_id: org,
         name: "entra".into(),
@@ -14,6 +17,7 @@ fn serve(f: &Fixture, org: Uuid) -> Router {
             scope: "openid profile".into(),
             authorization_url: format!("{}/authorize", f.issuer),
             token_url: format!("{}/token", f.issuer),
+            logout_url: Some(format!("{}/logout", f.issuer)),
             group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
             subject_claim: "oid".into(),
             cli: Some(auth::CliConfig {
@@ -28,7 +32,7 @@ fn serve(f: &Fixture, org: Uuid) -> Router {
         ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
         authorities: vec![authority],
     };
-    application(AppState {
+    AppState {
         intake: None,
         portal: Default::default(),
         workers: Default::default(),
@@ -40,7 +44,7 @@ fn serve(f: &Fixture, org: Uuid) -> Router {
         store: f.store.clone(),
         mode: Mode::Lab,
         identity: Some(Identity::new(config, Mode::Lab).unwrap()),
-    })
+    }
 }
 /// Signs in as someone in these groups. Returns the status, the cookie and the CSRF value.
 async fn sign_in(f: &Fixture, who: &str, groups: &[&str]) -> (u16, (String, String)) {
@@ -677,6 +681,163 @@ async fn at_siem_01_every_entry_arrives_even_after_an_outage() {
         }
         assert_eq!(seqs(name), expected, "{name}");
     }
+    f.store.close().await;
+    f.admin.close().await;
+}
+/// AT-ID-09: a session that nobody uses locks, signing out also signs out of the identity provider, and the audit log has
+/// the network address and what was refused.
+#[tokio::test]
+async fn at_id_09_an_unused_session_locks_and_refusals_are_written_down() {
+    let mut f = fixture().await;
+    let org = f.orgs[0];
+    let mut state = people_state(&f, org);
+    state.portal.lock = Some(900);
+    state.portal.address = Some(brigalow_server::sessions::ClientAddress {
+        header: "x-forwarded-for".into(),
+        proxies: 1,
+    });
+    f.router = application(state);
+    let (_, admin) = sign_in(&f, "priya", &["admins"]).await;
+    let (_, _) = sign_in(&f, "kim", &["strangers"]).await;
+    let ask = |who: (String, String), method: &'static str, path: String, refreshing: bool| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("cookie", who.0)
+            .header("accept", "text/html")
+            .header("x-forwarded-for", "10.9.8.7, 203.0.113.7")
+            .header("origin", "https://brigalow.test")
+            .header("content-type", "application/x-www-form-urlencoded");
+        if refreshing {
+            request = request.header("hx-request", "true");
+        }
+        let body = Body::from(format!("csrf={}", who.1));
+        let answer = f.router.clone().oneshot(request.body(body).unwrap());
+        async move {
+            let answer = answer.await.unwrap();
+            let status = answer.status().as_u16();
+            let bytes = answer.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        }
+    };
+    let unused_for = |minutes: i32| {
+        let sql = "UPDATE brigalow.credentials SET active_at=clock_timestamp()-make_interval(mins => $2) WHERE org_id=$1 AND kind='session'";
+        let done = sqlx::query(sql).bind(org).bind(minutes).execute(&f.admin);
+        async move { assert!(done.await.unwrap().rows_affected() > 0) }
+    };
+    let home = format!("/orgs/{org}");
+    let active = format!("{home}/active");
+    let page = ask(admin.clone(), "GET", home.clone(), false).await.1;
+    assert!(page.contains("data-lock=\"900\"") && page.contains(&active));
+    // Somebody using it keeps it open. A page that refreshes itself doesn't.
+    unused_for(14).await;
+    assert_eq!(ask(admin.clone(), "GET", active.clone(), true).await.0, 204);
+    unused_for(14).await;
+    assert_eq!(
+        ask(admin.clone(), "GET", active.clone(), false).await.0,
+        204
+    );
+    let fresh: bool = sqlx::query_scalar("SELECT bool_or(active_at>clock_timestamp()-interval '1 minute') FROM brigalow.credentials WHERE org_id=$1 AND kind='session'")
+        .bind(org)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap();
+    assert!(fresh);
+    unused_for(14).await;
+    assert_eq!(ask(admin.clone(), "GET", active.clone(), true).await.0, 204);
+    let still: bool = sqlx::query_scalar("SELECT bool_and(active_at<clock_timestamp()-interval '13 minutes') FROM brigalow.credentials WHERE org_id=$1 AND kind='session'")
+        .bind(org)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap();
+    assert!(
+        still,
+        "a page that refreshes itself isn't somebody using it"
+    );
+    unused_for(16).await;
+    for path in [&home, &active, &format!("{home}/users")] {
+        let (status, page) = ask(admin.clone(), "GET", path.clone(), false).await;
+        assert_eq!(status, 401, "{path}");
+        assert!(!page.contains("priya"), "{path}");
+    }
+    // Signing in again after that asks for everything, whatever the identity provider remembers about this browser.
+    let login = format!("/auth/{org}/entra/login");
+    let to = |cookie: String| {
+        let request = Request::builder().uri(&login).header("cookie", cookie);
+        let answer = f
+            .router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap());
+        async move {
+            answer.await.unwrap().headers()["location"]
+                .to_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+    assert!(to(admin.0.clone()).await.contains("prompt=login"));
+    assert!(!to("x=y".into()).await.contains("prompt="));
+
+    let (_, admin) = sign_in(&f, "priya", &["admins"]).await;
+    let kim = role_session(&f, "kim-two", vec![Role::Submitter]).await;
+    for _ in 0..3 {
+        let refused = ask(kim.clone(), "GET", format!("{home}/users"), false).await;
+        assert_eq!(refused.0, 403);
+        let refused = ask(kim.clone(), "GET", format!("{home}/audit"), false).await;
+        assert_eq!(refused.0, 403);
+    }
+    // Once an hour for each kind of page, with the address our own front door wrote and not the one the browser sent.
+    let logged: Vec<(String, Value)> = sqlx::query_as("SELECT entry->>'subject', entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='access.denied' AND entry->>'actor'='kim-two' ORDER BY seq")
+        .bind(org)
+        .fetch_all(&f.admin)
+        .await
+        .unwrap();
+    let details = json!({"method":"GET","network_address":"203.0.113.7"});
+    assert_eq!(
+        logged,
+        [
+            ("users".to_string(), details.clone()),
+            ("audit".to_string(), details)
+        ]
+    );
+    let page = ask(
+        admin.clone(),
+        "GET",
+        format!("{home}/audit?show=access"),
+        false,
+    )
+    .await
+    .1;
+    assert!(page.contains("Was refused something their role doesn\u{2019}t allow"));
+
+    // A sign-in that nobody here started.
+    let finish = Request::builder()
+        .method("POST")
+        .uri(format!("/auth/{org}/entra/complete"))
+        .header("origin", "https://brigalow.test")
+        .header("x-forwarded-for", "198.51.100.4")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from("state=made-up&code=made-up"))
+        .unwrap();
+    assert_eq!(
+        f.router.clone().oneshot(finish).await.unwrap().status(),
+        401
+    );
+    let failed: Vec<Value> = sqlx::query_scalar("SELECT entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='access.sign_in_failed'")
+        .bind(org)
+        .fetch_all(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(failed, [json!({"network_address":"198.51.100.4"})]);
+
+    // The browser goes on to the identity provider, which is told where to send people afterwards.
+    let (status, page) = ask(admin.clone(), "POST", format!("{home}/logout"), false).await;
+    assert_eq!(status, 200);
+    assert!(
+        page.contains("/logout?client_id=cli-app") && page.contains("signed-out"),
+        "{page}"
+    );
+    assert_eq!(ask(admin, "GET", home, false).await.0, 401);
     f.store.close().await;
     f.admin.close().await;
 }

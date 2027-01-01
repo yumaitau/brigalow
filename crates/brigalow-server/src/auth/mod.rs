@@ -27,6 +27,9 @@ pub struct HumanConfig {
     pub scope: String,
     pub authorization_url: String,
     pub token_url: String,
+    /// Where the provider signs somebody out, called `end_session_endpoint` in its OpenID Connect settings.
+    #[serde(default)]
+    pub logout_url: Option<String>,
     #[serde(default)]
     pub group_roles: BTreeMap<String, Role>,
     /// The claim that identifies a person. Entra's `sub` can differ between applications, so

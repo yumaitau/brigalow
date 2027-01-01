@@ -199,6 +199,25 @@ def finish_new_key(state):
 WITHOUT_REVIEW = {"nothing": "nothing", "plain": "plain scripts that only read, calculate or print", "reports": "plain scripts, and reports that only read Windows details"}
 
 
+def session_rules(state):
+    """Only for a site that has chosen them. Versions before 1.109 don't start with settings they don't know."""
+    if not state.get("lock_after"):
+        return ""
+    # Azure's front door adds the address it heard from at the end. Whoever sent the request could have written the rest.
+    return f'''
+[session]
+lock_after_minutes = {int(state["lock_after"])}
+
+[client_address]
+header = "x-forwarded-for"
+proxies = 1
+'''
+
+
+def sign_out(state, login):
+    return {"logout_url": login + "/oauth2/v2.0/logout"} if state.get("lock_after") else {}
+
+
 def choose_without_review(state, asked):
     """Remembers the choice. A run without the option must never start signing scripts that people were meant to read."""
     return {**state, "without_review": asked or state.get("without_review", "plain")}
@@ -312,6 +331,7 @@ def main():
     p.add_argument("--turn-off", metavar="OPTIONS", help="options you had last time and mean to leave out now, with commas between them. Without this, the app stage stops instead of turning something off")
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
     p.add_argument("--without-review", choices=["nothing", "plain", "reports"], help="which scripts can be signed with no person reading them: nothing, plain ones that only read or calculate, or also reports that use commands such as Get-Service. It stays as it was until you choose again. A new site starts with plain")
+    p.add_argument("--lock-after", type=int, choices=range(1, 61), metavar="1-60", help="lock a session that nobody has used for this many minutes. The ISM asks for 15 at most. It also signs people out of Entra ID when they sign out of Brigalow, and writes the network address of each request in the audit log. It stays as it was until you choose again. A new site starts with 15; one from before version 1.109 has none of this until you choose")
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
     p.add_argument("--windows-sandbox", action="store_true", help="also try scripts on Windows, when they use commands the Linux sandbox doesn't have. Build its image first. Scripts that only read Windows details can then be signed with no person reading them, unless --without-review is nothing")
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
@@ -416,7 +436,7 @@ def main():
     state_file = work / "state.json"
     if a.stage != "prepare" and not state_file.exists():
         raise SystemExit(f"{state_file} is missing. It says which organisation and keys this site has, so nothing was changed. Copy the private folder back from wherever your team keeps it. If this is a new installation, run --stage prepare first.")
-    state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")} | {"vault_label": "azure-key-vault"}
+    state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")} | {"vault_label": "azure-key-vault", "lock_after": 15}
     website, setup = out["identityPrincipalId"], out["setupPrincipalId"]
     first_host = out["databaseHost"]
     if state.get("database_server"):
@@ -745,6 +765,8 @@ time_zone = {q(a.time_zone)}
                 client_id = out["identityClientId"]
             extra += render_threat_feed(state["org"], feed, secret_url, client_id)
         state = choose_without_review(state, a.without_review)
+        if a.lock_after:
+            state = {**state, "lock_after": a.lock_after}
         state_file.write_text(json.dumps(state))
         config = f"""mode = "production"
 bind = "0.0.0.0:8080"
@@ -792,14 +814,14 @@ review_policy = {q(review)}
 macros = {str(a.macros).lower()}
 programs = {str(a.programs).lower()}
 without_review = {q(state["without_review"])}
-""" + extra
+""" + extra + session_rules(state)
         url = f"https://brigalow.{out['domain']}"
         login = f"https://login.microsoftonline.com/{tenant}"
         # Optional: people already signed in to the Azure CLI can use it instead of a browser.
         cli = {"cli": {"scope": entra["cli_scope"], "clients": ["04b07795-8ddb-461a-bbee-02f9e1bf7b46"]}} if entra.get("cli_scope") else {}
         identity = {"public_url": url, "authorities": [{
             "org_id": state["org"], "name": "entra", "issuer": login + "/v2.0", "jwks_url": login + "/discovery/v2.0/keys",
-            "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token",
+            "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token", **sign_out(state, login),
                       "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
         deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
@@ -807,6 +829,7 @@ without_review = {q(state["without_review"])}
         # Only once it's worked, so a run that failed is compared with the last one that didn't.
         state_file.write_text(json.dumps({**state, "features": features}))
         print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
+        print("Sessions lock after:", f"{state['lock_after']} minutes without use" if state.get("lock_after") else "never. They end after an hour. Choose --lock-after 15 to change that")
         print("Signed with no person reading them:", WITHOUT_REVIEW[state["without_review"]])
 
 
