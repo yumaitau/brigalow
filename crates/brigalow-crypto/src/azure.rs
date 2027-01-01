@@ -362,8 +362,13 @@ impl KeyBackend for KeyVault {
             .map_err(|_| Error::Backend)?;
         Ok(signature)
     }
-    fn stays_on(&self, _key: &Key) -> Option<&'static str> {
-        Some("The key is still on in Azure Key Vault, because Brigalow isn\u{2019}t allowed to change it there. Someone who manages the vault has to turn it off too: open the vault in the Azure portal, choose Keys, the key and its current version, set Enabled to No, and save.")
+    /// `new` refuses a key that's turned off, so Brigalow has to be disconnected from it first.
+    fn stays_on(&self, key: &Key) -> Option<String> {
+        let b = &self.records.get(&key.id)?.binding;
+        Some(format!(
+            "Brigalow stopped using this key, but isn\u{2019}t allowed to turn it off in Azure Key Vault. It\u{2019}s still on there, as {}, version {}. Don\u{2019}t turn that off yet: Brigalow can\u{2019}t start while it\u{2019}s connected to a key that\u{2019}s off. First switch to a new key and disconnect this one. SOP 9 has the steps.",
+            b.key_name, b.key_version
+        ))
     }
     fn disable(&self, key: &Key) -> Result<()> {
         // Database authority is revoked first. The vault key itself stays under operator control.
@@ -404,6 +409,45 @@ mod tests {
         assert!(
             ManagedIdentity::new("http://127.0.0.1/token", "h".into(), Uuid::nil(), "r").is_err()
         );
+    }
+    #[test]
+    fn a_key_that_is_off_here_says_which_one_is_still_on_in_the_vault() {
+        let binding = Binding {
+            id: Uuid::from_u128(7),
+            org: Uuid::from_u128(1),
+            project: Uuid::from_u128(2),
+            purpose: Purpose::Intake,
+            key_name: "script-signing".into(),
+            key_version: "4f1c8a7e".into(),
+        };
+        let identity = ManagedIdentity::new(
+            "http://127.0.0.1/token",
+            "h".into(),
+            Uuid::from_u128(1),
+            "r",
+        );
+        let record = Record {
+            binding,
+            public: vec![],
+        };
+        let vault = KeyVault {
+            origin: "https://example.vault.azure.net".into(),
+            identity: identity.unwrap(),
+            client: reqwest::blocking::Client::new(),
+            records: BTreeMap::from([(Uuid::from_u128(7), record)]),
+            disabled: Mutex::new(BTreeSet::new()),
+            health: Mutex::new(None),
+            probing: AtomicBool::new(false),
+        };
+        let key = |id| Key {
+            id: Uuid::from_u128(id),
+            algorithm: Algorithm::Rsa3072,
+            purpose: Purpose::Intake,
+        };
+        let said = vault.stays_on(&key(7)).unwrap();
+        assert!(said.contains("script-signing, version 4f1c8a7e") && said.contains("SOP 9"));
+        // One that Brigalow isn't connected to can be turned off, and it doesn't know what that's called.
+        assert!(vault.stays_on(&key(8)).is_none());
     }
     #[test]
     fn software_exportable_disabled_or_small_keys_are_refused() {

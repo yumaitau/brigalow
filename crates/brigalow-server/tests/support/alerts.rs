@@ -2120,13 +2120,38 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         token(2).await,
         token(4).await,
     );
-    let working = tenant.working_tokens().await.unwrap();
+    let working = tenant.tokens().await.unwrap();
     let recorded = working.iter().find(|t| t.id == nightly);
     let recorded = recorded.unwrap().made.unwrap();
     assert!((now - 5..=now + 60).contains(&recorded), "{recorded} {now}");
     for id in [nightly, weekly, off] {
         made(id, 25).await;
     }
+    // Administrators hear about a new one even if it has ended or been turned off by then, and about every new policy.
+    // Two with the same name are in different projects, so the message says which.
+    let before = outside.sent().len();
+    for (project, approvals) in [("Payroll", json!(null)), ("Servers", json!(2))] {
+        let details =
+            json!({"by":"priya","name":"release","project":project,"approvals":approvals});
+        let id = Uuid::new_v4().to_string();
+        mail::tell_administrators(&state, &tenant, "policy-new", &id, &details).await;
+    }
+    let details = json!({"by":"priya","project":"Payroll","policy":"release","ends":now - 5});
+    let id = Uuid::new_v4().to_string();
+    mail::tell_administrators(&state, &tenant, "token-new", &id, &details).await;
+    mailer.deliver(&state, &tenant, 0).await.unwrap();
+    let sent = outside.sent()[before..].to_vec();
+    let priya = sent.iter().find(|m| m.0 == "priya@example.test").unwrap();
+    for said in [
+        "in Payroll",
+        "in Servers",
+        "Nobody. What uses it is signed without a person",
+        "2 people",
+        "Stopped working",
+    ] {
+        assert!(priya.2.contains(said), "{said}: {}", priya.2);
+    }
+    let mark = outside.sent().len();
     mailer.plan(&state, &tenant).await.unwrap();
     tenant.revoke_credential(off, "priya").await.unwrap();
     let users = tenant.users().await.unwrap();

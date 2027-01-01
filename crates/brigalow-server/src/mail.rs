@@ -622,7 +622,7 @@ impl Mailer {
                 }
             }
         }
-        for token in tenant.working_tokens().await? {
+        for token in tenant.tokens().await? {
             if let Some(mark) = token.warning(now) {
                 alerts.push((
                     format!("token:{}:{mark}", token.id),
@@ -1212,8 +1212,9 @@ impl Mailer {
             }
             "token" => {
                 // One that's been turned off since isn't there any more.
-                let working = tenant.working_tokens().await?;
-                let Some(token) = working.iter().find(|t| t.id.to_string() == mail.subject) else {
+                let working = tenant.tokens().await?;
+                let still = |t: &&brigalow_store::identity::Token| !t.paused && t.id.to_string() == mail.subject;
+                let Some(token) = working.iter().find(still) else {
                     return Ok(None);
                 };
                 let maker = token.owner.as_deref().map(name);
@@ -1231,12 +1232,12 @@ impl Mailer {
                     ],
                 )
             }
+            // A name is only used once in a project, and two that look the same are only sent once.
             "policy-new" => item(
-                text("name"),
+                format!("{} in {}", text("name"), text("project")),
                 "policies",
                 vec![
                     ("Made by", name(mail.details["by"].as_str().unwrap_or_default())),
-                    ("Project", text("project")),
                     ("Who has to approve", match mail.details["approvals"].as_u64() {
                         Some(1) => "One person".into(),
                         Some(many) => format!("{many} people"),
@@ -1246,20 +1247,19 @@ impl Mailer {
                 ],
             ),
             "token-new" => {
-                // One that's been turned off since isn't there any more.
-                let working = tenant.working_tokens().await?;
-                let Some(token) = working.iter().find(|t| t.id.to_string() == mail.subject) else {
-                    return Ok(None);
-                };
+                // One that only worked for a minute is the one to hear about, so this never waits to see if it still does.
+                let id: Uuid = mail.subject.parse().unwrap_or_default();
+                let ends = mail.details["ends"].as_i64().unwrap_or_default();
                 item(
-                    format!("API token {}", key_short_id(token.id)),
+                    format!("API token {}", key_short_id(id)),
                     "users#tokens-heading",
                     vec![
                         ("Made by", name(mail.details["by"].as_str().unwrap_or_default())),
-                        ("Project", token.project.clone()),
-                        ("Policy", token.policy.clone()),
-                        ("Stops working", self.time(tenant, token.ends).await),
-                        ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, turn it off on Users, then ask whoever made it.".into()),
+                        ("Project", text("project")),
+                        ("Policy", text("policy")),
+                        (if ends <= crate::auth::now() { "Stopped working" } else { "Stops working" }, self.time(tenant, ends).await),
+                        ("ID", id.to_string()),
+                        ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, see what it did and turn it off on Users, then ask whoever made it.".into()),
                     ],
                 )
             }
@@ -1708,12 +1708,17 @@ const KINDS: [(&str, &str, &str); 24] = [
 ];
 /// Tells every administrator about something new that decides what gets signed, whoever made it. If somebody has taken over
 /// one of their accounts, the others hear. It's already been made, so a problem here only reaches the server's log.
-pub(crate) async fn tell_administrators(
+pub async fn tell_administrators(
+    state: &AppState,
     tenant: &Tenant,
     kind: &str,
     subject: &str,
     details: &serde_json::Value,
 ) {
+    // Without this, all of them would arrive at once when somebody sets email up later.
+    if of(state, tenant.org()).is_none() {
+        return;
+    }
     let all = async {
         for user in tenant.users().await? {
             if !user.access.blocked && user.roles().contains(&Role::OrgAdmin) {
@@ -1730,13 +1735,21 @@ pub(crate) async fn tell_administrators(
     }
 }
 pub(crate) async fn tell_of_policy(
+    state: &AppState,
     tenant: &Tenant,
     by: &str,
     policy: &brigalow_core::policy::Policy,
 ) {
     let project = tenant.project_name(policy.project).await.ok().flatten();
     let details = json!({"by":by,"name":policy.name,"project":project,"approvals":policy.approval.as_ref().map(|a| a.required)});
-    tell_administrators(tenant, "policy-new", &policy.id.to_string(), &details).await;
+    tell_administrators(
+        state,
+        tenant,
+        "policy-new",
+        &policy.id.to_string(),
+        &details,
+    )
+    .await;
 }
 /// A file name, cut at its dots. Mail programs turn something like a web address into a link by themselves, and a link in an
 /// email from Brigalow shouldn't go where an author chose. With each dot on its own, they leave it alone.

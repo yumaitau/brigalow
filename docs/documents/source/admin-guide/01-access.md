@@ -1452,7 +1452,7 @@ Find its ID on the **Users** page, under **API tokens**. Then, signed in as an a
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE
 ```
 
-Blocking the person who made a token also turns it off, for good. Taking away their Administrator role stops it for as long as they don't have the role. If the role came from a group in Entra ID, Brigalow hears that it's gone the next time they sign in. Someone who never signs in again keeps a working token for 30 days at most, so block people who leave.
+Blocking the person who made a token also turns it off, for good. Taking away their Administrator role stops it for as long as they don't have the role. **Users** still lists it, as not working now, so that you can turn it off for good. If the role came from a group in Entra ID, Brigalow hears that it's gone the next time they sign in. Someone who never signs in again keeps a working token for 30 days at most, so block people who leave.
 
 # Looking after Brigalow
 

@@ -191,6 +191,7 @@ fn token(id: u128, owner: &str, days: i64) -> brigalow_store::identity::Token {
         used: (id == 1).then_some(NOW - 7200),
         use_recorded: id != 3,
         actor: format!("api:{}", Uuid::from_u128(id)),
+        paused: false,
     }
 }
 #[test]
@@ -346,6 +347,12 @@ fn a_token_is_warned_about_before_it_ends_but_not_if_it_was_only_for_a_few_days(
         ..with(month, DAY)
     };
     assert_eq!(old.warning(NOW), Some(1));
+    // Whoever made it isn't an administrator now, so it has stopped already.
+    let paused = brigalow_store::identity::Token {
+        paused: true,
+        ..with(month, DAY)
+    };
+    assert_eq!(paused.warning(NOW), None);
 }
 #[test]
 fn the_users_page_says_what_is_wrong_with_the_roles() {
@@ -1445,6 +1452,7 @@ fn program(name: &str, kind: Sample, viewer: &str) -> PageTemplate {
     let file = if name.ends_with(".exe") {
         Program {
             text: "https://labels.example.gov.au/api",
+            administrator: true,
             ..Default::default()
         }
         .build()
@@ -2778,8 +2786,11 @@ fn pages() -> Vec<(&'static str, String)> {
             let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider(), Takes::default());
             page.tokens = 2;
             let html = render(page.render());
-            let words = "Jo Nguyen made 2 API tokens that still work.</strong> Taking away their Administrator role";
+            let words = "Jo Nguyen made 2 API tokens that still work.</strong> If they stop being an administrator, they stop too";
             assert!(html.contains(words));
+            (page.tokens, page.paused) = (0, 1);
+            let paused = render(page.render());
+            assert!(paused.contains("Jo Nguyen made an API token that doesn\u{2019}t work now,</strong> because") && !paused.contains("still work"));
             html
         }),
         ("user-too-many-groups", {
@@ -3222,6 +3233,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ("key-disabled", {
             let mut page = key_page(&signing_key(103, KeyState::Disabled, Purpose::Intake), false);
             page.notice = Some(("Key disabled".into(), "Brigalow won\u{2019}t sign anything with it from now on.".into()));
+            page.stays_on = Some("Brigalow stopped using this key, but isn\u{2019}t allowed to turn it off in Azure Key Vault. It\u{2019}s still on there, as script-signing, version 4f1c8a7e2b9d4c60a1e35d7b9c02f684. Don\u{2019}t turn that off yet: Brigalow can\u{2019}t start while it\u{2019}s connected to a key that\u{2019}s off. First switch to a new key and disconnect this one. SOP 9 has the steps.".into());
             render(page.render())
         }),
         ("key-artifact-signing", {

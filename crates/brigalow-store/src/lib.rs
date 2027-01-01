@@ -238,6 +238,10 @@ impl Store {
 }
 
 impl Tenant {
+    /// The organisation everything here is limited to.
+    pub fn org(&self) -> Uuid {
+        self.org_id
+    }
     async fn begin(&self) -> Result<Transaction<'static, Postgres>, Error> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SELECT set_config('brigalow.org_id', $1, true)")

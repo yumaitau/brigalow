@@ -92,13 +92,13 @@ You can't change your own access. Ask another administrator.
 
 | Way in | If you block them in Brigalow | If you only take them out of the group in Entra ID |
 |---|---|---|
-| A browser they're signed in with | Closed at once | Reading: one hour. Approving, and giving anyone access: 5 minutes, and as long as Microsoft takes to notice, which can be longer |
+| A browser they're signed in with | Closed at once | One hour. Approving, and giving anyone access on the **Users** page, stop after 5 minutes, or as soon as Microsoft notices if that takes longer. **An administrator can go on making policies and API tokens with commands for the whole hour** |
 | An approval they've given on a file that needs two | Stops counting at once | 12 hours after they last signed in |
-| An API token they made as an administrator | Closed at once | **30 days, unless they sign in again.** Brigalow only hears about a group when somebody signs in |
+| An API token they made as an administrator | Closed at once | **30 days from when it was made,** unless they sign in again. Brigalow only hears about a group when somebody signs in |
 | A build that needs no token | Stays open. It belongs to the repository, not to a person | Stays open. SOP 27 cuts it off |
 | A signed file they already have | Goes on working. SOP 4 stops one | The same |
 
-That's why blocking comes first. To prove that it's closed, look at their page: it says **Blocked**, and no longer mentions API tokens that work.
+That's why blocking comes first. To prove that it's closed, look at their page: it says **Blocked**, and doesn't mention API tokens. Tokens of somebody who only lost the role are still listed on **Users**, as not working now. Turn those off too, so that they can't come back with the role.
 
 **If their account was compromised,** also:
 
@@ -430,7 +430,13 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    Nothing more can be signed with it through Brigalow, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, sign out of Brigalow and sign in again first.
 
-   **On Azure, turn it off in the vault as well.** Brigalow may sign with the key there, but isn't allowed to change it, so the key stays on. Its page in Brigalow says so until you retire it. Someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and its current version, sets **Enabled** to **No**, and saves. With Azure Artifact Signing, take away Brigalow's role on the certificate profile instead.
+   **On Azure, the key stays on in the vault.** Brigalow may sign with it there, but isn't allowed to change it. Its page in Brigalow names the key and its version.
+
+   ![The key's page says what's still on in Azure](images/key-still-on.png){.part}
+
+   ::: warning
+   **Don't turn it off in the vault yet.** Brigalow can't start while it's connected to a key that's off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can't wait for that, cut the vault off instead, as in step 1. That stops all signing.
+   :::
 
    Each file's page says why, and tells people to ask your security team about copies they already have:
 

@@ -95,7 +95,7 @@ pub async fn create_policy(
             state.mode == crate::config::Mode::Lab || backend.backend.is_lab(),
         )
         .await?;
-    crate::mail::tell_of_policy(&tenant, &p.actor, &policy).await;
+    crate::mail::tell_of_policy(&state, &tenant, &p.actor, &policy).await;
     Ok((StatusCode::CREATED, Json(policy)))
 }
 pub async fn lookup_policy(

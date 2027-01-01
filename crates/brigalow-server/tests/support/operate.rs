@@ -261,19 +261,11 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         assert_eq!(done.unwrap().rows_affected(), 1);
         assert!(get(&f, &admin, &users).await.1.contains(said));
     }
-    let working = f.store.tenant(org).working_tokens().await.unwrap();
+    let working = f.store.tenant(org).tokens().await.unwrap();
     let used = working.iter().find(|t| t.id.to_string() == id(1)).unwrap();
     assert!((used.used.unwrap() - auth::now()).abs() < 120);
     let actor = used.actor.replace(':', "%3A");
     assert!(page.contains(&format!("/audit?q={actor}")), "{actor}");
-    // Every administrator hears about a new one, whoever made it.
-    let told = "SELECT count(*) FROM brigalow.outbox WHERE org_id=$1 AND kind=$2 AND details->>'by'=(
-                    SELECT actor FROM brigalow.people WHERE org_id=$1 AND login='priya@example.test')";
-    let told = sqlx::query_scalar::<_, i64>(told)
-        .bind(org)
-        .bind("token-new");
-    assert_eq!(told.fetch_one(&f.admin).await.unwrap(), 2);
-
     // It only works while whoever made it is an administrator, whether a group or somebody here made them one. So it
     // stops when they leave, and it works again if that was a mistake.
     let give = "UPDATE brigalow.credentials SET principal=jsonb_set(principal,'{credential_owner}',to_jsonb(
@@ -314,8 +306,15 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         assert_eq!(change(&f, &admin, &kim, roles).await, 303);
         assert_eq!(used().await == 200, works);
         assert_eq!(get(&f, &admin, &kim).await.1.contains(working), works);
+        // It's still listed when it doesn't work, so that somebody can turn it off before it comes back.
         let listed = get(&f, &admin, &users).await.1;
-        assert_eq!(listed.contains(id(0)), works);
+        assert!(listed.contains(id(0)));
+        assert_eq!(!listed.contains("Doesn\u{2019}t work now"), works);
+        let theirs = get(&f, &admin, &kim).await.1;
+        assert_eq!(
+            !theirs.contains("an API token that doesn\u{2019}t work now"),
+            works
+        );
     }
     for (roles, works) in [(vec![Role::OrgAdmin], true), (vec![], false)] {
         let login = Some("kim@example.test");

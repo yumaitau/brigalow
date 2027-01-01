@@ -816,14 +816,13 @@ pub async fn issue_token(
             &p.actor,
         )
         .await?;
-    let details = serde_json::json!({"by":p.actor});
-    crate::mail::tell_administrators(
-        &state.store.tenant(org),
-        "token-new",
-        &id.to_string(),
-        &details,
-    )
-    .await;
+    let tenant = state.store.tenant(org);
+    let (project, policy) = (
+        tenant.project_name(input.project).await.ok().flatten(),
+        tenant.policy(input.policy).await.ok().flatten(),
+    );
+    let details = serde_json::json!({"by":p.actor,"project":project,"policy":policy.map(|p| p.name),"ends":input.expires_at});
+    crate::mail::tell_administrators(&state, &tenant, "token-new", &id.to_string(), &details).await;
     Ok((
         StatusCode::CREATED,
         Json(
@@ -1281,7 +1280,7 @@ pub async fn home(
                 tenant.daily().await?,
                 crate::again::old_list(&tenant.scanner_said().await?),
                 tenant
-                    .working_tokens()
+                    .tokens()
                     .await?
                     .iter()
                     .filter(|t| t.warning(now).is_some())

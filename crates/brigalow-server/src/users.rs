@@ -52,7 +52,7 @@ pub(crate) struct ListTemplate {
     pub gaps: Vec<String>,
     /// There are more people than Brigalow lists.
     pub cut_short: bool,
-    /// API tokens that still work. Left out of a search, which is for people.
+    /// API tokens that haven't ended or been turned off. Left out of a search, which is for people.
     pub tokens: Vec<TokenRow>,
     /// Builds that need no token, because their build system says who they are. Also left out of a search.
     pub builds: Vec<BuildRow>,
@@ -118,6 +118,8 @@ pub(crate) struct TokenRow {
     pub use_recorded: bool,
     /// Finds what it did in the audit log.
     pub actor: String,
+    /// Whoever made it isn't an administrator now.
+    pub paused: bool,
 }
 impl TokenRow {
     /// `in_use` has the policies that uploads are signed under now.
@@ -133,6 +135,7 @@ impl TokenRow {
             used: token.used.map(When),
             use_recorded: token.use_recorded,
             actor: token.actor.clone(),
+            paused: token.paused,
         }
     }
 }
@@ -228,6 +231,8 @@ pub(crate) struct UserTemplate {
     pub named_reviewers: bool,
     /// How many API tokens they made that still work. They work only while this person is an administrator.
     pub tokens: usize,
+    /// And how many would, if they were one again.
+    pub paused: usize,
 }
 /// In the order people meet them.
 pub(crate) const EVERY: [Role; 6] = [
@@ -387,7 +392,7 @@ pub async fn list(
         });
     let (waiting, people) = rows.partition(|r| r.tone == "warn");
     let tokens = match wanted.is_empty() {
-        true => state.store.tenant(org).working_tokens().await?,
+        true => state.store.tenant(org).tokens().await?,
         false => vec![],
     };
     let owners = tokens.iter().filter_map(|t| t.owner.as_deref());
@@ -530,7 +535,7 @@ pub(crate) fn sheet(
             },
             tokens
                 .iter()
-                .filter(|t| t.owner.as_ref() == Some(&user.actor))
+                .filter(|t| !t.paused && t.owner.as_ref() == Some(&user.actor))
                 .count()
                 .to_string(),
             row.seen.plain(),
@@ -563,7 +568,7 @@ pub async fn export(
     let people = People::load(&tenant, "", by).await?;
     let provider = |u: &User| Provider::of(&state, org, &u.actor).name;
     let takes = crate::intake::takes(&state, org);
-    let tokens = tenant.working_tokens().await?;
+    let tokens = tenant.tokens().await?;
     let text = sheet(&users, &tokens, &people, &provider, takes, auth::now());
     let actor = &session.principal.actor;
     tenant
@@ -636,9 +641,10 @@ pub async fn page(
     let mut page = view(shell, &user, is_self, changed_by, &provider, takes);
     page.done = done(&query.done, &user.name);
     page.named_reviewers = crate::intake::names_reviewers(&state, org).await?;
-    let tokens = state.store.tenant(org).working_tokens().await?;
+    let tokens = state.store.tenant(org).tokens().await?;
     let theirs = |t: &&Token| t.owner.as_ref() == Some(&user.actor);
-    page.tokens = tokens.iter().filter(theirs).count();
+    let (paused, working): (Vec<_>, Vec<_>) = tokens.iter().filter(theirs).partition(|t| t.paused);
+    (page.tokens, page.paused) = (working.len(), paused.len());
     html(page.render())
 }
 pub(crate) fn view(
@@ -695,6 +701,7 @@ pub(crate) fn view(
         done: None,
         named_reviewers: false,
         tokens: 0,
+        paused: 0,
     }
 }
 /// The form repeats a field for each ticked box, so it's read as pairs.

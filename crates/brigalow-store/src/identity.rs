@@ -21,7 +21,7 @@ macro_rules! maker_left {
                        AND 'org_admin'=ANY(o.group_roles||coalesce(g.roles,'{}')))"
     };
 }
-/// An API token that still works.
+/// An API token that hasn't ended or been turned off.
 #[derive(Debug, Clone)]
 pub struct Token {
     pub id: Uuid,
@@ -38,6 +38,8 @@ pub struct Token {
     pub use_recorded: bool,
     /// The name it goes by in the audit log.
     pub actor: String,
+    /// Whoever made it isn't an administrator now, so it doesn't work. It would again if they were.
+    pub paused: bool,
 }
 impl Token {
     /// How many days before it ends this is due a warning, or `None` if it isn't. One made to last less than a week
@@ -46,7 +48,8 @@ impl Token {
         const DAY: i64 = 86_400;
         // Whoever asks for a week works out when it ends just before it's made.
         const WEEK: i64 = 7 * DAY - 3600;
-        if self.ends <= now || self.made.is_some_and(|made| self.ends - made < WEEK) {
+        if self.paused || self.ends <= now || self.made.is_some_and(|made| self.ends - made < WEEK)
+        {
             return None;
         }
         [1, 5]
@@ -122,8 +125,8 @@ impl Tenant {
             }),
         )
     }
-    /// Every API token that still works, the first to end first. Never the token itself, which isn't kept.
-    pub async fn working_tokens(&self) -> Result<Vec<Token>, Error> {
+    /// Every API token that hasn't ended or been turned off, the first to end first. Never the token itself, which isn't kept.
+    pub async fn tokens(&self) -> Result<Vec<Token>, Error> {
         let mut tx = self.begin().await?;
         type Row = (
             Uuid,
@@ -135,36 +138,40 @@ impl Tenant {
             Option<i64>,
             bool,
             String,
+            bool,
         );
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT c.id, c.principal->>'credential_owner' AS owner, j.name AS project, coalesce(p.name,'') AS policy,
                     extract(epoch FROM c.expires_at)::bigint AS ends, extract(epoch FROM c.made_at)::bigint AS made,
-                    extract(epoch FROM c.used_at)::bigint AS used, c.use_recorded, c.principal->>'actor' AS actor
+                    extract(epoch FROM c.used_at)::bigint AS used, c.use_recorded, c.principal->>'actor' AS actor, ",
+            maker_left!(),
+            " AS paused
              FROM brigalow.credentials c
              JOIN brigalow.projects j ON j.org_id=c.org_id AND j.id=c.project_id
              JOIN brigalow.policies p ON p.org_id=c.org_id AND p.id=c.policy_id
              WHERE c.org_id=$1 AND c.kind='api' AND NOT c.revoked AND c.expires_at>clock_timestamp()
                AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked
                                AND a.actor IN (c.principal->>'actor', c.principal->>'credential_owner'))
-               AND NOT ",
-            maker_left!(),
-            " ORDER BY c.expires_at, c.id",
+             ORDER BY c.expires_at, c.id",
         ))
         .bind(self.org_id)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         let token =
-            |(id, owner, project, policy, ends, made, used, use_recorded, actor): Row| Token {
-                id,
-                owner,
-                project,
-                policy,
-                ends,
-                made,
-                used,
-                use_recorded,
-                actor,
+            |(id, owner, project, policy, ends, made, used, use_recorded, actor, paused): Row| {
+                Token {
+                    id,
+                    owner,
+                    project,
+                    policy,
+                    ends,
+                    made,
+                    used,
+                    use_recorded,
+                    actor,
+                    paused,
+                }
             };
         Ok(rows.into_iter().map(token).collect())
     }

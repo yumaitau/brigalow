@@ -429,7 +429,7 @@ pub(crate) struct KeyTemplate {
     pub can_disable: bool,
     pub can_retire: bool,
     /// What somebody still has to do where the key is kept, once it's turned off here.
-    pub stays_on: Option<&'static str>,
+    pub stays_on: Option<String>,
     pub csr_pem: Option<String>,
     pub notice: Option<(String, String)>,
     pub error: Option<String>,
@@ -718,9 +718,8 @@ impl KeyTemplate {
             let record = tenant.key(self.id).await?;
             let service = state.keys.as_ref();
             self.stays_on = record.zip(service).and_then(|(r, s)| {
-                (r.backend == s.id)
-                    .then(|| s.backend.stays_on(&r.key))
-                    .flatten()
+                let ours = r.backend == s.id;
+                ours.then(|| s.backend.stays_on(&r.key)).flatten()
             });
         }
         if self.can_import && !self.managed {
@@ -2479,7 +2478,7 @@ pub async fn create_policy_form(
         .await
     {
         Ok(()) => {
-            crate::mail::tell_of_policy(&tenant, &credential.principal.actor, &policy).await;
+            crate::mail::tell_of_policy(&state, &tenant, &credential.principal.actor, &policy).await;
             Ok(Redirect::to(&format!("/orgs/{org}/policies?done=policy")).into_response())
         }
         Err(brigalow_store::Error::Conflict) => {

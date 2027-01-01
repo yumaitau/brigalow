@@ -347,9 +347,9 @@ impl KeyBackend for Azure {
     fn sign_certified(&self, key: &Key, digest: &[u8]) -> Result<Certified> {
         self.signing.sign(self.signing.record(key)?, digest)
     }
-    fn stays_on(&self, key: &Key) -> Option<&'static str> {
+    fn stays_on(&self, key: &Key) -> Option<String> {
         if self.managed(key) {
-            return Some("The certificate profile is still there in Azure Artifact Signing, because Brigalow isn\u{2019}t allowed to change it. Someone who manages that account has to take away Brigalow\u{2019}s role on it, or revoke the certificate there.");
+            return Some("Brigalow stopped using this certificate profile, but isn\u{2019}t allowed to change it. Someone who manages the Artifact Signing account can take away Brigalow\u{2019}s role on it there.".into());
         }
         self.vault.stays_on(key)
     }
