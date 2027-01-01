@@ -1,6 +1,6 @@
 # Every connection
 
-What Brigalow 1.120 connects to, whether you can turn it off, and what stops if you do. **Nothing connects to a server that belongs to Brigalow's makers.** There's no licence check, no usage report and no update check.
+What Brigalow 1.121 connects to, whether you can turn it off, and what stops if you do. **Nothing connects to a server that belongs to Brigalow's makers.** There's no licence check, no usage report and no update check.
 
 ## While it runs
 

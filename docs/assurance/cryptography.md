@@ -1,6 +1,6 @@
 # Cryptographic inventory
 
-How Brigalow 1.120 uses cryptography. It answers ism-2083. Brigalow has no cryptography of its own: it uses the libraries named here, and the key service you choose.
+How Brigalow 1.121 uses cryptography. It answers ism-2083. Brigalow has no cryptography of its own: it uses the libraries named here, and the key service you choose.
 
 ## What it uses
 
