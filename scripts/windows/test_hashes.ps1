@@ -73,3 +73,5 @@ try {
 }
 if ($fails) { throw "$($fails.Count) checks failed: $($fails -join '; ')" }
 'Every check passed.'
+# The last program to run was a script that Windows refused, and its exit code isn't this one's.
+exit 0
