@@ -74,32 +74,35 @@ function Titles({
   );
 }
 
+type Scene = {
+  from: number;
+  to: number;
+  lines: string[];
+  light: "green" | "amber" | "red";
+  // The train stands at the signal.
+  wait?: boolean;
+  night?: boolean;
+  close?: boolean;
+  signed?: boolean;
+  size?: number;
+  delay?: number;
+};
+const scenes: Scene[] = [
+  { from: 0, to: 8, lines: ["One script.", "Every computer."], light: "green", size: 112 },
+  { from: 8, to: 16, lines: ["Who", "approved it?"], light: "amber", night: true, close: true, delay: 0.7 },
+  { from: 38, to: 43, lines: ["It waits for", "a person."], light: "red", night: true, wait: true, size: 118 },
+  { from: 66, to: 72, lines: ["Signed.", "Ready to roll."], light: "green", signed: true, size: 128 },
+  { from: 72, to: 80, lines: ["January 2028:", "who approved it?"], light: "amber", close: true, size: 110, delay: 2.2 },
+  { from: 92, to: 101, lines: [], light: "green", signed: true },
+];
 function Landscape({ beat, poster = false }: { beat: number; poster?: boolean }) {
-  const stop = beat >= 75,
-    close = (beat >= 8 && beat < 16) || (stop && beat < 80);
-  const night = close || (beat >= 38 && beat < 46),
-    end = beat >= 80,
-    card = beat >= 90 || poster;
-  const t = poster ? 4 : beat - (card ? 90 : end ? 80 : stop ? 75 : close ? 8 : night ? 38 : 0);
-  const lines =
-    stop && close
-      ? ["Downloaded", "copies stay."]
-      : close
-        ? ["Would it", "pass today?"]
-        : night
-          ? ["Then a rule", "changes."]
-          : end
-            ? ["Keep checking", "after you sign."]
-            : ["This script", "passed."];
+  const scene = poster ? scenes.at(-1)! : scenes.filter((x) => beat >= x.from).at(-1)!;
+  const { night = false, close = false, signed = false, wait = false, lines, light } = scene;
+  const card = poster || scene.from === 92;
+  const t = poster ? 4 : beat - scene.from;
   return (
     <AbsoluteFill style={{ color: night ? cream : ink }}>
-      <Railway
-        t={end ? beat - 80 : t}
-        cover={poster}
-        night={night}
-        light={stop ? "red" : night && (!close || t > 2) ? "amber" : "green"}
-        close={close}
-      />
+      <Railway t={t} cover={poster} night={night} light={light} close={close} signed={signed} wait={wait} />
       {!card && (
         <div style={{ position: "absolute", left: 103, top: 70 }}>
           <Brand dark={!night} />
@@ -118,7 +121,7 @@ function Landscape({ beat, poster = false }: { beat: number; poster?: boolean })
           >
             <Brand size={164} dark />
             <div style={{ margin: "21px 0 25px 15px", fontSize: 57, letterSpacing: "-.045em", fontWeight: 700 }}>
-              Open-source code signing
+              Checked. Approved. Signed.
             </div>
             <div
               style={{
@@ -127,7 +130,7 @@ function Landscape({ beat, poster = false }: { beat: number; poster?: boolean })
                 color: cream,
                 fontFamily: mono,
                 fontWeight: 500,
-                fontSize: 32,
+                fontSize: 38,
                 letterSpacing: "-.03em",
                 padding: "11px 19px",
                 marginLeft: 15,
@@ -158,13 +161,13 @@ function Landscape({ beat, poster = false }: { beat: number; poster?: boolean })
           )}
         </>
       ) : (
-        <div style={{ position: "absolute", left: 106, top: close ? 352 : 202 }}>
+        <div style={{ position: "absolute", left: 106, top: close && night ? 352 : 202 }}>
           <Titles
             lines={lines}
-            size={end ? 116 : close ? 139 : 137}
+            size={scene.size ?? 139}
             t={t + (beat < 8 ? 1.35 : 0)}
             accent={night ? "#ffb448" : rust}
-            delay={close && !stop ? 1.35 : 0.38}
+            delay={scene.delay ?? 0.38}
           />
         </div>
       )}
@@ -179,7 +182,7 @@ function Ident({ t }: { t: number }) {
         <Brand size={234} />
       </div>
       <div style={{ fontSize: 64, color: orange, letterSpacing: "-.035em", marginTop: 32, opacity: enter(t, 0.65) }}>
-        Self-hosted code signing
+        Checks, approvals and signing for scripts
       </div>
     </AbsoluteFill>
   );
@@ -188,54 +191,118 @@ function Ident({ t }: { t: number }) {
 type Rect = [number, number, number, number];
 type Cut = {
   at: number;
+  step: string;
+  tone: "blue" | "sand";
   title: string[];
+  // The page was this many CSS pixels wide when it was recorded.
+  width: 1180 | 620 | 430;
+  shots: { from: number; src: string }[];
   box: Rect;
-  focus?: Rect;
+  // Where the camera moves to, and when.
+  pan?: { from: number; box: Rect };
+  // Each focus is highlighted from its own beat on.
+  focus?: { from: number; box: Rect }[];
   note?: string;
-  point?: [number, number];
+  point?: { to: [number, number]; press?: number };
   size?: number;
 };
-// Boxes are pixel coordinates on the original 1680px-wide documentation captures.
+// Boxes are CSS pixels from the top left of the recorded page.
 const cuts: Cut[] = [
-  { at: 20, title: ["Sam picks", "a script."], box: [429, 456, 525, 223], point: [603, 606], size: 121 },
-  { at: 25, title: ["No issues", "flagged."], box: [406, 687, 595, 164], focus: [719, 750, 236, 43], size: 104 },
   {
-    at: 31,
-    title: ["Brigalow", "signs it."],
-    box: [394, 177, 516, 207],
-    focus: [449, 322, 335, 47],
-    note: "This site allows automatic signing.",
+    at: 20,
+    step: "01  /  It arrives",
+    tone: "blue",
+    title: ["Sam sends", "a script."],
+    width: 1180,
+    shots: [
+      { from: 0, src: "upload-empty.png" },
+      { from: 1.7, src: "upload-chosen.png" },
+    ],
+    box: [250, 216, 462, 330],
+    point: { to: [377, 506], press: 4.6 },
+    note: "Someone else has to approve it.",
   },
   {
-    at: 46,
-    title: ["Brigalow", "checks again."],
-    size: 100,
-    box: [395, 177, 615, 205],
-    focus: [449, 321, 479, 49],
-    note: "The daily check uses the new rules.",
+    at: 26,
+    step: "02  /  It’s checked",
+    tone: "blue",
+    title: ["It flags", "risky lines."],
+    size: 116,
+    width: 430,
+    shots: [{ from: 0, src: "findings.png" }],
+    box: [2, 917, 426, 120],
+    focus: [{ from: 1.3, box: [125, 932, 133, 19] }],
+    note: "Before anything is signed.",
   },
   {
-    at: 54,
-    title: ["Line 3 needs", "a closer look."],
-    size: 101,
-    box: [720, 453, 870, 133],
-    focus: [744, 484, 83, 41],
-    note: "Another command could supply the file path.",
+    at: 32,
+    step: "02  /  It’s checked",
+    tone: "blue",
+    title: ["Line 4", "deletes files."],
+    size: 106,
+    width: 620,
+    shots: [{ from: 0, src: "decision.png" }],
+    box: [24, 1441, 430, 135],
+    focus: [{ from: 0.9, box: [66, 1529, 226, 20] }],
   },
   {
-    at: 61,
-    title: ["A reviewer", "decides."],
-    size: 115,
-    box: [429, 1110, 940, 214],
-    note: "Downloads can continue during review.",
+    at: 43,
+    step: "03  /  A person decides",
+    tone: "sand",
+    title: ["Never", "your own."],
+    size: 128,
+    width: 430,
+    shots: [{ from: 0, src: "own-request.png" }],
+    box: [22, 254, 388, 158],
+    focus: [{ from: 1.3, box: [47, 289, 309, 19] }],
+    note: "Sam wrote it, so Sam can’t approve it.",
   },
   {
-    at: 69,
-    title: ["Stop future", "downloads."],
-    size: 111,
-    box: [426, 1219, 561, 106],
-    point: [845, 1263],
-    note: "Give a reason. The stop is permanent.",
+    at: 50,
+    step: "03  /  A person decides",
+    tone: "sand",
+    title: ["Alex reads it", "and decides."],
+    size: 104,
+    width: 620,
+    shots: [{ from: 0, src: "decision.png" }],
+    box: [24, 1441, 430, 135],
+    pan: { from: 3.2, box: [290, 1608, 330, 68] },
+    point: { to: [436, 1651], press: 6.7 },
+  },
+  {
+    at: 58,
+    step: "04  /  It’s signed",
+    tone: "blue",
+    title: ["Approved", "and signed."],
+    size: 112,
+    width: 620,
+    shots: [{ from: 0, src: "signed.png" }],
+    box: [20, 252, 404, 104],
+    focus: [{ from: 1.3, box: [46, 321, 222, 20] }],
+    note: "Edit it, and the signature breaks.",
+  },
+  {
+    at: 80,
+    step: "A year later",
+    tone: "sand",
+    title: ["Alex did."],
+    size: 148,
+    width: 620,
+    shots: [{ from: 0, src: "record.png" }],
+    box: [2, 540, 304, 192],
+    focus: [{ from: 1, box: [14, 683, 148, 18] }],
+  },
+  {
+    at: 86,
+    step: "A year later",
+    tone: "sand",
+    title: ["It’s on", "the record."],
+    size: 118,
+    width: 620,
+    shots: [{ from: 0, src: "audit-log.png" }],
+    box: [2, 648, 404, 100],
+    focus: [{ from: 1, box: [126, 711, 276, 20] }],
+    note: "Who did what, and when.",
   },
 ];
 
@@ -285,13 +352,13 @@ function Track({ t, paper }: { t: number; paper: boolean }) {
 
 function Screen({ beat, cut }: { beat: number; cut: Cut }) {
   const t = beat - cut.at;
-  const paper = beat >= 61,
-    first = beat < 38;
-  const [x, y, w, h] = cut.box,
+  const paper = cut.tone === "sand";
+  const go = cut.pan ? glide(t, cut.pan.from, 1.4) : 0;
+  const [x, y, w, h] = cut.box.map((v, i) => v + ((cut.pan?.box[i] ?? v) - v) * go),
     z = 992 / w;
-  const focus = cut.focus;
-  const move = glide(t, 1, 1.6);
-  const accent = paper ? rust : first ? mint : orange;
+  const press = cut.point?.press ?? 99;
+  const move = glide(t, press - 2.1, 1.6);
+  const accent = paper ? rust : mint;
   return (
     <AbsoluteFill style={{ color: paper ? ink : cream }}>
       <Track t={beat} paper={paper} />
@@ -299,8 +366,8 @@ function Screen({ beat, cut }: { beat: number; cut: Cut }) {
         <Brand dark={paper} />
       </div>
       <div style={{ position: "absolute", left: 112, top: 550, transform: "translateY(-50%)", width: 715 }}>
-        <div style={{ ...label, fontSize: 29, color: paper ? rust : first ? mint : "#ffb767", marginBottom: 34 }}>
-          {first ? "01  /  Signing" : paper ? "03  /  Review" : "02  /  Daily check"}
+        <div style={{ ...label, fontSize: 29, color: accent, marginBottom: 34 }}>
+          {cut.step}
         </div>
         <Titles lines={cut.title} size={cut.size ?? 119} t={t} accent={accent} />
         {cut.note && (
@@ -333,24 +400,34 @@ function Screen({ beat, cut }: { beat: number; cut: Cut }) {
           boxShadow: "0 28px 64px #0719234a,0 8px 20px #0719231a",
         }}
       >
-        <Img
-          src={staticFile(cut.at === 20 ? "scripts.png" : first ? "signed.png" : "needs-a-reviewer.png")}
-          style={{ position: "absolute", left: -x * z, top: -y * z, width: 1680 * z }}
-        />
-        {focus && (
-          <div
+        {cut.shots.map((shot) => (
+          <Img
+            key={shot.src}
+            src={staticFile(shot.src)}
             style={{
               position: "absolute",
-              left: (focus[0] - x) * z,
-              top: (focus[1] - y) * z,
-              width: focus[2] * z * enter(t, 1.1, 1.25),
-              height: focus[3] * z,
+              left: -x * z,
+              top: -y * z,
+              width: cut.width * z,
+              opacity: shot.from === 0 ? 1 : enter(t, shot.from, 0.35),
+            }}
+          />
+        ))}
+        {(cut.focus ?? []).map(({ from, box }) => (
+          <div
+            key={from}
+            style={{
+              position: "absolute",
+              left: (box[0] - x) * z,
+              top: (box[1] - y) * z,
+              width: box[2] * z * enter(t, from, 1.25),
+              height: box[3] * z,
               borderRadius: 6,
               background: "#ffb43c80",
               mixBlendMode: "multiply",
             }}
           />
-        )}
+        ))}
         {cut.point && (
           <svg
             width="65"
@@ -358,8 +435,11 @@ function Screen({ beat, cut }: { beat: number; cut: Cut }) {
             viewBox="0 0 65 78"
             style={{
               position: "absolute",
-              left: (cut.point[0] - x) * z + 230 * (1 - move),
-              top: (cut.point[1] - y) * z + 150 * (1 - move),
+              left: (cut.point.to[0] - x) * z + 230 * (1 - move),
+              top: (cut.point.to[1] - y) * z + 150 * (1 - move),
+              transform: `scale(${Math.abs(t - press) < 0.22 ? 0.86 : 1})`,
+              transformOrigin: "0 0",
+              opacity: enter(move, 0.1, 0.4),
               filter: "drop-shadow(0 4px 3px #0004)",
             }}
           >
@@ -394,7 +474,7 @@ function Film() {
   const cut = cuts.filter((c) => beat >= c.at).at(-1);
   return (
     <AbsoluteFill style={base}>
-      {beat < 16 || (beat >= 38 && beat < 46) || beat >= 75 ? (
+      {scenes.some((x) => beat >= x.from && beat < x.to) ? (
         <Landscape beat={beat} />
       ) : cut ? (
         <Screen beat={beat} cut={cut} />

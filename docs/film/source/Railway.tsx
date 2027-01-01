@@ -5,8 +5,8 @@ const repeat = (count: number, draw: (i: number) => React.ReactNode) =>
   Array.from({ length: count }, (_, i) => draw(i));
 type Light = "green" | "amber" | "red";
 
-// A folded PowerShell file rides on the second wagon.
-function Freight() {
+// A folded PowerShell file rides on the second wagon. It carries a seal only once it's signed.
+function Freight({ signed }: { signed: boolean }) {
   return (
     <g transform="translate(95 282)">
       <path d="M10 11H321L435 125V518H10Z" fill={ink} opacity=".48" />
@@ -19,15 +19,17 @@ function Freight() {
       <path d="M36 208H370M36 246H242M36 284H327M36 322H185" stroke="#aec2b7" strokeWidth="16" />
       <path d="M36 208H132M36 284H85M36 322H110" stroke="#df6326" strokeWidth="16" />
       <path d="M0 380H424" stroke={ink} strokeWidth="5" strokeDasharray="14 8" />
-      <text x="212" y="454" textAnchor="middle" fill={ink} fontFamily={mono} fontSize="38" letterSpacing="-1.7">
-        Get-LargeFiles.ps1
+      <text x="212" y="454" textAnchor="middle" fill={ink} fontFamily={mono} fontSize="34" letterSpacing="-1.5">
+        Clear-PrintQueue.ps1
       </text>
-      <g transform="translate(324 290) rotate(-12)">
-        <circle r="91" fill={cream} />
-        <circle r="80" stroke="#007861" strokeWidth="8" fill="#baeacf" />
-        <circle r="66" stroke="#007861" strokeWidth="3" fill="none" strokeDasharray="3 5" />
-        <path d="M-40 -3L-9 30 43 -28" fill="none" stroke="#007861" strokeWidth="21" />
-      </g>
+      {signed && (
+        <g transform="translate(324 290) rotate(-12)">
+          <circle r="91" fill={cream} />
+          <circle r="80" stroke="#007861" strokeWidth="8" fill="#baeacf" />
+          <circle r="66" stroke="#007861" strokeWidth="3" fill="none" strokeDasharray="3 5" />
+          <path d="M-40 -3L-9 30 43 -28" fill="none" stroke="#007861" strokeWidth="21" />
+        </g>
+      )}
     </g>
   );
 }
@@ -49,14 +51,14 @@ function Wheels({ x, distance }: { x: number; distance: number }) {
   );
 }
 
-function Train({ x, night }: { x: number; night: boolean }) {
+function Train({ x, night, signed }: { x: number; night: boolean; signed: boolean }) {
   return (
     <g transform={`translate(${x} 0)`}>
       <path d="M35 821H2550" stroke="#141c23" strokeWidth="23" />
       {[865, 1510, 2155].map((start, i) => (
         <g key={start} transform={`translate(${start} 0)`}>
           {i === 0 ? (
-            <Freight />
+            <Freight signed={signed} />
           ) : (
             <g>
               <rect
@@ -195,12 +197,16 @@ export function Railway({
   light,
   close = false,
   cover = false,
+  signed = false,
+  wait = false,
 }: {
   t: number;
   night?: boolean;
   light: Light;
   close?: boolean;
   cover?: boolean;
+  signed?: boolean;
+  wait?: boolean;
 }) {
   const shift = cover
     ? 120
@@ -288,7 +294,11 @@ export function Railway({
       <rect y="900" width="1920" height="25" fill={ink} />
       <path d="M0 904H1920" stroke="#9c9485" strokeWidth="6" />
       <path d="M0 933H1920" stroke="#101c21" strokeWidth="25" strokeDasharray="61 23" />
-      {!close && <Train x={shift} night={night} />}
+      {!close && (
+        <g transform={wait ? "translate(798 252) scale(.72)" : undefined}>
+          <Train x={wait ? 420 * Math.pow(1 - clamp(t / 1.8), 2) : shift} night={night} signed={signed} />
+        </g>
+      )}
       <path d="M0 950L144 959 391 947 416 956 974 951 1042 958 1464 949 1510 961 1920 951V1080H0Z" fill={ink} />
       {repeat(62, (i) => (
         <path
@@ -299,7 +309,7 @@ export function Railway({
           opacity=".5"
         />
       ))}
-      <g transform={close ? `translate(1390 ${214 - t * 2}) scale(${2.53 + t * 0.025})` : "translate(1745 219)"}>
+      <g transform={close ? `translate(1390 ${214 - t * 2}) scale(${2.53 + t * 0.025})` : wait ? "translate(752 331) scale(.85)" : "translate(1745 219)"}>
         <Signal light={light} />
       </g>
       <g fill="#0b1d24">
