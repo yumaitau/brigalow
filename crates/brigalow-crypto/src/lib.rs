@@ -79,6 +79,10 @@ pub trait KeyBackend: Send + Sync {
         Err(Error::Unavailable)
     }
     fn disable(&self, key: &Key) -> Result<()>;
+    /// The keys that Brigalow is connected to and that somebody turned off where they're kept. Nothing is signed with them meanwhile.
+    fn off_where_kept(&self) -> std::collections::BTreeSet<Uuid> {
+        Default::default()
+    }
     /// What somebody still has to do where the key is kept, if `disable` only stops Brigalow from using it.
     fn stays_on(&self, _key: &Key) -> Option<String> {
         None

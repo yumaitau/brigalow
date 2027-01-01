@@ -318,6 +318,9 @@ impl KeyBackend for Azure {
     fn healthy(&self) -> bool {
         self.vault.healthy()
     }
+    fn off_where_kept(&self) -> std::collections::BTreeSet<Uuid> {
+        self.vault.off_where_kept()
+    }
     fn generate(&self, algorithm: Algorithm, purpose: Purpose) -> Result<Key> {
         self.vault.generate(algorithm, purpose)
     }
