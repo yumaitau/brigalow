@@ -495,7 +495,7 @@ A fingerprint can't be turned back into a file.
 | One copy at a time | A short interruption for upgrades | Upgrade outside busy hours |
 | The usual sandbox is Linux | Windows-only commands can't be tried, so they go to a reviewer | Expect more reviews for administration scripts, or turn on the Windows sandbox (SOP 23). It takes about six minutes a script and doesn't see everything |
 | An auditor with a role in one project can't read the audit log | An entry doesn't say which project it's about | Have an auditor for the whole organisation look something up |
-| The Azure tool sets up one project for uploads | Several teams that each upload need an installation whose settings you write yourself | Use `[[intake.bindings]]` with Docker or Kubernetes |
+| Several projects for uploads haven't been tried in Azure yet | Something may need a correction the first time | Try it on your test site first |
 | Files are kept until an administrator chooses a period | Uploads build up | Agree a period with your records team, then set it (SOP 21) |
 | Signed checkpoints with a Key Vault key have only been tested with a stand-in | Our Azure templates don't set them up | Connect a SIEM |
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |

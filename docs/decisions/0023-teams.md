@@ -52,4 +52,4 @@ A file always shows to whoever sent it, also after they've changed teams.
 - **That an identical copy exists can't be hidden.** A stop has to cover every copy, or the other one stays in use. So somebody who isn't allowed to stop them all has to be told no. They hear nothing about whose it is, where it is or what it's called.
 - Roles from a group count until the next sign-in, which is within an hour.
 - While an older server still runs on the same database, nobody should have such a role. It would fail files that a team's approver approved, turn those people away at sign-in, and put the reason for a stop in emails to other projects.
-- `deploy.py` sets up one project for uploads.
+- On Azure, each further project comes from a file (`deploy.py --projects`). The tool makes its key, because only whoever runs Azure can. People still make the project and the policies on the website. A project that goes missing from the file stops the run, like any other option.

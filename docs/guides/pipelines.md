@@ -72,6 +72,38 @@ GitHub signs identities for everyone who uses it, so Brigalow has to know exactl
 
 If you ever change your signing policies, change `policy` in this file too.
 
+### If a team has a project of its own
+
+Everything above sends to your first project. If your site has others ([how to add one](../documents/source/azure/01-guide.md#let-more-teams-upload)), a team's pipelines go under `projects`, in the same build system's entry:
+
+```json
+[
+  {
+    "name": "github",
+    "issuer": "https://token.actions.githubusercontent.com",
+    "jwks_url": "https://token.actions.githubusercontent.com/.well-known/jwks",
+    "policy": "<the first project's automatic policy ID>",
+    "trust": [ … ],
+    "projects": [
+      {
+        "project": "22222222-2222-4222-8222-222222222222",
+        "policy": "<that project's automatic policy ID>",
+        "trust": [ … ]
+      }
+    ]
+  }
+]
+```
+
+- `trust` has the same lines as above, for GitHub, GitLab and Azure DevOps.
+- **Rules you have already stay as they are,** and go on sending to the first project.
+- If only teams use this build system, leave out the first `policy` and `trust`.
+- To find a team's policy ID, use its project's ID in place of `$PROJECT` in step 2.
+- In the pipeline, give `Send-ForSigning.ps1` the team's project ID with `-Project`.
+- **Each pipeline sends to one project.** The tool stops if a rule could match a pipeline in two of them, and if the project isn't in your `--projects` file. Take a team's entry out here before you take its project out.
+
+With Docker or Kubernetes, each rule under `workloads` in `identity.json` already has its own `project` and `policy`.
+
 ### What GitHub's word for it is worth
 
 GitHub's documentation says that `ref_protected` is true if "branch protections or rulesets are configured for the ref that triggered the workflow run". That's from its [list of variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables), under `GITHUB_REF_PROTECTED`. The identity has a claim with the same name. GitHub lists it among [the ones it supports](https://token.actions.githubusercontent.com/.well-known/openid-configuration), and doesn't explain it on its [page about identities](https://docs.github.com/en/actions/reference/security/oidc). We looked on 1 January 2027, and haven't tried each kind of protection ourselves.
@@ -410,8 +442,8 @@ If the branch isn't protected, and the rule asks for that, it says so:
 | 401 | Compare every value under `trust` with the pipeline, including the branch. The identity may also have expired, so ask for a new one each time |
 | 401, and the run says that nothing protects this branch or tag | Protect it, as in the first section, then run the pipeline again. `Send-ForSigning.ps1` says this from version 1.121 on |
 | 401, and the audit log says that the build system **doesn't say** whether it's protected | Your GitHub server doesn't send `ref_protected`. Use `allow_unprotected_branch` in its place, and check the protection yourself |
-| 404 | The organisation or project ID is wrong, or another pipeline uploaded that file |
-| The file ends as **Rejected** straight away | `policy` isn't the ID of your automatic policy |
+| 404 | The organisation or project ID is wrong, the rule is for another project, or another pipeline uploaded that file |
+| The file ends as **Rejected** straight away | `policy` isn't the ID of that project's automatic policy |
 | GitHub says `ACTIONS_ID_TOKEN_REQUEST_URL` isn't set | The job is missing `id-token: write` |
 | The audit log says the identity isn't valid yet, or lasts more than an hour | On GitLab, set `timeout` on the job. **If every build gets this,** Brigalow's own clock is more than 30 seconds slow. Check the time service on its server |
 | Azure DevOps answers 401 to its own request | `SYSTEM_ACCESSTOKEN` is missing from the step's `env` |

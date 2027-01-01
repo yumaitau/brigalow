@@ -15,7 +15,8 @@ What Brigalow 1.121 doesn't do, and what that means for you. None of these has a
 - **Teams are only kept apart from people who have no role for the whole organisation.** Brigalow lists those on **Users**, and doesn't take the roles away by itself.
 - **Some things can't be hidden between teams.** Stopping a file stops every copy, so another team with the same file sees that. Somebody who can't stop their own file learns that there's another copy. They don't hear whose, where or why. Your SIEM and webhooks hear about every team ([the whole list](../documents/source/admin-guide/01-access.md#what-stays-visible-to-other-teams)).
 - **An auditor in a team can't read the audit log,** because its entries don't say which project they're about. Nor can people in teams see threat lists, retention or email.
-- **The Azure tool sets up one project that people can upload to.** Several teams that each upload need settings that you write yourself.
+- **Several projects for uploads haven't been tried in Azure.** The tool can set up 30 besides the first one. We've tested it against a stand-in for Azure, and ran the server with the settings that it writes. Azure Artifact Signing is only for the first project.
+- **One team's key can keep the whole site from starting,** if somebody turns it off in the vault while it's connected. Turn it off in Brigalow instead.
 - **Roles that a group gives in a project aren't in the audit log one by one.** It has the list of groups, each time the server starts with another one. Your sign-in service has who joined a group and when.
 - **A file's project can't be changed.** Files from before you had teams stay in the project they were sent to.
 

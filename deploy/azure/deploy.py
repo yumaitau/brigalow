@@ -226,9 +226,10 @@ def connect_projects(state, wanted, gone, all_off=False):
         if one["project"] in known:
             known[one["project"]] = {**known[one["project"]], "name": one["name"]}
             continue
-        key = "script-signing-" + one["name"]
-        if key in key_names({**state, "projects": known}):
-            raise SystemExit(f"Nothing was changed. {key} is another project's key already. Give {one['name']} another name in the --projects file")
+        # A project that was taken out keeps its key, such as one whose ID was wrong the first time. So the next one gets a number.
+        key, used, n = "script-signing-" + one["name"], key_names({**state, "projects": known}), 2
+        while key in used:
+            key, n = f"script-signing-{one['name']}-{n}", n + 1
         known[one["project"]] = {"name": one["name"], "script_key": str(uuid.uuid4()), "script_key_name": key}
     return {**state, "projects": known} if known else state
 

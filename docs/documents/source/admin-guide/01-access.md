@@ -2024,22 +2024,10 @@ One person can have different roles in different projects, such as Approver in P
 
 Do these in order. Whoever already works in Brigalow keeps their access until the last step.
 
-1. On **Overview**, choose **Create a project** and give it the team's name. Its page shows the project's ID. Whoever runs the server needs that in step 4.
-2. Ask a key custodian to add a key for the project on **Keys**, and to give it a certificate (guide 4). A key belongs to one project, so each team that uploads files needs its own.
-3. Make the project's policies on **Policies**, as in guide 3: one that signs by itself, and one that needs approval. For the second, **Anyone with the Approver role** is usually right. It means approvers in this project, and any for the whole organisation. If you name people instead, only approvers in this project can be chosen, so give them that role first (step 5).
-4. Ask whoever runs the server to let people upload to the project. In `config.toml`, that's one more block, with the names of the two policies. Then restart Brigalow:
-
-   ```toml
-   [[intake.bindings]]
-   org = "11111111-1111-4111-8111-111111111111"
-   project = "22222222-2222-4222-8222-222222222222"
-   auto_policy = "payroll-auto"
-   review_policy = "payroll-review"
-   macros = false
-   programs = false
-   without_review = "plain"
-   ```
-
+1. On **Overview**, choose **Create a project** and give it the team's name. Its page shows the project's ID.
+2. Choose names for its two policies, such as `payroll-auto` and `payroll-review`. Put the team's name in them: when one is missing, **Policies** shows only its name, and not which project it's for. The first is for files that are signed by themselves, and the second for files that need a person. Nobody makes them yet.
+3. Give the project's ID and those names to whoever runs the server. They let people upload to the project, as in the table below, and Brigalow starts again.
+4. Have a key custodian add the project's key on **Keys** and give it a certificate (guide 4). Each team needs a key of its own, because a key belongs to one project. Then make the two policies on **Policies** with that key, and exactly the names from step 2 (guide 3). For the one that needs a person, **Anyone with the Approver role** is usually right. It means approvers in this project, and any for the whole organisation. If you name people instead, only approvers in this project can be chosen, so give them that role first (step 5).
 5. Give people their roles. Open **Users**, choose a name, and open **Roles in one project**. Tick what they need beside the project, and choose **Save access**. They're signed out, and it counts from their next sign-in. Give each team at least two approvers, because nobody can approve their own files, and somebody who can upload.
 6. **Take away their roles for the whole organisation.** Untick them on the same page. You can do steps 5 and 6 in one save. If a group gives the role, take the person out of that group, then choose **Only sign them out**.
 
@@ -2047,7 +2035,30 @@ Do these in order. Whoever already works in Brigalow keeps their access until th
 **Step 6 is the one that keeps teams apart.** Until it's done, those people see every project's files, whatever you ticked in step 5.
 :::
 
-**On Azure,** our deployment tool sets up one project that people can upload to. It can't add a second one yet, so steps 2 and 4 need an installation whose `config.toml` you write yourself. On Azure, you can still keep people to that one project, which closes the audit log and the other pages below to them.
+**Step 3 is the same change on each kind of installation:**
+
+| | What to change | What starts it |
+|---|---|---|
+| **Azure** | An entry in `projects.json`, and `--projects` in `app-command`. The tool also makes the key in the vault, and prints the ID that the key custodian needs in step 4. The *Azure Deployment Guide*, section 12, has the steps | `source "$W/app-command"` |
+| **Docker** | Another `[[intake.bindings]]` block in `config.toml` | Restart Brigalow |
+| **Kubernetes** | The same block, in `config.toml` in the Secret that `existingSecret` names | Restart the pod |
+
+The block for Docker and Kubernetes. The entry on Azure has the same names in it:
+
+```toml
+[[intake.bindings]]
+org = "11111111-1111-4111-8111-111111111111"
+project = "22222222-2222-4222-8222-222222222222"
+auto_policy = "payroll-auto"
+review_policy = "payroll-review"
+macros = false
+programs = false
+without_review = "plain"
+```
+
+**Between steps 3 and 4, files for the new project can't be signed.** People there get no warning: their **Scripts** page looks ready, and what they send ends as **Couldn't finish**. So ask them to wait until you say it's ready. Meanwhile **Policies** says **Uploads can't be signed until this is fixed**, with the names of the policies it's waiting for. Other projects aren't affected.
+
+**If you use groups,** have them added in step 3 too, so that Brigalow starts again only once. People in them can upload from then on, so they have to wait as well.
 
 ## Give roles with groups
 
@@ -2141,6 +2152,8 @@ These are about the whole organisation, so they need a role for all of it. Peopl
 
 ## Go back
 
+**To stop uploads to one project,** let the files that wait there be decided first. Then have whoever runs the server take its entry out. On Azure, that needs `--project-gone` with its name (*Azure Deployment Guide*, section 12). People still see what was sent, and can download it while the key is active on **Keys**.
+
 **To stop using teams,** give people back their roles for the whole organisation, then untick the ones in projects. Take `group_projects` out of the settings and restart. Files stay where they are. Each person sees everything again from their next sign-in.
 
 **To go back to a version before 1.122,** follow SOP 34. Two things are different from other versions:
@@ -2162,7 +2175,9 @@ Nothing changes for anybody until you give out the first role in a project. The 
 |---|---|---|
 | Somebody in a team still sees other teams' files | They have a role for the whole organisation too | Open their page. **What their roles come to** says which one. Take it away, in the group if that's where it comes from |
 | **You don't have access yet**, and they were in a team yesterday | They left the group, or are in too many | Look at their page on **Users**. It says if their groups were left out |
-| **Nobody can upload to** a project **yet** | The server's settings don't name the project | Step 4 under *Set up a team* |
+| **Nobody can upload to** a project **yet** | The server's settings don't name the project | Step 3 under *Set up a team* |
+| A team's files end as **Couldn't finish**, and **Policies** names a policy that's missing | Nobody has made it yet, or its name isn't exactly the one in the settings | Make it with that name, or have the name in the settings corrected |
+| **Policies** wants a policy that you've already made, or **Check who has these roles** shows an ID in place of a project's name | The settings have an ID that no project has | Compare it with the one on the project's page, and have whoever runs the server correct it |
 | Nobody can approve a file | The project has no approver besides whoever sent it, or the policy names people who've left | Give somebody the role there. If the policy names people, make a new one (SOP 7) |
 | The server doesn't start, and the log names **human.group_projects** | A mistake in that entry. The message says what | Correct it. On Azure, the old copy keeps running until then. With Docker or Kubernetes, the site is away |
 | A key custodian was given **Approver** in a project, and can't approve | A custodian never uploads or approves, whatever other roles they have. It does show them that project's files | Give the role to somebody else |

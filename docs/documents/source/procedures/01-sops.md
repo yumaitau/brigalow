@@ -340,6 +340,8 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
    source "$W/app-command"
    ```
 
+   **For a team's own key,** add `--for-project` with the project's name from `projects.json`, such as `--for-project payroll`. Do the same in step 12. In step 10, change the names in `projects.json` instead of `--policies`.
+
    The first command ends with the new key's ID. Give it to your key custodian. **Store the private folder again**, because the ID is now in it.
 
 5. As a key custodian, open **Keys**, add the new key with that ID, and create a certificate request (*Administrator Guide*, guide 4). Use the same name as last time, so App Control rules that go by name keep working.
@@ -440,7 +442,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
    ![The key's page says what's still on in Azure](images/key-still-on.png){.part}
 
    ::: warning
-   **Don't turn it off in the vault yet.** Brigalow can't start while it's connected to a key that's off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can't wait for that, cut the vault off instead, as in step 1. That stops all signing.
+   **Don't turn it off in the vault yet.** Brigalow can't start while it's connected to a key that's off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. **That goes for each team's key too:** one that's off in the vault keeps the whole site from starting, for every team. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can't wait for that, cut the vault off instead, as in step 1. That stops all signing.
    :::
 
    Each file's page says why, and tells people to ask your security team about copies they already have:
@@ -752,6 +754,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 | A rejection that was taken back as a mistake | Before 1.97, it says **Couldn't finish**. It can still be sent again | Lost |
 | Who looks after signed files, how often owners are asked, and what they answered (from 1.121) | Kept | **Lost, and the next upgrade doesn't bring it back.** Before you go back, open **Audit log**, search for `script.owner_changed`, and choose **Download for Excel**. It says who was given which file. Note the number of months on **Retention** too. After the next upgrade, hand the files over again (SOP 29) and set the months. The answers stay only in that download and in your SIEM, so owners are asked again |
 | Roles in one project (from 1.122) | Every version from 1.122 on has them. 1.121 and earlier can't run on this database | **Lost, and nobody with only such roles can get in.** Do SOP 34 first |
+| Projects that people can upload to besides the first one (from 1.122 of the Azure tool) | The older server takes them as they are, so nothing has to come out. Keep using the newer version's folder for `deploy`, as in step 1: the older tool doesn't know `--projects`. **Before 1.122 there are no teams,** so every approver, auditor and administrator sees every project's files | The same. A project that was made since the upgrade isn't in the copy of the database, so take it out of `projects.json` too, with `--project-gone` |
 | What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The feature comes back with the next upgrade. What people entered in it doesn't |
 
 **If it runs but isn't right, go back.** If **Overview** says that files are waiting for a service, wait until they're signed if you can. Versions before 1.93 don't know about waiting, so those files would fail there and need another upload and approval.
@@ -762,7 +765,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
    ```
 
-2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are nine so far. `--teams` came with 1.122: if you use it and you're going back to an earlier version, do SOP 34. `--macro-policy` and `--program-policy` came with 1.121: if you use them and you're going back to an earlier version, take them out of `app-command`, and add `--turn-off macro-policy,program-policy` for this one run, with only the ones you had. **Look at the number of approvers first.** The older version uses the review policy for every new file, so a program that needed two people may then need one. If that isn't good enough, switch to a review policy with two approvers before you go back (SOP 7), or turn programs off. Files that already wait keep the rule they have. A second `--tsa` came with 1.120: if you have more than one and you're going back to an earlier version, leave only the first in `app-command`, and add `--turn-off second-tsa` for this one run. `--revocation-list` came with 1.116: if you use it and you're going back to 1.115 or earlier, take it out of `app-command`, and add `--turn-off revocation-list` for this one run. `--marking` came with 1.113: if you use it and you're going back to 1.112 or earlier, put `--marking off` in `app-command`. `--second-person` came with 1.112: if you use it and you're going back to 1.111 or earlier, put `--second-person off` in `app-command`. Policies that still wait aren't used by the older version. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
+2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are nine so far. (`--projects` isn't one of them: older servers take several projects.) `--teams` came with 1.122: if you use it and you're going back to an earlier version, do SOP 34. `--macro-policy` and `--program-policy` came with 1.121: if you use them and you're going back to an earlier version, take them out of `app-command`, and add `--turn-off macro-policy,program-policy` for this one run, with only the ones you had. **Look at the number of approvers first.** The older version uses the review policy for every new file, so a program that needed two people may then need one. If that isn't good enough, switch to a review policy with two approvers before you go back (SOP 7), or turn programs off. Files that already wait keep the rule they have. A second `--tsa` came with 1.120: if you have more than one and you're going back to an earlier version, leave only the first in `app-command`, and add `--turn-off second-tsa` for this one run. `--revocation-list` came with 1.116: if you use it and you're going back to 1.115 or earlier, take it out of `app-command`, and add `--turn-off revocation-list` for this one run. `--marking` came with 1.113: if you use it and you're going back to 1.112 or earlier, put `--marking off` in `app-command`. `--second-person` came with 1.112: if you use it and you're going back to 1.111 or earlier, put `--second-person off` in `app-command`. Policies that still wait aren't used by the older version. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
 3. Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you're going back to.
    - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That's all.
    - **If you made a policy with SHA-384 or SHA-512** and you're going back to 1.114 or earlier, treat it as a Yes, even if nobody has used that policy. Those versions can't read it, and pages such as **Policies** would stop working.
@@ -1641,16 +1644,18 @@ Brigalow asks the owners and writes down what they say. **It doesn't stop anythi
 **Before you start.** Get a list of who uploads, who approves and who checks, from the team's manager. You need two approvers who don't only approve each other's files. Check that no old server is still running if you've just upgraded to 1.122. The *Administrator Guide*, guide 15, says what other teams can still find out. Make sure that the team knows.
 
 1. On **Overview**, choose **Create a project**. Note the project's ID from its page.
-2. Have a key custodian add a key for it and load a certificate (*Administrator Guide*, guide 4).
-3. Make its two policies on **Policies**.
-4. Have the project added to the server's settings, under `[[intake.bindings]]`, and Brigalow restarted. If groups give the roles, add them to `group_projects` in the same change.
+2. Choose the names of its two policies, such as `payroll-auto` and `payroll-review`.
+3. Have whoever runs the server let people upload to it. If groups give the roles, have them added in the same change.
+   - **On Azure:** add the project to `projects.json`, and `--projects "$W/projects.json"` to `app-command` if it isn't there yet. Run `source "$W/app-command"`. At the end, it prints the ID of the project's key. **Store the private folder again,** because it has that ID now (*Azure Deployment Guide*, section 12).
+   - **With Docker or Kubernetes:** add a `[[intake.bindings]]` block to `config.toml`, and restart Brigalow.
+4. Have a key custodian add the project's key on **Keys** and load a certificate (*Administrator Guide*, guide 4). On Azure, they need the ID from step 3. Then make the two policies with that key, and exactly the names from step 2. Until both are done, what the team sends ends as **Couldn't finish**, and nothing warns them. Ask them to wait.
 5. Without groups: open each person's page on **Users**, open **Roles in one project**, and tick their roles.
 6. **On the same page, untick their roles for the whole organisation, and choose Save access.** If a group gives one, take them out of it in your sign-in service, then choose **Only sign them out**.
 
 **Check it worked**
 
 - On **Users**, open the line that says how many people see every project's files. Nobody from the team has **Every file, in every project** beside their name.
-- **Check who has these roles** says nothing about the project.
+- **Check who has these roles** says nothing about the project, and **Policies** names nothing that's missing.
 - Somebody from the team uploads a harmless script and gets it signed. Then they upload one that needs a person, and a colleague approves it.
 - They open the address of a file from another project. It says **Page not found**.
 

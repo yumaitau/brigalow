@@ -876,7 +876,7 @@ without_review = "plain"
         self.assertEqual((made, [name for name in kept if "projects" in name], "besides the first" in printed), (set(), [], False))
 
     def test_three_projects_each_have_a_key_and_policies(self):
-        # AT-DEP-04.
+        # AT-DEP-02.
         printed, ended, config, sent, made, asked = self.with_projects([self.PAYROLL, self.FINANCE], keep=(kept := {}))
         self.assertIsNone(ended, printed)
         uploads = config["intake"]["bindings"]
@@ -930,6 +930,18 @@ without_review = "plain"
         # And all of them.
         _, ended, config, _, _, _ = self.with_projects(None, "--turn-off", "projects", vault=vault, had=kept, keep=kept)
         self.assertEqual((ended, len(config["intake"]["bindings"]), len(config["key_vault"]["bindings"]), kept["projects_on"]), (None, 1, 2, []))
+
+    def test_a_wrong_id_can_be_corrected(self):
+        wrong = {**self.PAYROLL, "project": "000000a9-0000-4000-8000-000000000000"}
+        _, _, _, _, vault, _ = self.with_projects([wrong], keep=(kept := {}))
+        # The tool can't know which of the two is right, so it asks first.
+        self.assertIn("--project-gone payroll", self.with_projects([self.PAYROLL], vault=vault, had=kept)[1])
+        _, ended, config, _, made, _ = self.with_projects([self.PAYROLL], "--project-gone", "payroll", vault=vault, had=kept, keep=kept)
+        self.assertEqual((ended, made), (None, {"script-signing-payroll-2"}))
+        self.assertEqual([(key["key_name"], key["project"]) for key in config["key_vault"]["bindings"]][2:], [("script-signing-payroll-2", self.PAYROLL["project"])])
+        self.assertEqual([one["project"] for one in config["intake"]["bindings"]], ["project", self.PAYROLL["project"]])
+        # The next key for the same name has another number, and a run with nothing new makes none.
+        self.assertEqual(self.with_projects([self.PAYROLL], vault=vault | made, had=kept)[4], set())
 
     def test_a_mistake_in_the_projects_file_changes_nothing(self):
         first = "000000f0-0000-4000-8000-000000000000"
