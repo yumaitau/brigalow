@@ -97,6 +97,7 @@ Who can sign, and with what, is decided by two things: **policies** and **keys**
 | **A new policy** | It waits on the **Policies** page, under **Waiting for a second administrator**. Nothing can use it. Any administrator or project administrator except whoever proposed it can choose **Confirm policy**. Any of them can choose **Remove proposal** |
 | **A key** | Whoever loaded its certificate can't activate it. Another key custodian checks the certificate and chooses **Activate key**. For a key without a certificate, it's whoever made the key |
 | **Email** | If it's on, everybody who can confirm a policy gets one when it waits. Every administrator gets another when it's confirmed. **Nobody gets one about a key that waits,** so whoever loads the certificate has to ask the other custodian |
+| **Overview and menu** | Whoever can be the second person sees what waits on the **Overview**, and a number next to **Policies** or **Keys** in the menu. Whoever proposed the policy, or got the key ready, doesn't |
 | **Audit log** | `policy.proposed`, `policy.created` with `proposed_by`, and `policy.proposal_removed` |
 
 ![A policy that waits for a second administrator](images/policies-waiting.png)
@@ -370,7 +371,7 @@ Your Azure operator changes this with SOP 22. **Agree it with your security team
 3. Choose the key. A key made for uploaded files gives you a policy for uploaded files.
 4. Choose the rest, using the table below.
 5. Check everything, because you can't change it later. Then choose **Create policy**.
-6. For uploaded files, ask whoever runs the server to switch to the new policy. SOP 7 in the *Standard Operating Procedures* has the steps. Nothing changes until they do.
+6. The page says whether uploads use it already, as on a new site. If they don't yet, ask whoever runs the server to switch to the new policy. SOP 7 in the *Standard Operating Procedures* has the steps. Nothing changes until they do.
 
 | Setting | Our advice |
 |---|---|
@@ -397,6 +398,13 @@ A signature covers a fingerprint of the file, and the hash is how that fingerpri
 
 This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name and switch to it.
 
+## What the page says after you make a policy
+
+- **A policy for uploaded files:** whether uploads use it already. If they don't, ask whoever runs the server to put its name in the settings. If the settings want approvers for that name and the policy has none, uploads can't use it, so make another one with a new name.
+- **Any other policy:** pipelines can use it straight away. If its key is offline, they can only use it while a release window is open.
+
+**In lab mode** with a real HSM, a policy for uploaded files can't use the HSM's keys. The form leaves them out and says why. Lab mode is only for tests, so whoever runs the server has to change the mode to production.
+
 # Signing keys and certificates
 
 ![The life of a signing key](diagrams/key-life.png)
@@ -406,6 +414,7 @@ Only a key custodian can move a key from one stage to the next:
 | Stage | What it means |
 |---|---|
 | **Not active yet** | The key exists in the HSM, and Brigalow knows about it. It can't sign yet |
+| **Issuer missing** | A certificate has been loaded, but this server doesn't know who issued it. Load it again with every other certificate you were sent. If that's all of them, the server needs your authority's root first |
 | **Ready to activate** | Your authority's certificate has been loaded and matches the key |
 | **Active** | It can sign |
 | **Disabled** | It can never sign again, and people can't download files it signed |
@@ -413,9 +422,11 @@ Only a key custodian can move a key from one stage to the next:
 
 ![The Keys page. One certificate ends soon, and another renews itself](images/keys.png)
 
+A certificate that has ended or was revoked before anybody activated the key shows **Certificate expired** or **Certificate revoked** instead. The key can't be activated with it.
+
 Administrators and auditors can open **Keys** too, but can't change anything there. From 60 days before a certificate ends, a number appears next to **Keys** in the menu. It goes once uploads use a new key.
 
-On a new site, **Set up signing** at the top of **Keys** shows what's done and what's next, until files can be signed:
+On a new site, **Set up signing** at the top of **Keys** shows what's done and what's next, until files can be signed. The **Overview** names the step that's stopping you:
 
 ![What's left to do on a new site](images/setup-signing.png)
 
@@ -473,6 +484,23 @@ You need the Key custodian role.
 
 A key for Azure Artifact Signing has no request to send. Choose **Get the certificate from Artifact Signing** instead of steps 4 and 5.
 
+## When nothing can be signed
+
+A box at the top of the **Overview**, **Keys** and **Policies** says so when a key that uploads need doesn't sign. Administrators, project administrators, key custodians and auditors see it. It's red, and it goes once uploads use a key that works.
+
+| What it says | What it means | What to do |
+|---|---|---|
+| **The authority has revoked the signing certificate** | Brigalow has turned off the key. Nothing more is signed, and nobody can download what it signed | Ask the authority why first. If somebody could have misused the key, follow SOP 9. Then replace the key |
+| **The signing key has been turned off** | Somebody disabled it. The same things stop | Replace the key |
+| **The signing certificate has expired** | Nothing more is signed. People can still download what's signed already | Replace the key (SOP 8) |
+| **Brigalow can't tell whether the signing certificate was revoked** | This one is yellow. Files wait for up to a day, and are signed once there's a list | Ask whoever runs Brigalow to look at the address in the box |
+
+If only one of the two policies is affected, the heading says that **some** files can't be signed. On **Keys**, an expired certificate has a box of its own.
+
+People who upload see a shorter warning on **Scripts** and **Folders**. It tells them to wait before they upload, or, if files will only wait, that they can go on.
+
+After a list comes back, the yellow box can stay for up to half an hour, until Brigalow looks again or signs a file.
+
 ## Renewing a certificate
 
 Brigalow never puts a second certificate on a key that's in use. When a certificate is due to expire, you make a new key, get a certificate for it, and move the policies across. Start **two months** before it expires, because your certificate authority and your Windows team both need time.
@@ -498,7 +526,7 @@ From then on:
 | What the list says | What happens |
 |---|---|
 | The certificate isn't on it | Files are signed as usual |
-| It's been revoked | It can't be activated. **If a key was using it, Brigalow turns the key off,** as a key custodian would in an emergency. Nothing more is signed with it, and nobody can download what it signed. The key's page says why. Administrators and key custodians get an email, if email is on |
+| It's been revoked | It can't be activated. **If a key was using it, Brigalow turns the key off,** as a key custodian would in an emergency. Nothing more is signed with it, and nobody can download what it signed. The **Overview**, **Keys**, **Policies** and the key's page say why. Administrators and key custodians get an email, if email is on |
 | There's no current list, or it's from another authority | Files that are ready wait for up to a day, and are signed once there's a list. Nobody has to approve them again. Files that a pipeline signs by their hash fail, and can be sent again |
 
 **It takes a while to notice.** Brigalow fetches the list about once an hour, and your authority may only publish a new one each day or each week. If Brigalow can't get a new list, it goes on with the one it has until that runs out. So if you know that a key was misused, don't wait for the list: follow SOP 9.
@@ -861,7 +889,7 @@ Several things for one person go in one email. It lists up to 30 of each kind, a
 
 **Without email, nobody is told any of this.** That includes an administrator who locks out the others. Until it's set up:
 
-1. Open the **Overview** each day. It shows certificates that are ending, and files that need someone.
+1. Open the **Overview** each day. It shows whether anything stops files from being signed, certificates that are ending, and files, policies and keys that need someone.
 2. In the **Audit log**, choose **Sign-ins and access** each week. It shows every change to someone's access, and who made it.
 
 If Brigalow sends its log to your SIEM, an alert there does the second one for you (guide 6).
