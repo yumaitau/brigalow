@@ -245,7 +245,9 @@ async fn the_exact_commit_is_shown(
     let sheet = s.html(&s.reviewer, "signed/export").await;
     // New columns go at the end, so that nothing that reads the others has to change.
     let first = sheet.lines().next().unwrap();
-    assert!(first.ends_with("\"Checked by\",\"Build system\",\"Repository\",\"Branch or tag\",\"Commit\",\"Environment\",\"Workflow or pipeline\",\"Run number\""));
+    let build = "\"Checked by\",\"Build system\",\"Repository\",\"Branch or tag\",\"Commit\",\"Environment\",\"Workflow or pipeline\",\"Run number\",";
+    let (_, after) = first.split_once(build).unwrap();
+    assert_eq!(after, "\"Owner\",\"Look at it again by (UTC)\",\"Last answer\",\"Answered by\",\"Answered (UTC)\"");
     let sheet = rows(&sheet);
     assert_eq!(sheet.len(), 3);
     for row in &sheet {
