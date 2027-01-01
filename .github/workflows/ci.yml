@@ -48,6 +48,8 @@ jobs:
         run: cargo check --locked -p brigalow-pkcs11 && cargo check --locked -p brig
       - name: Accessibility of every page
         run: python3 scripts/accessibility.py "$RUNNER_TEMP/pages"
+      - name: Pages that lock, wait and send, in a real browser
+        run: python3 scripts/behaviour.py "$RUNNER_TEMP/pages"
       - name: Independent script signature verification
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends osslsigncode

@@ -59,6 +59,7 @@ A shield with a leaf inside, amber on the left half and deeper orange on the rig
 - **Progress:** four steps on every file's page: uploaded, checked, reviewed, signed.
 - **Result:** one panel that says why, who, when and what to do next, in that order, for every way an upload can end. The link to its guide is on the right, so the box is no bigger than what it says. A signed file's time is in the steps under it instead.
 - **Your decision:** a bar that stays at the bottom of the screen. It and the box that asks for a reason have a shadow, because they sit on top of the page. Nothing else does.
+- **Corner box:** over the page at the top right, for what somebody has to hear about without losing their place: the page is about to lock, or there's news about a file they're deciding on. It never moves anything, closes anything, or goes while the mouse is on it.
 - **Box:** only for asking why something is rejected. Everything else happens on the page.
 - **Motion:** none, apart from instant hover and focus states.
 
@@ -74,6 +75,7 @@ A shield with a leaf inside, amber on the left half and deeper orange on the rig
 - Every page links to the guide for what people do there, and **Help** is at the top of every page. Guides use the exact words on the buttons, and explain what the page itself no longer does. A test fails if a guide names a button, link or status that doesn't exist, so change the guide with the screen.
 - If someone can't do something, say why and who can. Never just leave the button out. In a list, say only who. The reason is on the page it opens.
 - Try a page with real data before calling it done. What reads well once can be noise on twenty rows: leave out a project's name when there's only one, or a file's name when it's already in the row.
+- A page that changes by itself never takes away what somebody is typing or deciding on. It says that there's news, and they choose when. It never counts as using the page, and a screen reader hears what changed.
 - Work waiting for this person shows as a count in the sidebar and a prompt on the overview.
 - Lab mode must be impossible to miss.
 - No inline styles: the content security policy blocks them.

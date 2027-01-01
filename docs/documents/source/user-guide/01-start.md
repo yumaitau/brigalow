@@ -40,7 +40,7 @@ Your role is shown beside your name, at the top right. You can have more than on
 
 ![What you see if nobody has given you a role. It names the account you used](images/no-access.png){.part}
 
-You stay signed in for up to an hour. If you leave the page for 15 minutes, it locks, and you sign in again. Two minutes before, a box in the corner says so. Choose **Keep it open**, press a key or move the mouse, and it stays. Your organisation may have chosen another time.
+You stay signed in for up to an hour. If you leave the page for 15 minutes, it locks, and you sign in again. Two minutes before, a box in the corner says so. Choose **Keep it open**, press a key or move the mouse, and it stays. The box then says **This page will stay open** for a few seconds, and goes. Nothing else on the page closes, and what you were typing stays. Your organisation may have chosen another time.
 
 ![The warning in the corner, two minutes before a page locks](images/lock-warning.png)
 
@@ -314,6 +314,12 @@ A few habits help a harmless script get through on its own:
 ![Your own script, waiting for a reviewer](images/own.png)
 
 **Waiting for** names the people who can approve it. If anyone with the Approver role can, whoever signed in last is first. **Decide by** says when the request closes. You can't approve your own upload, even if you're an approver.
+
+**You can leave the page open.** It asks for news every half minute at first, and then every two minutes or so. Once somebody decides, the page changes by itself. A tab you aren't looking at catches up when you go back to it. A folder's page does the same.
+
+- **If you're typing, or a box is open, the page doesn't change.** A box in the corner says **There's news about this file**. Choose **Show what's new** when you're ready. What you typed on that page is gone after that.
+- **Waiting doesn't count as using the page.** It still locks, and you're still signed out after an hour.
+- **If it says that the page has stopped updating,** you've been signed out or your access has changed. Choose the button in that box.
 
 ## If you find a mistake while it waits
 
@@ -669,7 +675,7 @@ One rejection stops the request, even if someone else has approved it.
 
 **If you're signed out while you're reading,** your decision isn't saved. Sign in again, and Brigalow takes you back to the file. A reason you'd started typing is still there when you choose **Reject** again, as long as you use the same browser tab.
 
-**If someone decides before you do,** your page can be out of date. When you choose a button, it says **This was already decided**, who decided and what they said. Your choice isn't used. If they approved something you'd have rejected, open the file and choose **Stop this file**.
+**If someone decides before you do,** a box in the corner says **There's news about this file** within a minute or two. Nothing else changes until you choose **Show what's new**. If you choose a button before that, it says **This was already decided**, who decided and what they said. Your choice isn't used. If they approved something you'd have rejected, open the file and choose **Stop this file**.
 
 ## If a signed file needs a reviewer
 
@@ -1485,6 +1491,16 @@ If yours is bigger, send the folders inside it one at a time, or use a script (s
 
 If it stops, open the folder in Brigalow and choose the same folder again. It carries on from there.
 
+**A big folder can take longer than you can stay signed in.** That's an hour, however much you use the page. When it ends, the page says how many files were sent. Nothing you sent is lost:
+
+1. Choose **Sign in and carry on**. After you've signed in, you're on the folder's page.
+2. Under **Send this folder again**, choose the same folder.
+3. Choose **Send what's new**. It carries on where it stopped.
+
+To get the most out of an hour, sign out and in again just before you start. For hundreds of files, `Send-ForSigning.ps1` can sign in again by itself (see *Without a browser*).
+
+While files are being sent, the page doesn't lock. Lock your computer if you walk away.
+
 ## Read the result
 
 Once everything is sent, you can close the page. If your organisation has turned on email, you get one message at the end.
@@ -1544,7 +1560,7 @@ Before version 1.102, the checks only noted **that** a script starts something w
 
 ## Use the signed copies
 
-1. On the folder's page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several. **If some files aren't signed, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. Files that somebody else had signed already aren't counted. Don't give that one to anybody as the finished module: with `AllSigned` on, Windows won't load it.
+1. On the folder's page, download the signed copies. They come as a `.zip` file with the same folders inside. **If it doesn't have everything, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. It has whatever is signed when you choose the button, even if the page is older than that. A folder with more than 250 signed files, or over 100 MB of them, has several `.zip` files. Each name says which ones are in it, such as `Contoso.Tools - only 250 of 600 signed (251 to 500).zip`, and you need them all. Files that somebody else had signed already aren't counted. Don't give one with **only** in its name to anybody as the finished module: with `AllSigned` on, Windows won't load it.
 2. In File Explorer, right-click the `.zip` file and choose **Properties**. If there's an **Unblock** box, tick it, then choose **OK**.
 
    ![Tick Unblock before you extract](../proof/folders/zip-unblock.png){.part width=7cm}
