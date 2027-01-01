@@ -46,8 +46,9 @@ fn at_key_12_signing_carries_on_after_the_connection_was_lost() {
     let pin = std::env::var("BRIGALOW_TEST_HSM_PIN").unwrap();
     let module = std::env::var("BRIGALOW_TEST_HSM_MODULE").unwrap();
     let module = Path::new(&module);
-    assert!(Hsm::open(module, "no such token", pin.clone()).is_err());
+    // First, because the library is unloaded when nobody has it, and then it isn't running either.
     let other = Pkcs11::new(module).unwrap();
+    assert!(Hsm::open(module, "no such token", pin.clone()).is_err());
     other.clone().finalize().unwrap();
     let hsm = Hsm::open(module, TOKEN, pin.clone()).unwrap();
     let key = hsm.generate(Algorithm::P256, Purpose::Test).unwrap();
