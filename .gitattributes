@@ -1,3 +1,6 @@
+# Every file is what was published, byte for byte, on every computer. Otherwise Git for Windows changes line endings, and the
+# checksums in docs/releases don't match.
+* -text
 # Signed evidence: changing a single byte, including line endings, breaks the signatures.
 docs/proof/** -text
 *.woff2 binary

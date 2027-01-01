@@ -2,12 +2,13 @@
 """The files that come with each published version, so that an organisation can check its copy and say what's in it.
 
 python3 scripts/release_files.py make             for whoever publishes a version: write docs/releases/<version>
-python3 scripts/release_files.py check            for everyone: is this copy exactly what was published?
+python3 -I -B scripts/release_files.py check      for everyone: is this copy exactly what was published?
 python3 scripts/release_files.py built IMAGE ...  after building: what's really in your own images. Needs Syft
 
 `make` writes SHA256SUMS (every file in the source), inventory.cdx.json (every library, font and base image, in the
 CycloneDX format) and build-record.json. None of them is signed. `check` only needs Python, and no network. It can't tell
-who published a copy, so compare the code it prints with whoever supplied Brigalow to you.
+who published a copy, and a changed copy could bring a changed checker. So compare Git's own code first, in a fresh clone.
+`-I -B` keeps Python from running or leaving files in this folder that nobody published.
 """
 import argparse
 import datetime
@@ -18,9 +19,6 @@ import re
 import subprocess
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import notices  # noqa: E402
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RELEASES = "docs/releases/"
 DOCKERFILES = ("Dockerfile", "deploy/sandbox/Dockerfile", "deploy/sandbox-windows/Dockerfile")
@@ -28,6 +26,13 @@ DOCKERFILES = ("Dockerfile", "deploy/sandbox/Dockerfile", "deploy/sandbox-window
 
 def run(*command, cwd=None):
     return subprocess.run(command, cwd=cwd or ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def licences():
+    """Only for whoever publishes. Checking a copy must not run anything else that's in it."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import notices
+    return notices
 
 
 def version(root=ROOT):
@@ -43,9 +48,8 @@ def digest(path):
 
 
 def tracked(root):
-    """Every file in the source, apart from these lists themselves."""
-    names = run("git", "ls-files", "-z", cwd=root).split("\0")
-    return sorted(n for n in names if n and not n.startswith(RELEASES))
+    """Every file in the source, with the lists of earlier versions."""
+    return sorted(filter(None, run("git", "ls-files", "-z", cwd=root).split("\0")))
 
 
 def sums(root, names):
@@ -70,7 +74,7 @@ def base_images(root=ROOT):
     for file in DOCKERFILES:
         stages = set()
         for line in (root / file).read_text().splitlines():
-            match = re.match(r"FROM\s+(\S+)(?:\s+AS\s+(\S+))?", line, re.IGNORECASE)
+            match = re.match(r"FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", line, re.IGNORECASE)
             if not match:
                 continue
             if match[1] not in stages:
@@ -80,7 +84,17 @@ def base_images(root=ROOT):
                     found[name]["used_by"].append(file)
             if match[2]:
                 stages.add(match[2])
+    # The setup jobs use this one, with the database owner's password.
+    postgres = re.search(r'^POSTGRES = "(sha256:[0-9a-f]{64})"$', (root / "deploy/azure/deploy.py").read_text(), re.MULTILINE)[1]
+    found["postgres"] = {"name": "docker.io/library/postgres:16-alpine", "digest": postgres, "used_by": ["deploy/azure/deploy.py"]}
     return list(found.values())
+
+
+def split_tag(name):
+    """A colon before the last slash is a port."""
+    path, slash, last = name.rpartition("/")
+    last, _, tag = last.partition(":")
+    return path + slash + last, tag
 
 
 def inventory(root=ROOT):
@@ -91,7 +105,7 @@ def inventory(root=ROOT):
         value = dict(re.findall(r'^(name|version|checksum) = "([^"]+)"$', block, re.MULTILINE))
         if "checksum" in value:
             checksums[value["name"], value["version"]] = value["checksum"]
-    parts = []
+    notices, parts = licences(), []
     for name, licence, link, _ in notices.OURS:
         words = name.split(" ")
         number = next((w for w in words if w[0].isdigit()), None)
@@ -108,8 +122,8 @@ def inventory(root=ROOT):
             part["hashes"] = [{"alg": "SHA-256", "content": checksum}]
         parts.append(part)
     for image in base_images(root):
-        name, _, tag = image["name"].rpartition(":")
-        part = {"type": "container", "name": name, "version": tag}
+        name, tag = split_tag(image["name"])
+        part = {"type": "container", "name": name} | ({"version": tag} if tag else {})
         if image["digest"]:
             part["hashes"] = [{"alg": "SHA-256", "content": image["digest"].removeprefix("sha256:")}]
         parts.append(part)
@@ -133,7 +147,8 @@ def record(root, names):
         "signed": False,
         "note": "Nobody has signed this. It says how this version was put together, and it doesn't prove who did it.",
         "version": version(root),
-        "source_commit": run("git", "rev-parse", "HEAD", cwd=root),
+        # These files are saved in the next commit, which is the one with the tag.
+        "commit_before_these_files": run("git", "rev-parse", "HEAD", cwd=root),
         "made": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "files": len(names),
         "tools": {"git": first("git", "--version"), "rust": first("rustc", "--version"), "cargo": first("cargo", "--version"), "python": sys.version.split()[0]},
@@ -159,24 +174,37 @@ def make(root=ROOT):
     print(f"wrote {folder}. Its code is {digest(folder / 'SHA256SUMS')}")
 
 
+def found_in(root):
+    """Every file there is, hidden ones too. Git keeps its own things in .git, and nothing is built from those."""
+    found, folders = set(), [root]
+    while folders:
+        for path in folders.pop().iterdir():
+            if path == root / ".git":
+                continue
+            if path.is_dir() and not path.is_symlink():
+                folders.append(path)
+            else:
+                found.add(path.relative_to(root).as_posix())
+    return found
+
+
 def check(root=ROOT):
     file = root / RELEASES / version(root) / "SHA256SUMS"
     if not file.exists():
-        raise SystemExit(f"Version {version(root)} has no list of checksums, so it isn't a published version. Get one that has a tag.")
+        raise SystemExit(f"Version {version(root)} has no list of checksums, so it isn't a published version. Get one that has a tag, 1.110 or later.")
     listed = read_sums(file.read_text())
     wrong = [n for n, expected in listed.items() if (root / n).is_symlink() or not (root / n).is_file() or digest(root / n) != expected]
     # A file that nobody published could be built into an image all the same.
-    there = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() or p.is_symlink()}
-    ours = (".git/", RELEASES, "target/", "fuzz/target/")
-    extra = sorted(n for n in there - set(listed) if n != ".git" and not n.startswith(ours) and "/__pycache__/" not in f"/{n}")
+    extra = sorted(found_in(root) - set(listed) - {file.relative_to(root).as_posix()})
     for name in wrong[:20]:
         print("changed or missing:", name)
     for name in extra[:20]:
         print("not in the published version:", name)
     if wrong or extra:
-        raise SystemExit(f"This copy isn't what was published: {len(wrong)} changed or missing, {len(extra)} extra. Don't build it. Get the version again.")
-    print(f"All {len(listed)} files are what was published as version {version(root)}.")
-    print("Now compare this code with whoever supplied Brigalow to you, by phone or another way you trust:")
+        raise SystemExit(f"This copy isn't what was published: {len(wrong)} changed or missing, {len(extra)} extra. Don't build it. Clone the version again, into a new folder.")
+    print(f"All {len(listed)} files are what was published as version {version(root)}, and there are no others.")
+    print("This only counts in a fresh clone whose Git code (git rev-parse HEAD) you've compared already.")
+    print("Now compare this code too, by phone or another way you trust:")
     print(digest(file))
 
 
@@ -186,14 +214,16 @@ def built(images, output, root=ROOT):
     for image in images:
         if not re.search(r"@sha256:[0-9a-f]{64}$", image):
             raise SystemExit(f"{image}: name the exact image, with @sha256: and its digest. A tag can point at another one tomorrow.")
-        name = re.sub(r"[^A-Za-z0-9.-]+", "-", image.split("@")[0].rsplit("/", 1)[-1])
+        name, _, exact = image.partition("@sha256:")
+        # Two images can have the same name, such as both sandboxes.
+        name = re.sub(r"[^A-Za-z0-9.-]+", "-", name.rsplit("/", 1)[-1]) + "-" + exact[:12]
         file = output / f"{name}.cdx.json"
         subprocess.run(["syft", "scan", f"registry:{image}", "--quiet", "--output", f"cyclonedx-json={file}"], check=True)
         parts = len(json.loads(file.read_text()).get("components", []))
         if not parts:
             raise SystemExit(f"Syft found nothing in {image}, which can't be right. Don't rely on {file}.")
         made.append({"image": image, "inventory": file.name, "sha256": digest(file), "components": parts})
-    result = {"signed": False, "version": version(root), "source_commit": run("git", "rev-parse", "HEAD", cwd=root),
+    result = {"signed": False, "checked_out_version": version(root), "checked_out_commit": run("git", "rev-parse", "HEAD", cwd=root),
               "made": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "syft": run("syft", "--version"), "images": made}
     (output / "images.json").write_text(json.dumps(result, indent=1) + "\n")
     for one in made:

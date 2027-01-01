@@ -27,10 +27,10 @@ In a fresh clone, the code stands for every file in the version. Ask whoever sup
 **From version 1.110 on, check every file as well.** Git's own code uses an older kind of fingerprint, SHA-1. This uses SHA-256, and finds added files too:
 
 ```bash
-python3 scripts/release_files.py check
+python3 -I -B scripts/release_files.py check
 ```
 
-It ends with a second code. Compare that one in the same call. [Checking a release](../assurance/releases.md) says what it covers, and how to list what's in the images you build.
+Do it before anything else, because it also reports files that later steps make. It ends with a second code. Compare that one in the same call. [Checking a release](../assurance/releases.md) says what it covers, and how to list what's in the images you build.
 
 ## 1. Choose names and make a private folder
 
@@ -202,17 +202,17 @@ Register the key and ask for a certificate request:
 api "$B/v1/orgs/$ORG/projects/$PROJECT/keys" \
   --data "{\"remote_key\":\"$KEY\",\"algorithm\":\"rsa3072\",\"purpose\":\"intake\",\"offline\":false}"
 api "$B/v1/orgs/$ORG/keys/$KEY/csr" --data '{"subject":"CN=Example Department Script Signing,O=Example Department"}' \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > code-signing-request.csr
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["csr"])' > "$W/code-signing-request.csr"
 ```
 
 **Keep a copy of `$W` where your Azure operators keep such things now**, before you wait for the certificate. Leave out `session.txt` and `session.json`, and `root.key` if it's there.
 
-Send `code-signing-request.csr` to your certificate authority. Ask for a **code signing** certificate, with the words in [What to ask for](signing-certificate.md#what-to-ask-for). The name you put in the subject is what people see as the publisher.
+Send `code-signing-request.csr`, in your private folder, to your certificate authority. Ask for a **code signing** certificate, with the words in [What to ask for](signing-certificate.md#what-to-ask-for). The name you put in the subject is what people see as the publisher.
 
-**Check your authority can be used, ideally before you order.** Brigalow can't check everything a certificate can say, and refuses a chain it can't check. Some government authorities say things it can't. Run these on each of your authority's issuing certificates, on its root, and later on your new certificate:
+**Check your authority can be used, ideally before you order.** Brigalow can't check everything a certificate can say, and refuses a chain it can't check. Some government authorities say things it can't. Save each of your authority's issuing certificates in your private folder, `$W`, as `issuing-ca.der`, and its root as `root.pem`. Later, save your new certificate there as `script-signing.der`. Keep them out of the repository folder, so that checking your copy still works. Run these on each one:
 
 ```bash
-for f in issuing-ca.der "$W/root.pem" script-signing.der; do
+for f in "$W/issuing-ca.der" "$W/root.pem" "$W/script-signing.der"; do
   [ -f "$f" ] || continue
   echo "== $f"
   openssl x509 -in "$f" -noout -text | grep -E 'critical|secp521r1'
@@ -232,15 +232,15 @@ If not, Brigalow can't use that authority today. Stop here and ask whoever runs 
 
 ```bash
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n' > "$W/leaf.ext"
-openssl x509 -req -in code-signing-request.csr -CA "$W/root.pem" -CAkey "$W/root.key" -days 365 \
-  -extfile "$W/leaf.ext" -outform DER -out script-signing.der
+openssl x509 -req -in "$W/code-signing-request.csr" -CA "$W/root.pem" -CAkey "$W/root.key" -days 365 \
+  -extfile "$W/leaf.ext" -outform DER -out "$W/script-signing.der"
 ```
 
 When it comes back, save it and any issuing certificates in DER format, and load them with the signing certificate first:
 
 ```bash
 python3 -c 'import json,sys; print(json.dumps({"chain": [list(open(f,"rb").read()) for f in sys.argv[1:]]}))' \
-  script-signing.der issuing-ca.der > "$W/chain.json"
+  "$W/script-signing.der" "$W/issuing-ca.der" > "$W/chain.json"
 api "$B/v1/orgs/$ORG/keys/$KEY/certificate" --data "@$W/chain.json"
 api "$B/v1/orgs/$ORG/keys/$KEY/activate" --data '{}'
 ```
@@ -341,7 +341,7 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). Get the new one with `git fetch --tags` and `git checkout v1.105`, open a working session, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). **Clone the repository again, into a new folder,** then get the new version with `git checkout v1.105` and check it, as in *Before you start*. Your private folder stays where it is. Open a working session in the new folder, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"

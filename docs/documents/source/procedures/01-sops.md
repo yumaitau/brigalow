@@ -689,7 +689,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```
 
    No answer means that nothing changed. **For each file it lists, look at where it's used.** If it isn't the newest any more, put the newest one there.
-3. Get the version you tested. This lists them, then moves to one:
+3. Get the version you tested. **Clone the repository again, into a new folder,** so that nothing from before is in it. Your private folder stays where it is. In the new folder, this lists the versions, then moves to one:
 
    ```bash
    git fetch --tags
@@ -700,7 +700,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
    Get that code by another route, such as a phone call. If it's different, stop: the copy isn't the one that was tested.
 
-   **From version 1.110 on,** also run `python3 scripts/release_files.py check`. It compares every file with a list of checksums, finds added ones, and ends with a second code to compare in the same call.
+   **From version 1.110 on,** also run `python3 -I -B scripts/release_files.py check`. It compares every file with a list of checksums, finds added ones, and ends with a second code to compare in the same call.
 
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**. Files that wait for a reviewer can go on waiting, and so can a folder that somebody is still sending: they choose the same folder again afterwards, and it carries on.
 5. Build both images. The malware scanner and the rules that read scripts are in the second one:

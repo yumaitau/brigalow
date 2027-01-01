@@ -10,33 +10,45 @@ From version 1.110 on, each published version has a folder in the source, `docs/
 
 | File | What's in it |
 | --- | --- |
-| `SHA256SUMS` | A SHA-256 checksum for every file in the source, and for the two files below |
+| `SHA256SUMS` | A SHA-256 checksum for every file in the source, and for the two files below. It doesn't cover file permissions or empty folders |
 | `inventory.cdx.json` | Every library, font and base image, with versions, licences and checksums, in the CycloneDX 1.6 format. Most scanners can read it (ism-1730) |
-| `build-record.json` | The commit, when the version was put together, the tools, the exact base images, and what isn't fixed to one version. It says itself that it isn't signed (ism-2056) |
+| `build-record.json` | The last commit before these files were added, when the version was put together, the tools, the exact base images, and what isn't fixed to one version. It says itself that it isn't signed (ism-2056) |
 
 ## Check your copy
 
-```bash
-python3 scripts/release_files.py check
-```
+Do this in a **fresh clone, in a new folder,** each time you install or upgrade. A folder that's been used has other files in it, and the check says so.
 
-It needs Python 3.10 or later and no network. It looks for files that were changed, taken out **or added**, because an added file could end up in an image too. Then it prints a code. **Ask whoever supplies Brigalow to you for that code by another route, such as a phone call, and compare.** One code covers every file.
+1. Compare Git's own code for the version, `git rev-parse HEAD`, with whoever supplies Brigalow to you, by another route such as a phone call. **Don't leave this out.** A changed copy could bring a changed checker.
+2. Check every file:
 
-If it finds anything, don't build that copy. Clone the repository again, into a new folder.
+   ```bash
+   python3 -I -B scripts/release_files.py check
+   ```
 
-A version that has no list isn't published, and the command says so.
+   It needs Python 3.10 or later and no network. It looks for files that were changed, taken out **or added**, because an added file could end up in an image too. `-I -B` keeps Python from running anything else in that folder.
+3. It ends with a code. Compare that in the same call. Git's code uses SHA-1, and this one uses SHA-256.
+
+If anything differs, don't build that copy.
+
+**Without our checker,** `sha256sum --check --quiet docs/releases/<version>/SHA256SUMS` compares the same files, and `sha256sum` on that list itself gives the same code. It doesn't notice added files.
+
+A version that has no list isn't published, or is older than 1.110.
 
 ## List what's in your images
 
 Debian's and Microsoft's own packages are the newest on the day you build, so no list of ours can name them. After you've built the images, with [Syft](https://github.com/anchore/syft) installed:
 
 ```bash
-image() { echo "$R.azurecr.io/$1@$(az acr repository show --subscription "$S" -n "$R" --image "$1:1" --query digest -o tsv)"; }
-az acr login --subscription "$S" -n "$R"
-python3 scripts/release_files.py built "$(image brigalow)" "$(image brigalow-sandbox)" --output "$W/images-$(date +%F)"
+export SYFT_REGISTRY_AUTH_AUTHORITY="$R.azurecr.io" SYFT_REGISTRY_AUTH_USERNAME=00000000-0000-0000-0000-000000000000
+export SYFT_REGISTRY_AUTH_PASSWORD=$(az acr login --subscription "$S" -n "$R" --expose-token --query accessToken -o tsv)
+image() { echo "$R.azurecr.io/$1@$(az acr repository show --subscription "$S" -n "$R" --image "$1:$2" --query digest -o tsv)"; }
+python3 scripts/release_files.py built "$(image brigalow 1)" "$(image brigalow-sandbox 1)" --output "$W/images-$(date +%F)"
+unset SYFT_REGISTRY_AUTH_PASSWORD
 ```
 
-`$S`, `$R` and `$W` are from the [setup guide](../guides/azure-setup.md). It writes one CycloneDX file for each image, and `images.json` with the exact images, the commit and a checksum for each list. Keep the folder with your build log. Give the lists to your vulnerability scanner, and make new ones each time you build.
+If you use the Windows sandbox, add `"$(image brigalow-sandbox windows)"`. We've tried `built` with a public image, and not yet with a registry in Azure.
+
+It writes one CycloneDX file for each image, and `images.json` with the exact images, a checksum for each list, and the version in this folder when you ran it. Run it straight after you build, so that this is the version the images came from. Keep the folder with your build log. Give the lists to your vulnerability scanner, and make new ones each time you build.
 
 **Syft downloads nothing of yours.** It reads the images from your registry. It may ask its makers' site whether there's a newer Syft: `export SYFT_CHECK_FOR_APP_UPDATE=false` turns that off.
 
