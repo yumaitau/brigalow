@@ -1559,18 +1559,6 @@ async fn a_file_waits_while_a_service_is_away(
 ) {
     let org = f.orgs[0];
     let tenant = f.store.tenant(org);
-    let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
-    let timestamps = |path: &str| {
-        let mut client = brigalow_crypto::timestamp::Client::new(
-            &format!("{}/{path}", std::env::var("BRIGALOW_TEST_TSA_URL").unwrap()),
-            Some(&std::fs::read(secrets.join("ca.crt")).unwrap()),
-            std::fs::read(secrets.join("tsa.der")).unwrap(),
-            vec![std::fs::read(secrets.join("ca.der")).unwrap()],
-        )
-        .unwrap();
-        client.waits = vec![];
-        client
-    };
     let server = |tsa, keys| AppState {
         intake: Some(service.clone()),
         portal: Default::default(),
@@ -1594,7 +1582,10 @@ async fn a_file_waits_while_a_service_is_away(
         });
         keys
     };
-    let away = server(timestamps("down"), watched(false));
+    use super::timestamps::{address, services};
+    let away = server(services(&[address("down")], 0), watched(false));
+    let both_away = services(&[address("down"), address("down")], 0);
+    let both_away = server(both_away, watched(false));
     let no_key = server(f.tsa.clone(), watched(true));
     let back = server(f.tsa.clone(), f.keys.clone());
     let run = |sql: &'static str, id: Uuid| sqlx::query(sql).bind(org).bind(id).execute(&f.admin);
@@ -1627,9 +1618,9 @@ async fn a_file_waits_while_a_service_is_away(
             AND r.record->>'failure'=$3 AND r.record->>'output' IS NULL
             AND 1=(SELECT count(*) FROM brigalow.audit_entries a WHERE a.org_id=$1 AND a.entry->>'action'='request.waiting' AND a.entry->>'subject'=$2::text)
         FROM brigalow.sign_requests r WHERE r.org_id=$1 AND r.id=$2";
-    // The second time, it's still away. It waits again, and the log doesn't fill up with that.
-    for _ in 0..2 {
-        brigalow_server::signing::recover_jobs(&away, org)
+    // The second time, it's still away, and so is another service. It waits again, and the log doesn't fill up with that.
+    for away in [&away, &both_away] {
+        brigalow_server::signing::recover_jobs(away, org)
             .await
             .unwrap();
         let mut left = 100;

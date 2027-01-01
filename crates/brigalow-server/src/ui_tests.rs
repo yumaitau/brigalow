@@ -731,6 +731,11 @@ fn audit() -> LogTemplate {
             "credential.issued",
             serde_json::json!({"kind":"session"}),
         ),
+        (
+            "sam",
+            "request.signed",
+            serde_json::json!({"reason":null,"timestamp_service":"time.another.example","timestamp_untrusted":["timestamp.example"]}),
+        ),
     ];
     let script = Uuid::from_u128(11);
     let files = [(script, ("Restart-PrintSpooler.ps1".to_string(), true))].into();
@@ -745,7 +750,8 @@ fn audit() -> LogTemplate {
                 action: action.into(),
                 subject: match action {
                     "access.changed" => "sam".into(),
-                    "script.scanned" | "script.uploaded" | "approval.decided" => script.to_string(),
+                    "script.scanned" | "script.uploaded" | "approval.decided"
+                    | "request.signed" => script.to_string(),
                     _ => String::new(),
                 },
                 details,

@@ -94,12 +94,10 @@ async fn run() -> Result<(), &'static str> {
             })
         })
         .transpose()?;
-    let tsa = config
-        .tsa
-        .as_ref()
-        .map(|t| t.client())
-        .transpose()
-        .map_err(|_| "invalid TSA configuration")?;
+    let tsa = config.timestamps().map_err(|(service, error)| {
+        tracing::error!(service, %error, "timestamp service configuration rejected; the first one in the file is service 1");
+        "invalid TSA configuration"
+    })?;
     let gates = brigalow_server::gates::Gates::new(&config.gates)?;
     // Signing in to Key Vault uses a blocking client, which can't be made on an async thread.
     let webhooks = config.notifications.clone();

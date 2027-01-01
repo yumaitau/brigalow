@@ -24,7 +24,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 struct Fixture {
     keys: brigalow_server::keys::KeyService,
-    tsa: brigalow_crypto::timestamp::Client,
+    tsa: brigalow_server::timestamps::Services,
     router: Router,
     store: Store,
     admin: PgPool,
@@ -201,13 +201,14 @@ async fn fixture() -> Fixture {
             der: std::fs::read(secrets.join("ca.der")).unwrap(),
         }],
     };
-    let tsa = brigalow_crypto::timestamp::Client::new(
+    let tsa: brigalow_server::timestamps::Services = brigalow_crypto::timestamp::Client::new(
         &std::env::var("BRIGALOW_TEST_TSA_URL").unwrap(),
         Some(&std::fs::read(secrets.join("ca.crt")).unwrap()),
         std::fs::read(secrets.join("tsa.der")).unwrap(),
         vec![std::fs::read(secrets.join("ca.der")).unwrap()],
     )
-    .unwrap();
+    .unwrap()
+    .into();
     let router = application(AppState {
         intake: None,
         portal: Default::default(),
@@ -2242,15 +2243,16 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         .await
         .unwrap();
     let timestamps = |path: &str, tries: usize| {
-        let mut client = brigalow_crypto::timestamp::Client::new(
+        let client = brigalow_crypto::timestamp::Client::new(
             &format!("{}/{path}", std::env::var("BRIGALOW_TEST_TSA_URL").unwrap()),
             Some(&std::fs::read(secrets.join("ca.crt")).unwrap()),
             std::fs::read(secrets.join("tsa.der")).unwrap(),
             vec![std::fs::read(secrets.join("ca.der")).unwrap()],
         )
         .unwrap();
-        client.waits = vec![std::time::Duration::from_millis(20); tries - 1];
-        client
+        let mut services = brigalow_server::timestamps::Services::from(client);
+        services.waits = vec![std::time::Duration::from_millis(20); tries - 1];
+        services
     };
     let with_timestamps = |tsa| {
         application(AppState {
@@ -5506,5 +5508,7 @@ mod retention;
 mod revoked;
 #[path = "support/second.rs"]
 mod second;
+#[path = "support/timestamps.rs"]
+mod timestamps;
 #[path = "support/versions.rs"]
 mod versions;

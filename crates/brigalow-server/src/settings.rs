@@ -50,7 +50,7 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
         .map(|(name, url)| (name.to_string(), json!(url)))
         .collect();
     let mut all = json!({"uploads":uploads,"groups":groups,"sign_in":sign_in,"pipelines":pipelines,"checks":checks,
-           "timestamps":state.tsa.as_ref().map(|t| t.host()),"test_only":state.mode == crate::config::Mode::Lab});
+           "timestamps":state.tsa.as_ref().map(|t| t.names()),"test_only":state.mode == crate::config::Mode::Lab});
     // Left out when they aren't used, so an upgrade by itself doesn't look like a change.
     if let Some(seconds) = state.portal.lock {
         all["lock_after_minutes"] = json!(seconds / 60);

@@ -36,6 +36,7 @@ pub mod settings;
 mod siem;
 pub mod signing;
 pub mod threats;
+pub mod timestamps;
 #[cfg(test)]
 mod ui_tests;
 mod users;
@@ -59,7 +60,7 @@ pub struct AppState {
     pub mode: Mode,
     pub identity: Option<Arc<auth::Identity>>,
     pub keys: Option<keys::KeyService>,
-    pub tsa: Option<brigalow_crypto::timestamp::Client>,
+    pub tsa: Option<timestamps::Services>,
     pub notifications: notifications::Notifications,
     pub gates: gates::Gates,
     /// None unless the operator configures script intake; uploads are off by default.

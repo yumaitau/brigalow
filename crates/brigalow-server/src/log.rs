@@ -227,6 +227,18 @@ fn notification_details(d: &Value, include_reason: bool) -> String {
     }
     parts.join(". ")
 }
+/// Which timestamp service was used, and which one sent a wrong answer. That could be somebody changing its answers, so it's
+/// here as well as in the server's own log.
+fn timestamps(d: &Value) -> String {
+    let wrong = d["timestamp_untrusted"].as_array().into_iter().flatten();
+    let wrong = wrong
+        .filter_map(Value::as_str)
+        .map(|name| format!("{name} sent an answer that couldn\u{2019}t be trusted"));
+    let by = d["timestamp_service"].as_str();
+    let by = by.map(|name| format!("Timestamp from {name}"));
+    let all: Vec<_> = wrong.chain(by).collect();
+    all.join(". ")
+}
 /// What happened, to follow the name of whoever did it, and anything worth adding.
 pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
     let d = &entry.details;
@@ -289,7 +301,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 _ => "has to wait to get a file signed, because a service didn\u{2019}t answer",
             })
         }
-        "request.signed" => said("got a file signed"),
+        "request.signed" => ("got a file signed".into(), timestamps(d)),
         "request.withdrawn" => {
             let why = match text("reason") {
                 why if why.is_empty() => why,
@@ -303,7 +315,10 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         }
         "request.rejected" => said("was refused a signature"),
         "request.expired" => said("closed a request nobody decided in time"),
-        "request.failed" => said("couldn\u{2019}t finish signing a file"),
+        "request.failed" => (
+            "couldn\u{2019}t finish signing a file".into(),
+            timestamps(d),
+        ),
         "approval.lapsed" => (
             "stopped counting an approval".into(),
             format!(

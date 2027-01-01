@@ -14,7 +14,7 @@ use brigalow_core::{
     rbac::{Action, Principal, Scope},
     Purpose,
 };
-use brigalow_store::{within, PATIENCE};
+use brigalow_store::{signing::Stamped, within, PATIENCE};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -337,12 +337,13 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             }
         }
     }
+    let mut stamped = Stamped::default();
     let (still, _) = persist(|| unchanged(&tenant, id, &request), &SAVE_AGAIN[..5]).await;
     let result = match still {
         Ok(Still::Good) => match may_use_key(state, &tenant, &request).await {
             Err(why) => Err(why),
             Ok(()) => match still_away(state, &request).await {
-                false => produce(state, &request).await,
+                false => produce(state, &request, &mut stamped).await,
                 true => Err(Unsigned::Timestamp(Crypto::Backend)),
             },
         },
@@ -429,7 +430,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
         tracing::warn!(%org, %id, state = request.state.as_str(), "the database didn't answer, so how this request ended isn't saved yet; trying again");
     };
     keep(
-        || tenant.finish_sign(&request),
+        || tenant.finish_sign(&request, &stamped),
         saved,
         trying_again,
         &SAVE_AGAIN,
@@ -460,7 +461,6 @@ const NO_TIMESTAMP: &str = "timestamp_unavailable";
 /// Whether a file that waited for a timestamp would have to again. This asks with a made-up signature first, so the signing
 /// key isn't used each time only to find out.
 async fn still_away(state: &AppState, request: &SignRequest) -> bool {
-    use brigalow_crypto::Error;
     if request.failure.as_deref() != Some(NO_TIMESTAMP) {
         return false;
     }
@@ -468,12 +468,7 @@ async fn still_away(state: &AppState, request: &SignRequest) -> bool {
     let Some(tsa) = state.tsa.as_ref() else {
         return true;
     };
-    let now = u64::try_from(crate::auth::now()).unwrap_or_default();
-    let made_up = Uuid::new_v4();
-    matches!(
-        tsa.stamp(made_up.as_bytes(), now).await,
-        Err(Error::Backend)
-    )
+    tsa.all_away(request.submission.request_id).await
 }
 /// Whether the database has it waiting for this.
 async fn waits(tenant: &brigalow_store::Tenant, id: Uuid, reason: &str) -> bool {
@@ -649,36 +644,6 @@ where
         }
     }
 }
-/// Asks again when the timestamp service is busy or doesn't answer. That's safe, because a timestamp covers a signature
-/// that's already made: the signing key isn't used again. A wrong answer is never asked for twice.
-async fn stamped(
-    tsa: &brigalow_crypto::timestamp::Client,
-    signature: &[u8],
-    id: Uuid,
-) -> std::result::Result<Vec<u8>, brigalow_crypto::Error> {
-    use brigalow_crypto::Error;
-    let mut waits = tsa.waits.iter();
-    loop {
-        let now = u64::try_from(crate::auth::now()).map_err(|_| Error::Backend)?;
-        match tsa.stamp(signature, now).await {
-            Err(Error::Backend) => match waits.next() {
-                Some(wait) => {
-                    tracing::info!(%id, "the timestamp service didn't answer; trying again");
-                    tokio::time::sleep(*wait).await;
-                }
-                None => {
-                    tracing::warn!(%id, host = tsa.host(), "the timestamp service didn't answer; check its address, and that this server can reach it");
-                    return Err(Error::Backend);
-                }
-            },
-            Err(e) => {
-                tracing::warn!(%id, "the timestamp service sent an answer that can't be trusted");
-                return Err(e);
-            }
-            done => return done,
-        }
-    }
-}
 type Produced = (
     Vec<u8>,
     Option<Vec<u8>>,
@@ -803,6 +768,7 @@ async fn attestor(
 async fn produce(
     state: &AppState,
     request: &SignRequest,
+    stamped: &mut Stamped,
 ) -> std::result::Result<Produced, Unsigned> {
     use brigalow_crypto::{certificates, cms, Error};
     let service = state.keys.as_ref().ok_or(Error::Unavailable)?;
@@ -878,7 +844,11 @@ async fn produce(
     let mut token = None;
     if policy.timestamp != Timestamp::Disabled {
         let result = match &state.tsa {
-            Some(tsa) => stamped(tsa, &signature, request.submission.request_id).await,
+            Some(tsa) => {
+                let (result, told) = tsa.stamp(&signature, request.submission.request_id).await;
+                *stamped = told;
+                result
+            }
             None => Err(Error::Unavailable),
         };
         match result {

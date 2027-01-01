@@ -1415,7 +1415,10 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     );
     taken.state = RequestState::Signed;
     taken.output = Some(vec![1]);
-    tenant.finish_sign(&taken).await.unwrap();
+    tenant
+        .finish_sign(&taken, &Default::default())
+        .await
+        .unwrap();
     assert!(
         !tenant.hand_back(lost, theirs).await.unwrap(),
         "it's finished"

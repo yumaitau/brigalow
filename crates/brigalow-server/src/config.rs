@@ -89,6 +89,13 @@ pub fn add_ca_bundle(
     Ok(builder)
 }
 
+/// `[tsa]` names one timestamp service, as it always has. `[[tsa]]` names several, in the order they're asked.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TsaSetting {
+    One(TsaConfig),
+    Several(Vec<TsaConfig>),
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TsaConfig {
@@ -315,7 +322,8 @@ pub struct Config {
     pub hsm_module: Option<PathBuf>,
     pub hsm_token: Option<String>,
     pub trust_anchors: Vec<AnchorConfig>,
-    pub tsa: Option<TsaConfig>,
+    /// In the order they're asked.
+    pub tsa: Vec<TsaConfig>,
     pub csc_mock: Option<CscMockConfig>,
     pub notifications: Vec<crate::notifications::Config>,
     pub gates: Vec<crate::gates::Config>,
@@ -364,7 +372,7 @@ struct FileConfig {
     hsm_module: Option<PathBuf>,
     hsm_token: Option<String>,
     trust_anchors: Option<Vec<AnchorConfig>>,
-    tsa: Option<TsaConfig>,
+    tsa: Option<TsaSetting>,
     csc_mock: Option<CscMockConfig>,
     key_vault: Option<KeyVaultConfig>,
     artifact_signing: Option<ArtifactSigningConfig>,
@@ -540,6 +548,16 @@ impl Config {
                 "Artifact Signing requires the Azure Key Vault backend",
             ));
         }
+        let tsa = match file.tsa {
+            None => vec![],
+            Some(TsaSetting::One(one)) => vec![one],
+            Some(TsaSetting::Several(all)) => {
+                if all.is_empty() || all.len() > crate::timestamps::MOST {
+                    return Err(ConfigError("tsa needs from one to four timestamp services"));
+                }
+                all
+            }
+        };
         let rate_limit = file.rate_limit.unwrap_or_default();
         if !rate_limit.valid() {
             return Err(ConfigError("invalid rate limit"));
@@ -577,7 +595,7 @@ impl Config {
                 .or(file.hsm_module),
             hsm_token: env("BRIGALOW_HSM_TOKEN")?.or(file.hsm_token),
             trust_anchors: file.trust_anchors.unwrap_or_default(),
-            tsa: file.tsa,
+            tsa,
             csc_mock: file.csc_mock,
             key_vault: file.key_vault,
             artifact_signing: file.artifact_signing,
@@ -783,6 +801,21 @@ impl Config {
         .map_err(ConfigError)
     }
 
+    /// The timestamp services, or which of them has something wrong with its settings.
+    pub fn timestamps(&self) -> Result<Option<crate::timestamps::Services>, (usize, ConfigError)> {
+        let mut clients = vec![];
+        let mut addresses = std::collections::BTreeSet::new();
+        for (n, one) in self.tsa.iter().enumerate() {
+            clients.push(one.client().map_err(|e| (n + 1, e))?);
+            // Parsed first, because the same address can be written in more than one way.
+            if !addresses.insert(reqwest::Url::parse(&one.url).ok()) {
+                let why = "another timestamp service has the same address, so they would be away together";
+                return Err((n + 1, ConfigError(why)));
+            }
+        }
+        Ok((!clients.is_empty()).then(|| crate::timestamps::Services::new(clients)))
+    }
+
     /// Says so if the database's CA file can't be read, which otherwise looks like a network fault.
     pub fn check_database_ca(&self) -> Result<(), ConfigError> {
         match &self.db_ca_file {
@@ -949,6 +982,58 @@ mod tests {
             .set_permissions(std::fs::Permissions::from_mode(0o644))
             .unwrap();
         assert!(load("", &[("BRIGALOW_DB_PASSWORD_FILE", path)]).is_err());
+    }
+    #[test]
+    fn at_sign_06_one_timestamp_service_or_several() {
+        let secret = uuid::Uuid::new_v4().to_string();
+        let load = |text: &str| load(text, &[("BRIGALOW_DB_PASSWORD", &secret)]);
+        let place = tempfile::tempdir().unwrap();
+        let file = |name: &str| place.path().join(name).display().to_string();
+        let (key, made) = (file("key"), file("root.pem"));
+        let openssl = "req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=Example -keyout";
+        let done = std::process::Command::new("openssl")
+            .args(openssl.split(' '))
+            .args([&key, "-out", &made])
+            .output()
+            .unwrap();
+        assert!(done.status.success());
+        let named = |brackets: &str, host: &str, root: &str| {
+            format!(
+                "{brackets}\nurl='https://{host}/ts'\nsigner_file='{made}'\nanchors=['{root}']\n"
+            )
+        };
+        let several = |hosts: &[&str]| -> String {
+            hosts.iter().map(|h| named("[[tsa]]", h, &made)).collect()
+        };
+        let names = |text: &str| load(text).unwrap().timestamps().unwrap().map(|t| t.names());
+        assert_eq!(names(""), None);
+        // As every version has read it.
+        assert_eq!(
+            names(&named("[tsa]", "one.example", &made)).unwrap(),
+            "one.example"
+        );
+        assert_eq!(names(&several(&["one.example"])).unwrap(), "one.example");
+        let four = ["d.example", "c.example", "b.example", "a.example"];
+        assert_eq!(names(&several(&four)).unwrap(), serde_json::json!(four));
+        let mut five = four.to_vec();
+        five.push("e.example");
+        for text in [several(&five), "tsa=[]".into()] {
+            let error = load(&text).unwrap_err().to_string();
+            assert!(error.contains("from one to four"), "{error}");
+        }
+        // The same address twice would only look like a second service.
+        let why = |text: &str| load(text).unwrap().timestamps().map(|_| ()).unwrap_err();
+        let (service, error) = why(&several(&["one.example", "ONE.example:443"]));
+        assert!(service == 2 && error.to_string().contains("same address"));
+        // Each has certificates of its own, and is checked as strictly as the only one was.
+        let missing = file("missing.pem");
+        let text = several(&["one.example"]) + &named("[[tsa]]", "two.example", &missing);
+        assert_eq!(why(&text).0, 2);
+        let plain = several(&["one.example"]).replace("https", "http");
+        assert_eq!(why(&plain).0, 1);
+        let text = format!("mode='lab'\n{}fallback=true\n", several(&["one.example"]));
+        let error = load(&text).unwrap_err().to_string();
+        assert!(error.contains("at line 2,"), "{error}");
     }
     #[test]
     fn rejects_invalid_db_and_sandbox_settings() {

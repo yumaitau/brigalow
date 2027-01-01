@@ -220,8 +220,6 @@ pub struct Client {
     url: reqwest::Url,
     signer: Vec<u8>,
     anchors: Vec<Vec<u8>>,
-    /// How long to wait before each further try. Public services turn people away for a few seconds when they're busy.
-    pub waits: Vec<std::time::Duration>,
 }
 impl Client {
     /// For messages to an operator, so without anything else that's in the address.
@@ -276,7 +274,6 @@ impl Client {
             url,
             signer,
             anchors,
-            waits: [2, 6, 15].map(std::time::Duration::from_secs).to_vec(),
         })
     }
     /// One try. `Error::Backend` means the service didn't answer properly, so asking again could help. A wrong answer

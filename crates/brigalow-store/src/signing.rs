@@ -11,6 +11,13 @@ pub struct Proposal {
     pub by: String,
     pub at: i64,
 }
+/// Which timestamp service was used, and which sent an answer that couldn't be trusted. Only for the audit log: an older
+/// version couldn't read a request with this in it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Stamped {
+    pub by: Option<String>,
+    pub untrusted: Vec<String>,
+}
 /// Why an upload is tried a second time: the server stopped during the first.
 const INTERRUPTED: &str = "signing_interrupted";
 /// What the log says about a new policy. Nobody can change one, so this stays true. No approval means that nobody has to.
@@ -620,7 +627,7 @@ impl Tenant {
         tx.commit().await?;
         Ok(request)
     }
-    pub async fn finish_sign(&self, request: &SignRequest) -> Result<(), Error> {
+    pub async fn finish_sign(&self, request: &SignRequest, stamped: &Stamped) -> Result<(), Error> {
         if !matches!(request.state, RequestState::Signed | RequestState::Failed) {
             return Err(Error::Invalid);
         }
@@ -635,12 +642,21 @@ impl Tenant {
         if changed != 1 {
             return Err(Error::Conflict);
         }
+        let mut details = serde_json::json!({"reason":request.failure});
+        // It can get its timestamp and then fail at something else. Then there's no signature for it to be on.
+        let by = stamped.by.as_deref();
+        if let Some(by) = by.filter(|_| request.state == RequestState::Signed) {
+            details["timestamp_service"] = by.into();
+        }
+        if !stamped.untrusted.is_empty() {
+            details["timestamp_untrusted"] = stamped.untrusted.clone().into();
+        }
         self.append(
             &mut tx,
             &request.requester,
             &format!("request.{state}"),
             &request.submission.request_id.to_string(),
-            serde_json::json!({"reason":request.failure}),
+            details,
         )
         .await?;
         if request.state == RequestState::Signed {
