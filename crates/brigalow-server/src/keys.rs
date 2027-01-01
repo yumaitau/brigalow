@@ -328,7 +328,7 @@ pub async fn mutate(
                 };
                 return Ok((status, Json(body)));
             }
-            if let Some(why) = crate::revocation::refusal(&state, &record).await {
+            if let Some(why) = crate::revocation::refusal(&state, &tenant, &record).await {
                 let status = StatusCode::CONFLICT;
                 let mut body = crate::web::refusal(status);
                 body["message"] = why.into();

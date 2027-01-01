@@ -2181,7 +2181,7 @@ pub async fn mutate_key_form(
                 )
                 .await;
             }
-            if let Some(why) = crate::revocation::refusal(&state, &record).await {
+            if let Some(why) = crate::revocation::refusal(&state, &tenant, &record).await {
                 let status = StatusCode::CONFLICT;
                 return render_page(status, &record, None, None, Some(why.into())).await;
             }

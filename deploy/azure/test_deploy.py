@@ -345,6 +345,8 @@ class DeployHelpersTest(unittest.TestCase):
         for bad in ("ldap:///CN=CA", "pki.example/ca.crl", "/run/ca.crl", "http://a:b@pki.example/ca.crl", ""):
             with self.assertRaises(SystemExit):
                 deploy.revocation_rule([bad])
+        with self.assertRaises(SystemExit):
+            deploy.revocation_rule(lists[:1] * 9)
 
     def test_the_second_person_is_off_until_somebody_chooses_it(self):
         self.assertEqual((deploy.choose_second_person({"org": "o"}, None), deploy.second_person_rule({})), ({"org": "o"}, ""))

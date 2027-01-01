@@ -316,6 +316,8 @@ MOVED = ("brigalow-admin migrate; if brigalow-admin database-moved --help >/dev/
 
 def revocation_rule(addresses):
     """Where the authority's lists are. They're signed, so a plain http address is fine, and it's what most authorities use."""
+    if len(addresses) > 8:
+        raise SystemExit("--revocation-list can be used eight times at most")
     for address in addresses:
         parts = urllib.parse.urlsplit(address)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.fragment:

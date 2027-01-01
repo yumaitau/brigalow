@@ -55,7 +55,7 @@ Don't spend days on these. They're in the [known limits](known-limits.md), or in
 - Brigalow can't tell that two accounts belong to one person.
 - Somebody who controls the database can rewrite all of the log. Only a copy elsewhere shows it.
 - Somebody with the website's own database password could add an approval that nobody gave.
-- It doesn't check whether a certificate was revoked.
+- It only checks whether its certificate was revoked if the site gives it the authority's list. That list usually comes over plain `http`. Somebody in between can hold back a new one until the last one runs out, and can stop signing.
 - It's one server, so stopping it stops signing.
 
 If you can turn one of them into something worse than it says here, that's a finding.

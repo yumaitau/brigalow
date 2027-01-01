@@ -46,7 +46,7 @@ brig verify --ca-file root.pem --crl-file issuing-ca.crl Get-Report.ps1
 ```
 
 - **If the certificate is on the list, the file is refused,** whenever it was signed. Windows can be less strict: it may accept a file with a timestamp from before the certificate was revoked.
-- **If the list is too old, or from another authority, the file is refused too,** because nobody can say.
+- **If the list is too old, or from another authority, the file is refused too,** because nobody can say. It's the same if the certificate had ended before the list was made, because authorities take those off. No list can answer it then, so ask your authority.
 - Use `--crl-file` again for each list, such as the root's. It can be `.crl` or PEM.
 
 ## Check old files
@@ -65,7 +65,7 @@ The command ends with `0` if the file passed, and `1` if it didn't. Add `--json`
 
 ## What it can't tell you
 
-- **Whether the certificate was revoked.** Ask your certificate authority, or check on Windows.
+- **Whether the certificate was revoked,** unless you add `--crl-file`.
 - **Whether the file is safe.** It says who signed the file and that it hasn't changed since.
 - **Whether Windows will run it.** That depends on which publishers each computer trusts.
 - **Anything about the rest of an Office file.** Only the macros are signed. Anyone can change the cells or text.

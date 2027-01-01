@@ -283,7 +283,10 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "request.gating" => said("started the required checks"),
         "request.signing" => said("started signing"),
         "request.waiting" => {
-            said("has to wait to get a file signed, because a service didn\u{2019}t answer")
+            said(match text("reason").as_str() {
+                "revocation_unknown" => "has to wait to get a file signed, because nobody can tell whether the signing certificate was revoked",
+                _ => "has to wait to get a file signed, because a service didn\u{2019}t answer",
+            })
         }
         "request.signed" => said("got a file signed"),
         "request.withdrawn" => {
@@ -394,6 +397,10 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         ),
         "key.certificate_imported" => ("loaded a certificate".into(), certificate(d)),
         "key.activated" => ("activated a signing key".into(), certificate(d)),
+        "key.certificate_revoked" => (
+            "found that the authority has revoked a signing certificate".into(),
+            certificate(d),
+        ),
         "key.disabled" => said("disabled a signing key"),
         "key.retired" => said("retired a signing key"),
         "organisation.created" => said("set up the organisation"),

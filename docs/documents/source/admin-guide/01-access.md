@@ -499,7 +499,9 @@ From then on:
 | It's been revoked | It can't be activated, and nothing more is signed with it. The key's page and the page for uploading say so. Administrators and key custodians get an email, if email is on |
 | There's no current list, or it's from another authority | Files that are ready wait for up to a day, and are signed once there's a list. Nobody has to approve them again. Files that a pipeline signs by their hash fail, and can be sent again |
 
-Brigalow fetches the list again when its copy is an hour old, so **it can take an hour to notice.** If you know that a key was misused, don't wait for the list: follow SOP 9.
+**It takes a while to notice.** Brigalow fetches the list about once an hour, and your authority may only publish a new one each day or each week. If Brigalow can't get a new list, it goes on with the one it has until that runs out. So if you know that a key was misused, don't wait for the list: follow SOP 9.
+
+**A certificate that was on the list once is never used again,** even if your authority takes it off. The audit log has an entry for it, `key.certificate_revoked`, so an older list that somebody puts in the way can't bring it back.
 
 ![The key's page after its certificate was revoked](images/key-revoked.png){.part}
 
@@ -795,7 +797,8 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
-| An approved file has to wait, because the timestamp or signing service is away | `request.waiting` | It's recorded once for each file. Several within a few minutes mean that nothing is being signed |
+| An approved file has to wait, because the timestamp or signing service is away, or nobody can tell whether the certificate was revoked | `request.waiting` | It's recorded once for each file, and `Details.reason` says why. Several within a few minutes mean that nothing is being signed |
+| Your authority has revoked a signing certificate | `key.certificate_revoked` | Nothing more is signed with it. Find out why straight away |
 | A certificate was loaded, or a key can sign now | `key.certificate_imported`, `key.activated` | `Details.certificate` has the name, the issuer, the end date and the fingerprint. Nobody should do this without a ticket |
 | An administrator decided that an entry a threat list took out doesn't block a file any more | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |
 | A reviewer took back a rejection | `approval.mistaken` | The file can be sent again unchanged, and somebody has to decide again. Usually the wrong file. Look closer if the same person approves it afterwards |

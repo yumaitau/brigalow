@@ -339,7 +339,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     }
     let (still, _) = persist(|| unchanged(&tenant, id, &request), &SAVE_AGAIN[..5]).await;
     let result = match still {
-        Ok(Still::Good) => match may_use_key(state, &request).await {
+        Ok(Still::Good) => match may_use_key(state, &tenant, &request).await {
             Err(why) => Err(why),
             Ok(()) => match still_away(state, &request).await {
                 false => produce(state, &request).await,
@@ -440,12 +440,16 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     Ok(Some(request))
 }
 /// Looks for the signing certificate on its authority's lists, if an operator asked for that. It comes before the key is used.
-async fn may_use_key(state: &AppState, request: &SignRequest) -> std::result::Result<(), Unsigned> {
+async fn may_use_key(
+    state: &AppState,
+    tenant: &brigalow_store::Tenant,
+    request: &SignRequest,
+) -> std::result::Result<(), Unsigned> {
     use brigalow_crypto::revocation::Standing;
     let Some(key) = &request.key else {
         return Ok(());
     };
-    match crate::revocation::about(state, key).await {
+    match crate::revocation::about(state, tenant, key).await {
         None | Some(Standing::Good) => Ok(()),
         Some(Standing::Revoked) => Err(Unsigned::Revoked),
         Some(Standing::Unknown) => Err(Unsigned::NoList),

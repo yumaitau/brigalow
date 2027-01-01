@@ -135,7 +135,7 @@ pub(crate) async fn a_revoked_certificate_signs_nothing(
     assert_eq!(told["waiting_for"], why, "{told}");
     let page = text(fetch(f, &admin, &key_page).await.2);
     assert!(page.contains("can\u{2019}t tell whether this certificate was revoked"));
-    assert!(page.contains("look at 127.0.0.1."));
+    assert!(page.contains(&format!("look at {address}.")));
 
     // Once there's a list, it's signed with no help from anybody.
     *published.lock().unwrap() = Some(list(&secrets, &[]));
@@ -186,5 +186,16 @@ pub(crate) async fn a_revoked_certificate_signs_nothing(
             .2,
     );
     assert!(page.contains("The certificate authority has revoked a signing certificate."));
+    // An older list that somebody puts in the way changes nothing, even for a server that has just started.
+    *published.lock().unwrap() = Some(list(&secrets, &[]));
+    f.router = application(server());
+    let script = b"Write-Output 'an older list'\r\n";
+    let id = id_from(&upload(f, author, &[("Older-List.ps1", script)]).await.1);
+    assert_eq!(settle(f, author, id).await["status"], "failed");
+    let events = tenant.key_events(in_use).await.unwrap();
+    let noted = events
+        .iter()
+        .filter(|e| e.action == "key.certificate_revoked");
+    assert_eq!(noted.count(), 1, "it's written down once");
     f.router = before;
 }

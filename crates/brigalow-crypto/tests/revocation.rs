@@ -131,6 +131,32 @@ fn a_list_from_the_right_authority_decides() {
     let roots = List::read(&publish(d, "root", "")).unwrap();
     assert_eq!(ask(&two, &[&full, &roots], 0), Standing::Revoked);
 
+    // A list made after a certificate ended can't clear it, because authorities take those off. That's how an old file with
+    // a timestamp would be checked.
+    let ask_short = "req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=Short -keyout short.key -out short.csr";
+    openssl(d, "issuer", ask_short);
+    openssl(
+        d,
+        "issuer",
+        "ca -batch -notext -config ca.cnf -extensions leaf -days 1 -in short.csr -out short.pem",
+    );
+    let short = chain("short");
+    let day = |days: u64| {
+        let t = std::time::Duration::from_secs(now + days * 86_400);
+        let t = der::DateTime::from_unix_duration(t).unwrap();
+        let (h, m, s) = (t.hour(), t.minutes(), t.seconds());
+        format!(
+            "{:04}{:02}{:02}{h:02}{m:02}{s:02}Z",
+            t.year(),
+            t.month(),
+            t.day()
+        )
+    };
+    let dates = format!(" -crl_lastupdate {} -crl_nextupdate {}", day(2), day(9));
+    let later = List::read(&publish(d, "issuer", &dates)).unwrap();
+    assert_eq!(ask(&short, &[&later], 3 * 86_400), Standing::Unknown);
+    assert_eq!(ask(&two, &[&later], 3 * 86_400), Standing::Good);
+
     // What isn't a list is an error, and so is a chain that leads nowhere.
     for bad in [&b"<html>"[..], &[], &der(d, "one"), &pem[..pem.len() / 2]] {
         assert!(List::read(bad).is_err());

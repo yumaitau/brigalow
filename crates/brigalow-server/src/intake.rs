@@ -436,17 +436,27 @@ pub(crate) async fn no_key(
     let tenant = state.store.tenant(org);
     let ended = crate::manage::ended_keys(&tenant).await?;
     let without = tenant.policies_without_a_key(&ended).await?;
-    if let Some(notice) = no_key_notice(&service.bindings, org, project, &without) {
-        return Ok(Some(notice));
-    }
+    let others = no_key_notice(&service.bindings, org, project, &without);
     let active = tenant.active_keys().await?.into_iter().map(|k| k.key.id);
-    let revoked = active.filter(|k| crate::revocation::was_revoked(state, *k));
-    let without = tenant
-        .policies_without_a_key(&revoked.collect::<Vec<_>>())
-        .await?;
-    let notice = no_key_notice(&service.bindings, org, project, &without);
-    Ok(notice.map(|n| NoKey {
-        why: "The certificate authority has revoked a signing certificate.",
+    let revoked: Vec<_> = active
+        .filter(|k| crate::revocation::was_revoked(state, *k))
+        .collect();
+    if revoked.is_empty() {
+        return Ok(others);
+    }
+    // Only the policies whose key is on, so these are the revoked ones.
+    let mut by_list = tenant.policies_without_a_key(&revoked).await?;
+    by_list.retain(|(_, _, off)| !off);
+    if no_key_notice(&service.bindings, org, project, &by_list).is_none() {
+        return Ok(others);
+    }
+    by_list.extend(without);
+    let all = no_key_notice(&service.bindings, org, project, &by_list);
+    Ok(all.map(|n| NoKey {
+        why: match others {
+            None => "The certificate authority has revoked a signing certificate.",
+            Some(_) => "The certificate authority has revoked a signing certificate, and another key can\u{2019}t sign either.",
+        },
         ..n
     }))
 }

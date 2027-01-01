@@ -14,7 +14,7 @@ What Brigalow 1.116 connects to, whether you can turn it off, and what stops if 
 | Azure Monitor | The server's own log, and the vault's | On in the template | You lose those logs |
 | Your registry | The images you built | When Brigalow starts, and for every check | Uploads can't be checked, and Brigalow can't start again |
 | Timestamp service | Shows when a file was signed | Off at first | **Signatures stop working when the certificate ends** |
-| Your certificate authority's web server | Gets its list of revoked certificates, about once an hour. Nothing is sent. It's often plain `http`, because the list itself is signed | Off at first. Needed once it's on | Brigalow goes on signing with a certificate that your authority has revoked |
+| Your certificate authority's web server | Gets its list of revoked certificates, about once an hour. Nothing is sent. It's often plain `http`, because the list itself is signed | Off at first. Needed once it's on | Brigalow goes on signing with a certificate that your authority has revoked. If the server is away, it uses its last copy until that runs out, and then files wait |
 | Azure Artifact Signing | Another way to sign. Closest region: Japan East | Off at first | Nothing else |
 | Microsoft Graph | Email | Off at first | Nobody gets emails or reminders |
 | Threat lists you choose | Compares files and addresses. Nothing about your files is sent | Off at first | Files aren't compared with them |

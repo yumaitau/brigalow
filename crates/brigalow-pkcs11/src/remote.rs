@@ -87,6 +87,8 @@ fn unsigned(state: RequestState, failure: Option<&str>, id: Uuid) -> Why {
         (_, Some("withdrawn")) => "whoever sent it withdrew it",
         (_, Some("key_off")) => "the signing key has been turned off",
         (_, Some("certificate_expired")) => "the signing certificate has expired",
+        (_, Some("certificate_revoked")) => "the certificate authority has revoked the signing certificate",
+        (_, Some("revocation_unknown")) => "Brigalow can\u{2019}t tell whether the signing certificate was revoked",
         (_, Some("timestamp_unavailable")) => "the timestamp service isn\u{2019}t available",
         (_, Some("timestamp_untrusted")) => "the timestamp service sent an answer that couldn\u{2019}t be trusted",
         (_, Some("gate_failed")) => "a required check failed",

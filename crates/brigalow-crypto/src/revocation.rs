@@ -31,6 +31,8 @@ pub struct List {
     /// It has the name of a place, so it may only be for the certificates that point there.
     placed: bool,
     pub issuer: String,
+    /// When it was made.
+    from: u64,
     pub until: u64,
 }
 impl List {
@@ -62,6 +64,7 @@ impl List {
             parsed: parsed.into(),
             placed,
             issuer: list.tbs_cert_list.issuer.to_string(),
+            from: list.tbs_cert_list.this_update.to_unix_duration().as_secs(),
             until: next.to_unix_duration().as_secs(),
         })
     }
@@ -95,12 +98,17 @@ pub fn standing(
     // authority could have put that certificate on another list.
     let leaf = chain.first().and_then(|c| Certificate::from_der(c).ok());
     let leaf = leaf.ok_or(Error::Certificate)?.tbs_certificate;
+    // An authority can take a certificate off its list once it has ended, so a later list can't clear it.
+    let ends = leaf.validity.not_after.to_unix_duration().as_secs();
     let points = leaf.get::<CrlDistributionPoints>();
     let points = points.map_err(|_| Error::Certificate)?.is_some();
     // This only passes if the list is from the authority that issued the certificate, and it signed the list.
     let clears = |list: &&List| {
         let (depth, unknown) = (RevocationCheckDepth::EndEntity, UnknownStatusPolicy::Deny);
-        list.until > now && (points || !list.placed) && ask(list, depth, unknown).is_ok()
+        list.until > now
+            && list.from <= ends
+            && (points || !list.placed)
+            && ask(list, depth, unknown).is_ok()
     };
     Ok(if lists.iter().any(named) {
         Standing::Revoked

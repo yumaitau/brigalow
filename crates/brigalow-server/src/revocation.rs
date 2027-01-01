@@ -3,6 +3,7 @@
 use crate::AppState;
 use brigalow_core::keys::KeyRecord;
 use brigalow_crypto::revocation::{standing, List, Standing, LARGEST};
+use brigalow_store::Tenant;
 use futures_util::{future::join_all, StreamExt};
 use std::{
     collections::HashMap,
@@ -12,9 +13,10 @@ use std::{
 };
 use uuid::Uuid;
 
-/// How old Brigalow's copy of a list can be. An authority usually publishes one each day or each week.
-const FRESH: Duration = Duration::from_secs(3_600);
-/// How long until it asks again when it couldn't say last time.
+/// How old Brigalow's copy of a list can be. An authority usually publishes one each day or each week. It's a little less
+/// than an hour, so that `watch` finds it old enough at every second look.
+const FRESH: Duration = Duration::from_secs(55 * 60);
+/// How long until it asks again, if it couldn't get a list or couldn't say last time.
 const SOON: Duration = Duration::from_secs(60);
 const MOST_LISTS: usize = 8;
 
@@ -40,10 +42,14 @@ impl Source {
         let plain = plain && url.fragment().is_none() && url.host_str().is_some();
         (matches!(url.scheme(), "http" | "https") && plain).then_some(Self::Web(url))
     }
-    /// For people, so without anything else that's in the address.
+    /// For people, without what comes after a question mark.
     fn name(&self) -> String {
         match self {
-            Self::Web(url) => url.host_str().unwrap_or_default().into(),
+            Self::Web(url) => {
+                let mut url = url.clone();
+                url.set_query(None);
+                url.into()
+            }
             Self::File(path) => path.display().to_string(),
         }
     }
@@ -87,6 +93,8 @@ struct Held {
     /// In the order of the sources. The last good copy stays if a new one can't be had, until it's too old.
     lists: Vec<Option<Arc<List>>>,
     asked: Option<Instant>,
+    /// Whether any of them couldn't be had then.
+    missed: bool,
 }
 /// Every list, and what it said about each key last time.
 pub struct Lists {
@@ -127,11 +135,13 @@ impl Lists {
     }
     async fn refresh(&self, held: &mut Held) {
         held.lists.resize(self.sources.len(), None);
+        held.missed = false;
         let all = self.sources.iter().map(|s| s.fetch(&self.http));
         for (at, answer) in join_all(all).await.into_iter().enumerate() {
             match answer {
                 Ok(list) => held.lists[at] = Some(Arc::new(list)),
                 Err(why) => {
+                    held.missed = true;
                     tracing::warn!(list = self.sources[at].name(), why, "couldn't get a list of revoked certificates; keeping the last one until it's too old");
                 }
             }
@@ -139,20 +149,22 @@ impl Lists {
         held.asked = Some(Instant::now());
     }
     /// What the lists say about a key's certificate now. This can take ten seconds if a list has to be fetched.
-    pub async fn about(&self, key: &KeyRecord, anchors: &[Vec<u8>]) -> Standing {
+    async fn about(&self, key: &KeyRecord, anchors: &[Vec<u8>]) -> Standing {
         let mut held = self.held.lock().await;
-        if held.asked.is_none_or(|at| at.elapsed() >= FRESH) {
+        let after = if held.missed { SOON } else { FRESH };
+        if held.asked.is_none_or(|at| at.elapsed() >= after) {
             self.refresh(&mut held).await;
         }
-        let mut said = look(&held, key, anchors).await;
-        if said == Standing::Unknown && held.asked.is_some_and(|at| at.elapsed() >= SOON) {
-            self.refresh(&mut held).await;
-            said = look(&held, key, anchors).await;
+        let said = look(&held, key, anchors).await;
+        if said != Standing::Unknown || held.asked.is_some_and(|at| at.elapsed() < SOON) {
+            return said;
         }
-        drop(held);
+        self.refresh(&mut held).await;
+        look(&held, key, anchors).await
+    }
+    fn remember(&self, key: Uuid, said: Standing) {
         let mut all = self.said.lock().unwrap_or_else(|e| e.into_inner());
-        all.insert(key.key.id, said);
-        said
+        all.insert(key, said);
     }
     /// What they said last time. Pages use this, so that opening one never waits for another server.
     pub fn last(&self, key: Uuid) -> Option<Standing> {
@@ -174,19 +186,58 @@ async fn look(held: &Held, key: &KeyRecord, anchors: &[Vec<u8>]) -> Standing {
     }
 }
 /// What the lists say about this key, if they're used for it. A key without a certificate has nothing to revoke, and
-/// Microsoft looks after the ones from Artifact Signing, which change each day.
-pub(crate) async fn about(state: &AppState, key: &KeyRecord) -> Option<Standing> {
+/// Microsoft looks after the ones from Artifact Signing, which change each day. One that has ended can't sign anyway, and
+/// whoever asks says so.
+///
+/// Once a list has named a certificate, it's never used again. The audit log keeps that, so an older list that somebody
+/// puts in the way can't bring it back, even after a restart.
+pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) -> Option<Standing> {
     let lists = state.portal.revocation.as_ref()?;
     let service = state.keys.as_ref()?;
-    if key.chain.is_empty() || service.backend.managed(&key.key) {
+    let ended = crate::manage::has_ended(key, crate::auth::now());
+    if key.chain.is_empty() || ended || service.backend.managed(&key.key) {
         return None;
     }
-    let anchors: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
-    Some(lists.about(key, &anchors).await)
+    let id = key.key.id;
+    if lists.last(id) == Some(Standing::Revoked) {
+        return Some(Standing::Revoked);
+    }
+    let certificate = crate::manage::certificate_details(&key.chain);
+    let said = match tenant.key_events(id).await {
+        Ok(events) if events.iter().any(|e| names(e, &certificate)) => Standing::Revoked,
+        Ok(_) => {
+            let anchors: Vec<_> = service.anchors.iter().map(|a| a.der.clone()).collect();
+            let said = lists.about(key, &anchors).await;
+            if said == Standing::Revoked {
+                tracing::error!(key = %id, "the authority has revoked this key's certificate, so nothing is signed with it");
+                let details = serde_json::json!({ "certificate": certificate });
+                let subject = id.to_string();
+                let noted = tenant.record("system", REVOKED, &subject, details).await;
+                if let Err(why) = noted {
+                    tracing::warn!(%why, key = %id, "couldn't write down that a certificate was revoked");
+                    // It's still not used. The next time it's asked about, this is tried again.
+                    return Some(said);
+                }
+            }
+            said
+        }
+        // Nobody can say whether it was revoked before.
+        Err(_) => return Some(Standing::Unknown),
+    };
+    lists.remember(id, said);
+    Some(said)
+}
+const REVOKED: &str = "key.certificate_revoked";
+fn names(event: &brigalow_store::keys::KeyEvent, certificate: &serde_json::Value) -> bool {
+    event.action == REVOKED && event.details["certificate"]["sha256"] == certificate["sha256"]
 }
 /// Why a key can't be activated, if its certificate was revoked or nobody can say.
-pub(crate) async fn refusal(state: &AppState, key: &KeyRecord) -> Option<&'static str> {
-    match about(state, key).await? {
+pub(crate) async fn refusal(
+    state: &AppState,
+    tenant: &Tenant,
+    key: &KeyRecord,
+) -> Option<&'static str> {
+    match about(state, tenant, key).await? {
         Standing::Good => None,
         Standing::Revoked => Some("Nothing was activated, because the authority has revoked this certificate. Ask them why. Then make a new key and ask for a new certificate."),
         Standing::Unknown => Some("Nothing was activated, because Brigalow can\u{2019}t tell whether this certificate was revoked. It has no current list from the authority that issued it. Whoever runs Brigalow can see why in the server\u{2019}s log. Try again once that\u{2019}s fixed."),
@@ -203,15 +254,12 @@ pub async fn watch(state: AppState, orgs: Vec<Uuid>) {
     loop {
         every.tick().await;
         for org in &orgs {
-            let Ok(keys) = state.store.tenant(*org).active_keys().await else {
+            let tenant = state.store.tenant(*org);
+            let Ok(keys) = tenant.active_keys().await else {
                 continue;
             };
             for key in keys {
-                let before = was_revoked(&state, key.key.id);
-                let said = about(&state, &key).await;
-                if said == Some(Standing::Revoked) && !before {
-                    tracing::error!(%org, key = %key.key.id, "the authority has revoked this key's certificate, so nothing is signed with it");
-                }
+                about(&state, &tenant, &key).await;
             }
         }
     }
@@ -229,7 +277,14 @@ mod tests {
         assert!(matches!(lists(&[]), Ok(None)));
         let fine = ["http://pki.example/ca.crl", "/run/brigalow/ca.crl"];
         let both = lists(&fine).unwrap().unwrap();
-        assert_eq!(both.names(), ["pki.example", "/run/brigalow/ca.crl"]);
+        assert_eq!(
+            both.names(),
+            ["http://pki.example/ca.crl", "/run/brigalow/ca.crl"]
+        );
+        let secret = lists(&["https://pki.example/ca.crl?key=1"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(secret.names(), ["https://pki.example/ca.crl"]);
         for bad in [
             "ldap:///CN=CA",
             "ca.crl",
