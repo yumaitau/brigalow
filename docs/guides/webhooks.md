@@ -92,7 +92,7 @@ Brigalow keeps a message until it arrives, for about a day. You don't have to tu
 
 | What happened | What Brigalow does |
 | --- | --- |
-| No answer within 3 seconds, no connection, or the answer `408`, `429` or `5xx` | Sends it again after 1 minute, then 2, 4, 8, 16 and 32 minutes, then every hour. That's up to 29 tries |
+| No answer within 3 seconds, no connection, or the answer `408`, `429` or `5xx` | Sends it again after 1 minute, then 2, 4, 8, 16 and 32 minutes, then every hour. That's up to 29 tries, and fewer if many messages wait: while the other system is away, Brigalow sends about one a minute, and the newest first |
 | It couldn't read the webhook's key, or the key is too short | The same |
 | Any other answer that isn't `2xx`, such as `400`, `401`, `403`, `404` or a redirect | **Gives up straight away.** The other system got the message and said no, or the address is wrong. The same message would get the same answer an hour later |
 | A day has passed | Gives up. Nothing is sent once it's 24 hours old |
