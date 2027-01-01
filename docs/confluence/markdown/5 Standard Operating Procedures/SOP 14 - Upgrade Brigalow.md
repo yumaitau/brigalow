@@ -46,7 +46,7 @@
 5.  Build both images. The malware scanner and the rules that read scripts are in the second one:
 
     ``` bash
-    az acr build --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production .
+    az acr build --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production --build-arg COMMIT=$(git rev-parse HEAD) .
     az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
     ```
 

@@ -38,5 +38,6 @@ In October 2026 the Australian Signals Directorate (ASD) evolved the Essential E
 | What was signed, blocked or rejected, who decided and why | The audit log, downloaded for Excel |
 | That those records haven’t been changed | The audit log downloaded as evidence and verified (SOP 13), then compared with an earlier checkpoint or your SIEM’s copy. Without that comparison, a database owner could have rewritten all of it |
 | Regular reviews and tests | Your records from SOPs 5, 10, 13 and 15 |
+| How Brigalow relates to each ISM control, a hardening guide and the rest of what an assessor asks for | `docs/assurance` in the source |
 | Where each program came from | The audit log, and the file’s page in Brigalow |
 | Unapproved scripts, macros and programs not running | Your own test on a computer. Brigalow can’t show this |

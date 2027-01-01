@@ -73,7 +73,8 @@ These parts of Azure stay on the internet, and only accept people and systems wi
 output() { az deployment group show --subscription "$S" -g "$G" -n brigalow --query "properties.outputs.$1.value" -o tsv; }
 R=$(output registryName)
 
-az acr build   --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production .
+az acr build   --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production \
+  --build-arg COMMIT=$(git rev-parse HEAD) .
 az acr build   --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
 az acr import  --subscription "$S" -n "$R" -t postgres:16-alpine \
   --source docker.io/library/postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93

@@ -1,6 +1,14 @@
 # Administrator Guide 13 - Looking after Brigalow
 
-## 13.1 A simple routine
+## 13.1 Which version is this?
+
+Choose **Help**, then **About Brigalow** at the bottom. It shows the version, the commit it was built from and who to ask for help. It also links to a list of the libraries, fonts and styles it’s made with, with their licences. Anyone who can sign in can open it. An assessor will ask for this.
+
+![The About page](images/about.png)
+
+*Figure 1. The About page*
+
+## 13.2 A simple routine
 
 | How often | What to do | Procedure |
 |----|----|----|
@@ -14,7 +22,7 @@
 | Two months before it expires | Replace the signing certificate | SOP 8 |
 | When your records policy changes | Choose how long to keep files | SOP 21 |
 
-## 13.2 Take over without a handover
+## 13.3 Take over without a handover
 
 You’re the new administrator, and nobody’s left to ask. In about an hour, this tells you where things stand. You need the **Administrator** role. Someone with Azure access has to help with the last two rows.
 
@@ -40,7 +48,7 @@ You’re the new administrator, and nobody’s left to ask. In about an hour, th
 3.  The page of a file that failed. **Why** says which part didn’t answer: the timestamp service, the sandbox or the signing service.
 4.  `/healthz`. If it says `unavailable`, the database or the vault isn’t answering. *When something goes wrong*, in the next guide, has the causes.
 
-## 13.3 What’s kept, and for how long
+## 13.4 What’s kept, and for how long
 
 | Record | Where | How long |
 |----|----|----|
@@ -50,7 +58,7 @@ You’re the new administrator, and nobody’s left to ask. In about an hour, th
 | Names and sign-ins | Database | Kept, so old records still make sense |
 | Database backups | Azure | 7 days with our template. You can set up to 35 |
 
-## 13.4 Change how much one person or build can send in a day
+## 13.5 Change how much one person or build can send in a day
 
 It’s 5 GB in 24 hours. Whoever runs the server can choose from 1 to 1,000:
 
@@ -63,13 +71,13 @@ It’s 5 GB in 24 hours. Whoever runs the server can choose from 1 to 1,000:
 
 Someone who reaches the limit is told so, and that nothing is wrong with the file. In a folder, the rest of the files are listed as **Left out** with that reason, and sending the folder again the next day sends them. A build stops with an error for each one. The limit looks at the last 24 hours, not at the calendar day, and files sent with an API token count towards whoever made it.
 
-## 13.5 Delete old files
+## 13.6 Delete old files
 
 The **Retention** page shows how many files Brigalow is storing. You can choose how many days to keep signed files, and files that weren’t signed. SOP 21 has the steps.
 
 ![The Retention page](images/retention.png)
 
-*Figure 1. The Retention page*
+*Figure 2. The Retention page*
 
 - **Days count from when a file was signed, blocked, rejected or closed.** Each time a build collects a signed copy, its days start again, so nothing a build still uses is deleted. Someone downloading a copy from the site doesn’t change that. Files on hold, or still being checked or reviewed, are never deleted.
 - **A change waits 24 hours,** and every administrator gets an email. If you didn’t expect it, empty both boxes and save. That stops it straight away.
@@ -81,7 +89,7 @@ Agree on how long to keep uploads with your records team before you start. Uploa
 
 **Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. Deleting old files keeps it steady. In the Azure portal, look at the database’s **Storage percent**.
 
-## 13.6 Keep one file for an investigation
+## 13.7 Keep one file for an investigation
 
 A file on hold is never deleted, however old it is. Only administrators and auditors can see the hold. The person who uploaded the file isn’t told, because they may be the one you’re looking into.
 
@@ -93,7 +101,7 @@ A file on hold is never deleted, however old it is. Only administrators and audi
 
     ![A file on hold](images/hold.png)
 
-    *Figure 2. A file on hold*
+    *Figure 3. A file on hold*
 
 4.  When the investigation is over, open the file again, choose **End the hold** and say why.
 
@@ -103,7 +111,7 @@ Ending a hold takes 24 hours, and every administrator gets an email. If you didn
 
 The **Retention** page lists every file on hold. **Do this early.** A hold can’t bring back a file that’s already been deleted.
 
-## 13.7 Show people where to get help
+## 13.8 Show people where to get help
 
 Your help desk’s name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy.
 
