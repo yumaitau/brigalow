@@ -46,7 +46,54 @@ Their browser goes to your sign-in page and comes straight back, usually without
 - The API’s own routes for keys, policies and API tokens don’t ask again, because the installation uses them before anyone can sign in to the website. They still need the right role. None of them gets an uploaded file past a reviewer. **Signing a fingerprint is different:** an administrator or project administrator can make a policy for it that needs no approval, and Brigalow never sees that file. Don’t activate a key for fingerprints unless you need one.
 - What someone sent waits for up to 15 minutes while they sign in. If they start again in another tab, only the latest one is kept.
 
-## 1.3 When a file needs two approvals
+## 1.3 When nobody is using a page
+
+|  |  |
+|----|----|
+| What it does | Locks a session that nobody has used for 15 minutes, and hides what’s on the screen. The page says **You’re signed out**, and **Sign in** leads back to it |
+| What counts as use | Moving the mouse, typing, scrolling, or opening a page. Somebody reading a long script stays signed in. A page that refreshes itself doesn’t count |
+| After that | Your sign-in service is asked for a full sign-in, even if it still remembers the browser, for 12 hours or until somebody signs out. **Somebody who knows how can take that request out of the address,** so lock the computer as well. Entra ID can send Brigalow the time of the last sign-in, which closes that: add `auth_time` as an optional claim of the ID token in the app registration |
+| What’s lost | Anything on a form that wasn’t sent, apart from a reviewer’s reason for a rejection |
+| The longest | One hour from signing in, however much somebody uses it. What they were typing stays on the screen until they leave the page |
+| Signing out | Also signs out of Entra ID. Other Microsoft sites in the same browser may sign the person out too |
+| Addresses | The audit log has the network address of each request. Behind your own proxy or VPN, it’s the address of that |
+
+![Signing out goes on to your organisation’s sign-in](images/signing-out.png)
+
+*Figure 2. Signing out goes on to your organisation’s sign-in*
+
+**A new site starts with this.** A site from before version 1.109 has none of it until you turn it on, and **Users** says so under **Check who has these roles**:
+
+1.  Tell people that signing out of Brigalow will sign them out of Microsoft in that browser.
+
+2.  Let Entra ID send people back to Brigalow afterwards. Without this, they end on Microsoft’s own page:
+
+    ``` bash
+    az ad app update --id "$APP" --public-client-redirect-uris "$B/auth/$ORG/entra/callback" "$B/orgs/$ORG/signed-out"
+    ```
+
+    `$APP` is the client ID in `entra.json`.
+
+3.  Add `--lock-after 15` to `$W/app-command`, then run `source "$W/app-command"`.
+
+4.  Sign in, leave the page alone for 15 minutes, and check that it locks. Then open **Audit log**, open your own newest entry, and check that `network_address` is yours.
+
+You can choose from 1 to 60 minutes. The ISM asks for 15 at most (ism-0428), so **Users** tells administrators if it’s longer. To turn all of it off again, use `--lock-after off`.
+
+**With Docker or Helm,** put this in `config.toml`, and your provider’s `end_session_endpoint` in `identity.json` as `logout_url`:
+
+``` toml
+[session]
+lock_after_minutes = 15
+
+[client_address]
+header = "x-forwarded-for"
+proxies = 1
+```
+
+`proxies` is how many of your own servers pass the request on. Brigalow believes only what those wrote. **If nothing of yours is in front of Brigalow, leave `[client_address]` out,** because then anyone could write that header.
+
+## 1.4 When a file needs two approvals
 
 A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can’t ask your sign-in about someone who isn’t there. So when the last approval comes, it checks what it knows about everyone who approved earlier.
 
@@ -72,7 +119,7 @@ Builds that were waiting end with **needs a reviewer**, and collect the file on 
 
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again](images/asked-again.png)
 
-*Figure 2. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
+*Figure 3. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
 
 |  |  |
 |----|----|
@@ -89,7 +136,7 @@ Builds that were waiting end with **needs a reviewer**, and collect the file on 
 - **The author gets the usual email,** with the reason. Other approvers see it under **Recently decided** on **Approvals**.
 - **Once it’s signed, it’s too late to reject.** Use **Stop this file** instead (SOP 4).
 
-## 1.4 When an author takes a request back
+## 1.5 When an author takes a request back
 
 Whoever uploaded a file can withdraw it until the last approval comes, with **Withdraw this script** on its page. It means a reviewer doesn’t have to reject something only because its author found a typing mistake.
 
@@ -106,7 +153,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 
 **It isn’t a way to hide something.** A file that worried a reviewer is still there to open under **Scripts**, **All**, and the log says who withdrew it and when. If somebody keeps sending risky files and withdrawing them, look at the entries for `request.withdrawn` together.
 
-## 1.5 What each role can do
+## 1.6 What each role can do
 
 |  | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
 |----|----|----|----|----|----|----|
@@ -120,7 +167,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 
 “Never” means the restriction wins even if the person has another role that would allow it.
 
-## 1.6 Rules nobody can get around
+## 1.7 Rules nobody can get around
 
 - Nobody can approve their own upload.
 - Nobody can get Office macros, a program or an installer signed without a reviewer.
@@ -128,7 +175,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 - Nobody can override a block.
 - Key custodians can’t upload or approve, whatever other roles they have.
 
-## 1.7 Keep duties apart
+## 1.8 Keep duties apart
 
 | Don’t give one person | Because |
 |----|----|

@@ -4,7 +4,7 @@
 
 *Figure 1. The audit log and its copies*
 
-These actions add an entry: sign-ins, uploads, results, decisions, downloads, stopped files, exports, build pipelines that were refused, and changes to access, keys, policies, projects, API tokens, how long files are kept and the server’s rules. Someone who signs in but is blocked, or has no role yet, gets one too. **Opening a page, a sign-in that failed for another reason, and most refused actions don’t.** Your sign-in service has its own log of sign-ins. Entries don’t say which network address somebody used. For a program or installer, the upload’s entry includes what the uploader said about where it came from. Entries can’t be edited or deleted through Brigalow, and its database login isn’t allowed to either.
+These actions add an entry: sign-ins, uploads, results, decisions, downloads, stopped files, exports, build pipelines that were refused, and changes to access, keys, policies, projects, API tokens, how long files are kept and the server’s rules. Someone who signs in but is blocked, or has no role yet, gets one too. So does an action that was refused, and a sign-in that couldn’t be finished, once an hour for each person or address. **Opening a page doesn’t.** Your sign-in service has its own log of sign-ins. Entries have the network address somebody used, if your site is set up for it (*When nobody is using a page*, in guide 1). For a program or installer, the upload’s entry includes what the uploader said about where it came from. Entries can’t be edited or deleted through Brigalow, and its database login isn’t allowed to either.
 
 ![The Audit log page](images/audit-log.png)
 

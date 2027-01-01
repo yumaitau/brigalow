@@ -4,7 +4,7 @@ Get a signing certificate explains what this is, where to get it and what to ask
 
 **You can do most of this in the browser instead.** Sign in as a custodian, open **Keys** and follow **Set up signing**. When it asks for the key’s ID, enter what `echo "$KEY"` shows. Check your authority first, as below. Whichever you choose, run the next block, because section 9 needs it.
 
-Sign in as a custodian here too. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour.
+Sign in as a custodian here too. This makes two files, `session.txt` and `session.json`, that work like a password for up to an hour. If you don’t use them for 15 minutes they stop, and you run this block again.
 
 ``` bash
 az account get-access-token --subscription "$S" --scope "api://$APP/cli" --query accessToken -o tsv \
