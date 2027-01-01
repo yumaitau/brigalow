@@ -8,6 +8,8 @@ The share had 15 files. Some were really signed by Brigalow, and one had been ch
 
 ![What it found. Every result is right](report-grid.png)
 
+The pictures are from that day. Since 1.120, **Can't be signed** is called **Brigalow can't sign it**.
+
 It copied the seven that needed signing into a batch, in the folders they came from:
 
 ![The batch](report-batch.png)

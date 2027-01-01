@@ -510,6 +510,8 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 
 The file's page has **Where it came from**: the repository, the branch or tag, the commit, the environment, the workflow or pipeline, and the run. The build system vouches for these, and Brigalow checked its signature, so the sender can't make them up. The commit and the run are also beside the buttons, except on a phone.
 
+![Where a file from a build came from](images/build-origin.png){.part}
+
 1. Check that the repository, the branch and the environment are the ones you expect.
 2. Choose the commit to see who changed what, and who approved it there. You need your own access to that repository. There's a link for GitHub.com, for GitLab, and for code kept in Azure DevOps. For anything else, search for the commit yourself.
 3. Read the file here too. **These facts are about the build, not about what's in the file.** A build can change a file, or make one that isn't in the commit.
