@@ -1282,6 +1282,60 @@ pub(crate) fn key_detail_view(
     .with_in_use(policies, record, &[], now)
 }
 
+/// The keys that somebody can choose for a new policy, the ones for build records, and a word about active keys that it leaves out.
+fn keys_to_offer(
+    keys: &[KeyRecord],
+    projects: &[(Uuid, String)],
+    lab: bool,
+) -> (Vec<KeyOption>, Vec<KeyOption>, Option<String>) {
+    let project_names: BTreeMap<Uuid, &str> =
+        projects.iter().map(|(id, n)| (*id, n.as_str())).collect();
+    // A key that the store would refuse isn't offered. The form says so, because people can see that it's active.
+    let signing =
+        |k: &&KeyRecord| k.state == KeyState::Active && k.key.purpose != Purpose::Attestation;
+    let bindable = |k: &&KeyRecord| binding_allowed(k, k.key.purpose, lab);
+    let left_out = keys.iter().filter(signing).filter(|k| !bindable(k)).count();
+    let active = keys
+        .iter()
+        .filter(signing)
+        .filter(bindable)
+        .map(|k| KeyOption {
+            id: k.key.id,
+            label: format!(
+                "{}, {}, {} ({})",
+                short_id(k.key.id),
+                purpose_label(k.key.purpose),
+                algorithm_label(k.key.algorithm),
+                project_names.get(&k.project).copied().unwrap_or("Unknown"),
+            ),
+        })
+        .collect();
+
+    let attestation = keys
+        .iter()
+        .filter(|k| k.state == KeyState::Active && k.key.purpose == Purpose::Attestation)
+        .map(|k| KeyOption {
+            id: k.key.id,
+            label: format!(
+                "{}, {} ({})",
+                short_id(k.key.id),
+                algorithm_label(k.key.algorithm),
+                project_names.get(&k.project).copied().unwrap_or("Unknown"),
+            ),
+        })
+        .collect();
+    let left_out = (left_out > 0).then(|| match left_out {
+        1 => format!(
+            "1 active key can\u{2019}t be in a policy. {}",
+            no_policy(lab)
+        ),
+        n => format!(
+            "{n} active keys can\u{2019}t be in a policy. {}",
+            no_policy(lab)
+        ),
+    });
+    (active, attestation, left_out)
+}
 fn policy_row(
     p: &Policy,
     projects: &[(Uuid, String)],
@@ -1466,41 +1520,7 @@ pub(crate) fn policies_view(
         })
         .collect();
 
-    // A key that the store would refuse isn't offered. The form says so, because people can see that it's active.
-    let signing =
-        |k: &&KeyRecord| k.state == KeyState::Active && k.key.purpose != Purpose::Attestation;
-    let bindable = |k: &&KeyRecord| binding_allowed(k, k.key.purpose, lab);
-    let left_out = keys.iter().filter(signing).filter(|k| !bindable(k)).count();
-    let active_keys = keys
-        .iter()
-        .filter(signing)
-        .filter(bindable)
-        .map(|k| KeyOption {
-            id: k.key.id,
-            label: format!(
-                "{}, {}, {} ({})",
-                short_id(k.key.id),
-                purpose_label(k.key.purpose),
-                algorithm_label(k.key.algorithm),
-                project_names.get(&k.project).copied().unwrap_or("Unknown"),
-            ),
-        })
-        .collect();
-
-    let attestation_keys = keys
-        .iter()
-        .filter(|k| k.state == KeyState::Active && k.key.purpose == Purpose::Attestation)
-        .map(|k| KeyOption {
-            id: k.key.id,
-            label: format!(
-                "{}, {} ({})",
-                short_id(k.key.id),
-                algorithm_label(k.key.algorithm),
-                project_names.get(&k.project).copied().unwrap_or("Unknown"),
-            ),
-        })
-        .collect();
-
+    let (active_keys, attestation_keys, left_out) = keys_to_offer(keys, projects, lab);
     let offline_keys = keys
         .iter()
         .filter(|k| k.state == KeyState::Active && k.offline)
@@ -1520,16 +1540,7 @@ pub(crate) fn policies_view(
         waiting: vec![],
         second_person: false,
         halt: None,
-        left_out: (left_out > 0).then(|| match left_out {
-            1 => format!(
-                "1 active key can\u{2019}t be in a policy. {}",
-                no_policy(lab)
-            ),
-            n => format!(
-                "{n} active keys can\u{2019}t be in a policy. {}",
-                no_policy(lab)
-            ),
-        }),
+        left_out,
         shell,
         policies: policy_rows,
         windows: window_rows,
@@ -2725,7 +2736,7 @@ pub(crate) async fn policies_page(
     let said = crate::revocation::said(state, &tenant, org, &keys).await?;
     let backend = state.keys.as_ref().map(|s| &s.backend);
     let lab = state.mode == crate::config::Mode::Lab || backend.is_some_and(|b| b.is_lab());
-    let page = policies_view(
+    let mut page = policies_view(
         Shell::load(state, org, credential, "policies").await?,
         &projects,
         (&keys, &said),
@@ -2741,6 +2752,11 @@ pub(crate) async fn policies_page(
         notice,
         error,
     );
+    // Somebody can see a key without making policies for its project, because they look after every key.
+    let theirs = |key: &&KeyRecord| p.allows_in(Action::ManageProject, key.project);
+    let theirs: Vec<KeyRecord> = keys.iter().filter(theirs).cloned().collect();
+    (page.active_keys, page.attestation_keys, page.left_out) =
+        keys_to_offer(&theirs, &projects, lab);
     let waiting = proposals.iter().map(|proposal| Waiting {
         id: proposal.policy.id,
         row: policy_row(
