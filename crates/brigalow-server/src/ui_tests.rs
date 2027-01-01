@@ -2660,6 +2660,13 @@ fn pages() -> Vec<(&'static str, String)> {
         ("script-like-a-stopped-one", render(like_a_stopped_one().render())),
         ("script-from-a-build", render(from_a_build().render())),
         ("script-build-github", render(from_a_build_folder().render())),
+        ("folder-from-a-build", {
+            let mut page = folder("alex", &[Sample::Signed, Sample::Waiting, Sample::Waiting], "all");
+            page.name = "tools, build 412".into();
+            page.who = "example-org/tools on GitHub".into();
+            page.build = crate::builds::Shown::of(&pipeline(GITHUB));
+            render(page.render())
+        }),
         ("script-build-gitlab", render(from_this_build(Sample::Signed, pipeline(GITLAB)).render())),
         ("script-build-azure", render(from_this_build(Sample::Waiting, pipeline(AZURE)).render())),
         ("script-build-unknown", {

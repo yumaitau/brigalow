@@ -427,10 +427,15 @@ async fn a_folder_names_one_build(s: &Site, token: &str, claims: impl Fn(&str, &
         let page = of(name).await;
         assert!(page.contains(whole) && page.contains(FIRST), "{name}");
     }
+    let list = format!("folders/{}", folder["id"].as_str().unwrap());
+    let page = s.html(&s.reviewer, &list).await;
+    assert!(page.contains("build-heading") && page.matches(FIRST).count() == 2);
     let later = mint(&s.f, claims(SECOND, "80"), false, "RS256").await;
     let path = format!("{files}C.ps1");
     let sent = s.ask(&later, "POST", &path, b"RISKY C");
     assert_eq!(sent.await.1["result"], "sent");
+    let page = s.html(&s.reviewer, &list).await;
+    assert!(!page.contains("build-heading") && !page.contains(FIRST));
     for (name, commit, other) in [("A.ps1", FIRST, SECOND), ("C.ps1", SECOND, FIRST)] {
         let page = of(name).await;
         assert!(!page.contains("files that Brigalow checked in"), "{name}");

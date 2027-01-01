@@ -698,6 +698,8 @@ pub(crate) struct FolderTemplate {
     pub mine: bool,
     pub when: When,
     pub reference: Option<String>,
+    /// The build that every file here came from, if it was only one.
+    pub build: Option<crate::builds::Shown>,
     pub counts: Counts,
     /// How many the browser set out to send.
     pub expected: i32,
@@ -1081,6 +1083,7 @@ pub(crate) fn view(
         name: folder.name,
         when: When(folder.created_at),
         reference: folder.reference,
+        build: None,
         waiting: (folder.counts.review > 0 && folder.counts.busy == 0 && !(short && recent))
             .then(|| now_says(&folder.counts)),
         counts: folder.counts,
@@ -1203,6 +1206,7 @@ async fn page(
         let since = tenant.kept_since(&ready).await?;
         page.keep_until = since.and_then(|s| retention.until(true, s)).map(When);
     }
+    page.build = crate::builds::of_folder(&tenant, id).await?;
     page.next = next;
     if !old.is_empty() {
         let link = format!("/orgs/{org}/folders/{id}/check-again");
