@@ -63,6 +63,8 @@
     }
   }
   class Stop extends Error {}
+  // Signing in again gives the browser another session, so this page can't send anything more.
+  class SignedOut extends Stop {}
   const sofar = () => `Sent ${bar.value.toLocaleString()} of ${bar.max.toLocaleString()} files.`;
   // Asks again while Brigalow is busy or the network is down. Anything else stops, with a reason to show.
   async function ask(url, options) {
@@ -73,6 +75,8 @@
       } catch {
         answer = { status: 0 };
       }
+      // So that the page doesn't lock, or say that it's about to, while it sends.
+      if (answer.ok || answer.status === 413 || answer.status === 429) dispatchEvent(new Event("brigalow:sent"));
       if (answer.ok) return answer.json();
       if (answer.status === 413) return { result: "too big" };
       if (answer.status === 429) {
@@ -80,7 +84,7 @@
         paused = true;
         await wait(10);
       } else if (answer.status === 401 || answer.status === 403) {
-        throw new Stop("You’ve been signed out, or your access has changed. Sign in again to carry on.");
+        throw new SignedOut();
       } else if ((answer.status === 0 || answer.status >= 500) && failed < 6) {
         failed += 1;
         await wait(5 * failed);
@@ -173,9 +177,20 @@
     try {
       await sendAll();
     } catch (error) {
-      const why = error instanceof Stop ? error.message : "Something went wrong.";
-      const lost = form.dataset.carryOn ? ` ${sofar()} Nothing you sent is lost. Choose the folder again to send the rest.` : "";
+      const started = form.dataset.carryOn;
       box.dataset.tone = "bad";
+      if (error instanceof SignedOut) {
+        const rest = started ? `${sofar()} Nothing you sent is lost. Sign in again, then choose the same folder. It carries on where it stopped.` : "Nothing was sent. Sign in again, then choose the folder again.";
+        say(`You’ve been signed out, or your access has changed. ${rest}`);
+        // Back to this folder, or to the page for starting one.
+        open.href = form.dataset.folder;
+        open.textContent = started ? "Sign in and carry on" : "Sign in";
+        open.hidden = false;
+        busy = false;
+        return;
+      }
+      const why = error instanceof Stop ? error.message : "Something went wrong.";
+      const lost = started ? ` ${sofar()} Nothing you sent is lost. Choose the folder again to send the rest.` : "";
       say(`${why}${lost}`);
       open.hidden = !open.href;
     }
