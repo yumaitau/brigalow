@@ -343,7 +343,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
    ![Where the certificates go in Group Policy. You should see both, the old one and the new one](../proof/group-policy/gp-trusted-publishers.png)
 
-8. As a key custodian, load the certificate on the key's page. Check who it's issued to and when it ends, then activate the key. Nothing uses it yet. Every administrator and key custodian gets an email about it.
+8. As a key custodian, load the certificate on the key's page. Check who it's issued to and when it ends, then activate the key. If your site asks for a second person, another key custodian does that last part. Nothing uses it yet. Every administrator and key custodian gets an email about it.
 
 **Switch to it**
 
@@ -752,7 +752,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
    ```
 
-2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are two so far. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
+2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are three so far. `--second-person` came with 1.112: if you use it and you're going back to 1.111 or earlier, put `--second-person off` in `app-command`. Policies that still wait aren't used by the older version. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
 3. Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you're going back to.
    - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That's all.
    - **If one says Yes,** the old version can't start on this database, so don't try. Go back to a copy of the database from before the upgrade. Restore it to the time you noted before you upgraded and move to it, as in SOP 15. Before 1.83, Brigalow can't mark the move in its own audit log, so write it in your change record. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.

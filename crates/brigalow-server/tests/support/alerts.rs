@@ -2136,6 +2136,25 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         let id = Uuid::new_v4().to_string();
         mail::tell_administrators(&state, &tenant, "policy-new", &id, &details).await;
     }
+    // One that still waits for a second administrator, and one that was confirmed before the message went.
+    let (waits, confirmed) = (Uuid::new_v4(), Uuid::new_v4());
+    let record = json!({"id":waits,"name":"waits","project":f.objects[0][0],"key":f.objects[0][1],"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"disabled"});
+    sqlx::query("INSERT INTO brigalow.policy_proposals (org_id,id,project_id,name,record,proposed_by) VALUES ($1,$2,$3,'waits',$4,'priya')")
+        .bind(org)
+        .bind(waits)
+        .bind(f.objects[0][0])
+        .bind(&record)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    for (id, name) in [(waits, "waits"), (confirmed, "second-look")] {
+        let details = json!({"by":"priya","name":name,"project":"Payroll","approvals":1});
+        mail::tell_administrators(&state, &tenant, "policy-waiting", &id.to_string(), &details)
+            .await;
+    }
+    let details = json!({"by":"priya","confirmed_by":"jo","name":"second-look","project":"Payroll","approvals":1});
+    let id = confirmed.to_string();
+    mail::tell_administrators(&state, &tenant, "policy-new", &id, &details).await;
     let details = json!({"by":"priya","project":"Payroll","policy":"release","ends":now - 5});
     let id = Uuid::new_v4().to_string();
     mail::tell_administrators(&state, &tenant, "token-new", &id, &details).await;
@@ -2147,10 +2166,14 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         "in Servers",
         "Nobody. What uses it is signed without a person",
         "2 people",
+        "A signing policy that needs a second administrator",
+        "confirm it or remove it",
+        ", and confirmed by ",
         "Stopped working",
     ] {
         assert!(priya.2.contains(said), "{said}: {}", priya.2);
     }
+    assert_eq!(priya.2.matches("confirm it or remove it").count(), 1);
     let mark = outside.sent().len();
     mailer.plan(&state, &tenant).await.unwrap();
     tenant.revoke_credential(off, "priya").await.unwrap();

@@ -29,6 +29,7 @@ WIDTH = 960
 # name: (page, height to show). To show only part of one, name what to show instead: ids of headings for their panels, or
 # "selector|words" for the first match with those words in it. The picture has everything from the first to the last.
 SHOTS = {
+    "policies-waiting": ("policies-waiting", "waiting-heading"),
     "lock-warning": ("scripts?lock=yes", 520),
     "overview": ("overview", 760), "overview-author": ("overview-developer", 700), "scripts": ("scripts", 800), "scripts-errors": ("scripts-errors", 560), "checking": ("script-checking", 560),
     "signed": ("script-signed", 640), "line-endings": ("script-line-endings", 700), "indicators-none": ("script-signed", "indicators-heading"), "indicators-found": ("script-blocked", "indicators-heading"), "review": ("script-review", 860), "own": ("script-own", 600), "rejected": ("script-rejected", 600), "blocked": ("script-blocked", 760), 

@@ -27,7 +27,8 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 | Action | Why |
 | --- | --- |
 | `settings.changed` | The server's rules changed, such as what's signed without a person |
-| `policy.created` | Somebody made a rule for signing. Look for one with no approval |
+| `policy.created` | Somebody made a rule for signing. Look for one with no approval. `Details.proposed_by` is there if a second person confirmed it |
+| `policy.proposed`, `policy.proposal_removed` | A rule that waits for a second administrator, or one that nobody will use |
 | `key.activated`, `key.disabled` | A key can sign now, or can't any more |
 | `access.changed` | Somebody's role changed. `Details.was` says what it was |
 | `access.refused` | Somebody who's blocked or has no role tried to get in |

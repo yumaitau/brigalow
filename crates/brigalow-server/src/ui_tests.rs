@@ -3264,6 +3264,32 @@ fn pages() -> Vec<(&'static str, String)> {
         ("policies", policies_page(false)),
         ("policies-key-off", policies_page(true)),
         ("policies-missing", policies_named(false, "Uploads")),
+        ("policies-waiting", {
+            let mut page = policies_template(false, "uploads");
+            let waiting = |id: u128, row: usize, yours: bool| crate::manage::Waiting {
+                id: Uuid::from_u128(id),
+                timestamp: "Needed",
+                named: if yours {
+                    vec![]
+                } else {
+                    vec!["Alex Nguyen".into(), "Jo Campbell".into(), "Sam Riley".into()]
+                },
+                by: if yours { "You" } else { "Priya Shah" }.into(),
+                at: When(NOW - 3600),
+                yours,
+                row: policies_template(false, "uploads").policies.swap_remove(row),
+            };
+            page.waiting = vec![waiting(301, 2, false), waiting(302, 1, true)];
+            page.policies.truncate(1);
+            page.second_person = true;
+            render(page.render())
+        }),
+        ("key-second-person", {
+            let mut page = key_page(&signing_key(101, KeyState::Certified, Purpose::Intake), false);
+            page.can_activate = false;
+            page.activate_hint = Some("You got this key ready, so a second key custodian has to check the certificate and activate it.".into());
+            render(page.render())
+        }),
         ("key-in-use", {
             let key = signing_key(103, KeyState::Active, Purpose::Intake);
             let used = [("uploads", false), ("uploads-reviewed", true)];
@@ -3434,7 +3460,7 @@ fn policies_page(off: bool) -> String {
     policies_named(off, "uploads")
 }
 /// `automatic` is what Brigalow is set to use for uploads, whether or not there's a policy with that name.
-fn policies_named(off: bool, automatic: &str) -> String {
+fn policies_template(off: bool, automatic: &str) -> crate::manage::PoliciesTemplate {
     let key = signing_key(100, KeyState::Active, Purpose::Release);
     let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
     offline.offline = true;
@@ -3537,8 +3563,9 @@ fn policies_named(off: bool, automatic: &str) -> String {
         None,
         None,
     )
-    .render()
-    .unwrap()
+}
+fn policies_named(off: bool, automatic: &str) -> String {
+    policies_template(off, automatic).render().unwrap()
 }
 impl crate::manage::KeyTemplate {
     fn with_computers(mut self) -> Self {

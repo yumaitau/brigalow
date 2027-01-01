@@ -102,6 +102,8 @@ pub struct Portal {
     /// How many seconds a session can go unused before it locks.
     pub lock: Option<i64>,
     pub address: Option<crate::sessions::ClientAddress>,
+    /// Whether a new policy and a key that can sign need a second person.
+    pub second_person: bool,
 }
 impl Portal {
     pub fn new(
@@ -158,6 +160,7 @@ impl Portal {
             mail: vec![],
             lock: None,
             address: None,
+            second_person: false,
         })
     }
 }

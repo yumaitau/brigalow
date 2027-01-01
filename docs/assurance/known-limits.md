@@ -1,6 +1,6 @@
 # Known limits
 
-What Brigalow 1.111 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.112 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 
@@ -9,7 +9,7 @@ What Brigalow 1.111 doesn't do, and what that means for you. None of these has a
 - **Signing out of your identity provider somewhere else doesn't end the session in Brigalow.** It locks after 15 minutes, and ends after an hour.
 - A site from before version 1.109 doesn't lock, sign people out everywhere or record addresses until you turn that on.
 - **It doesn't check how somebody signed in.** Your identity provider has to require multi-factor authentication.
-- **One person can do some things alone:** keys need one custodian, and policies, API tokens and roles need one administrator. If email is on, every administrator hears about most of them.
+- **One person can do some things alone:** API tokens and roles need one administrator. So do policies, and keys need one key custodian, unless you turn on a second person for those two. If email is on, every administrator hears about most of them.
 - **Brigalow can't tell that two accounts belong to one person,** or who wrote a file that came from a build or through an API token.
 
 ## Audit log

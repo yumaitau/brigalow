@@ -62,6 +62,7 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 
 ## Keys and certificates
 
+- **AT-KEY-11 Two people for a key.** With the setting on, whoever loaded a key's certificate can't activate it, on its page or through the API, even if somebody else made the key. Another custodian can. For a key without a certificate, it's whoever made it. Disabling never needs a second person.
 - **AT-KEY-01 Mode guard.** In `production` mode, configuring the lab software backend fails at startup with a clear error. In `lab` mode, binding a software key to a `release` policy fails.
 - **AT-KEY-02 Algorithm policy.** Generating RSA-2048 or requesting SHA-1 digest signing is rejected by default policy; RSA-3072, P-256 and Ed25519 (where the backend supports it) succeed.
 - **AT-KEY-03 Non-exportable.** Generate a key on SoftHSM2. Assert `CKA_EXTRACTABLE=false` and `CKA_SENSITIVE=true`. Assert no API route returns private key material (route table scan + response schema check).
@@ -73,6 +74,7 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 
 - **AT-POL-01 Purpose binding.** Release key on test policy: rejected at bind time. Direct DB tampering to force it: rejected again at sign time.
 - **AT-POL-02 Submitter claims.** Policy allows `repo=acme/app, ref=refs/heads/main, environment=release`. Same token with `ref=refs/heads/feature-x` is rejected with an audit entry naming the failed claim.
+- **AT-POL-04 Two people for a policy.** With the setting on, a policy made on the page or through the API only waits. Nothing finds or uses it. Whoever proposed it can't confirm it, and neither can somebody without the role or a form from elsewhere. Once another administrator does, it's used. Its key is checked again then. The audit log names both.
 - **AT-POL-03 Unknown policy or project.** Returns 404, logs an audit entry, never signs.
 - **AT-SIGN-01 Raw signature.** `brig sign --policy test --format raw file.bin` produces a signature that `openssl pkeyutl -verify` accepts with the exported public key. The server receives only the digest (assert request body size and content in a test hook).
 - **AT-SIGN-02 Detached CMS.** `brig sign --format cms` output verifies with `openssl cms -verify -binary -content file.bin -CAfile test-ca.pem`.

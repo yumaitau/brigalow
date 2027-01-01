@@ -152,6 +152,7 @@ textarea {
 
 h1,
 h2,
+h3,
 p,
 dl,
 dd,
@@ -172,6 +173,12 @@ h2 {
   font-weight: var(--weight-semibold);
   letter-spacing: -0.005em;
   line-height: 1.35;
+}
+
+/* One of several things in a panel, such as a policy that waits. */
+.panel h3.panel-body {
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
 }
 
 strong,

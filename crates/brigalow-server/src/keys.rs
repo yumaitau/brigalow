@@ -328,6 +328,12 @@ pub async fn mutate(
                 };
                 return Ok((status, Json(body)));
             }
+            if !crate::second::may_activate(&state, &tenant, id, &p.actor).await? {
+                let status = StatusCode::CONFLICT;
+                let mut body = crate::web::refusal(status);
+                body["message"] = crate::second::SAME_CUSTODIAN.into();
+                return Ok((status, Json(body)));
+            }
             if !record.activate() {
                 return Err(WebError(StatusCode::CONFLICT));
             }

@@ -376,7 +376,16 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             (what, access_change(d).join(" "))
         }
         "project.created" => ("created a project".into(), text("name")),
+        "policy.created" if d["proposed_by"].is_string() => (
+            "confirmed a signing policy".into(),
+            format!(
+                "Proposed by {}",
+                people.mention(d["proposed_by"].as_str().unwrap_or_default())
+            ),
+        ),
         "policy.created" => said("created a signing policy"),
+        "policy.proposed" => ("proposed a signing policy".into(), text("name")),
+        "policy.proposal_removed" => ("removed a proposed signing policy".into(), text("name")),
         "key.generated" => ("generated a signing key".into(), text("backend")),
         "key.remote_registered" => ("registered a remote signing key".into(), text("backend")),
         "key.csr" => (

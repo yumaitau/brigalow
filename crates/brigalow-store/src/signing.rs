@@ -4,6 +4,13 @@ use brigalow_core::{
     policy::{Policy, RequestState, SignRequest, Submission},
     rbac::Principal,
 };
+/// A policy that waits for a second administrator.
+#[derive(Debug, Clone)]
+pub struct Proposal {
+    pub policy: Policy,
+    pub by: String,
+    pub at: i64,
+}
 /// Why an upload is tried a second time: the server stopped during the first.
 const INTERRUPTED: &str = "signing_interrupted";
 impl Tenant {
@@ -227,7 +234,145 @@ impl Tenant {
     ) -> Result<(), Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
-        let key:Option<Option<Json<KeyRecord>>>=sqlx::query_scalar("SELECT record FROM brigalow.signing_keys WHERE org_id=$1 AND id=$2 AND project_id=$3 FOR UPDATE").bind(self.org_id).bind(policy.key).bind(policy.project).fetch_optional(&mut *tx).await?;
+        self.insert_policy(&mut tx, policy, lab).await?;
+        self.append(
+            &mut tx,
+            actor,
+            "policy.created",
+            &policy.id.to_string(),
+            serde_json::json!({"key":policy.key,"purpose":policy.purpose}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Keeps a policy until a second administrator confirms it. Nothing can sign with it before that.
+    pub async fn propose_policy(
+        &self,
+        actor: &str,
+        policy: &Policy,
+        lab: bool,
+    ) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        self.check_policy(&mut tx, policy, lab).await?;
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM brigalow.policies WHERE org_id=$1 AND project_id=$2 AND name=$3)",
+        )
+        .bind(self.org_id)
+        .bind(policy.project)
+        .bind(&policy.name)
+        .fetch_one(&mut *tx)
+        .await?;
+        let kept = sqlx::query(
+            "INSERT INTO brigalow.policy_proposals (org_id,id,project_id,name,record,proposed_by)
+            VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+        )
+        .bind(self.org_id)
+        .bind(policy.id)
+        .bind(policy.project)
+        .bind(&policy.name)
+        .bind(Json(policy))
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?;
+        if taken || kept.rows_affected() != 1 {
+            return Err(Error::Conflict);
+        }
+        self.append(
+            &mut tx,
+            actor,
+            "policy.proposed",
+            &policy.id.to_string(),
+            serde_json::json!({"key":policy.key,"purpose":policy.purpose,"name":policy.name}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// What waits for a second administrator, oldest first.
+    pub async fn proposals(&self) -> Result<Vec<Proposal>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Json<Policy>, String, i64)> = sqlx::query_as(
+            "SELECT record, proposed_by, extract(epoch FROM proposed_at)::bigint
+             FROM brigalow.policy_proposals WHERE org_id=$1 ORDER BY proposed_at, id",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let rows = rows.into_iter();
+        Ok(rows
+            .map(|(policy, by, at)| Proposal {
+                policy: policy.0,
+                by,
+                at,
+            })
+            .collect())
+    }
+    /// Turns a proposal into a policy. Whoever proposed it can't, and everything about its key is checked again.
+    pub async fn confirm_policy(
+        &self,
+        actor: &str,
+        id: Uuid,
+        lab: bool,
+    ) -> Result<(Policy, String), Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let (policy, by) = self.take_proposal(&mut tx, id).await?;
+        if by == actor {
+            return Err(Error::Forbidden);
+        }
+        self.insert_policy(&mut tx, &policy, lab).await?;
+        self.append(
+            &mut tx,
+            actor,
+            "policy.created",
+            &policy.id.to_string(),
+            serde_json::json!({"key":policy.key,"purpose":policy.purpose,"proposed_by":by}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok((policy, by))
+    }
+    pub async fn remove_proposal(&self, actor: &str, id: Uuid) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let (policy, by) = self.take_proposal(&mut tx, id).await?;
+        self.append(
+            &mut tx,
+            actor,
+            "policy.proposal_removed",
+            &id.to_string(),
+            serde_json::json!({"name":policy.name,"proposed_by":by}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Two people pressing at once can't both have it.
+    async fn take_proposal(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        id: Uuid,
+    ) -> Result<(Policy, String), Error> {
+        let row: Option<(Json<Policy>, String)> = sqlx::query_as(
+            "DELETE FROM brigalow.policy_proposals WHERE org_id=$1 AND id=$2 RETURNING record, proposed_by",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let (policy, by) = row.ok_or(Error::NotFound)?;
+        Ok((policy.0, by))
+    }
+    async fn check_policy(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        policy: &Policy,
+        lab: bool,
+    ) -> Result<(), Error> {
+        let key:Option<Option<Json<KeyRecord>>>=sqlx::query_scalar("SELECT record FROM brigalow.signing_keys WHERE org_id=$1 AND id=$2 AND project_id=$3 FOR UPDATE").bind(self.org_id).bind(policy.key).bind(policy.project).fetch_optional(&mut **tx).await?;
         let key = key.flatten().ok_or(Error::NotFound)?.0;
         if !policy.valid()
             || !binding_allowed(&key, policy.purpose, lab)
@@ -238,7 +383,7 @@ impl Tenant {
         if let Some(id) = policy.attestation_key {
             let attestor: Option<Option<Json<KeyRecord>>> = sqlx::query_scalar(
                 "SELECT record FROM brigalow.signing_keys WHERE org_id=$1 AND project_id=$2 AND id=$3 FOR UPDATE"
-            ).bind(self.org_id).bind(policy.project).bind(id).fetch_optional(&mut *tx).await?;
+            ).bind(self.org_id).bind(policy.project).bind(id).fetch_optional(&mut **tx).await?;
             let attestor = attestor.flatten().ok_or(Error::NotFound)?.0;
             if !attestor.can_attest(policy.project)
                 || attestor.backend != key.backend
@@ -247,6 +392,15 @@ impl Tenant {
                 return Err(Error::Invalid);
             }
         }
+        Ok(())
+    }
+    async fn insert_policy(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        policy: &Policy,
+        lab: bool,
+    ) -> Result<(), Error> {
+        self.check_policy(tx, policy, lab).await?;
         let inserted = sqlx::query(
             "INSERT INTO brigalow.policies (org_id,id,project_id,key_id,record,name)
             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
@@ -257,20 +411,11 @@ impl Tenant {
         .bind(policy.key)
         .bind(Json(policy))
         .bind(&policy.name)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         if inserted.rows_affected() != 1 {
             return Err(Error::Conflict);
         }
-        self.append(
-            &mut tx,
-            actor,
-            "policy.created",
-            &policy.id.to_string(),
-            serde_json::json!({"key":policy.key,"purpose":policy.purpose}),
-        )
-        .await?;
-        tx.commit().await?;
         Ok(())
     }
     /// The parts of a request that the website's database login can't rewrite: the policy it was made under, and who has

@@ -1,5 +1,5 @@
 /// The version, as people know it. The documents and the tag have the same number.
-pub const VERSION: &str = "1.111";
+pub const VERSION: &str = "1.112";
 pub mod again;
 pub mod approvals;
 pub mod auth;
@@ -26,6 +26,7 @@ mod refusals;
 mod register;
 pub mod retention;
 pub mod scanner;
+pub mod second;
 pub mod secret;
 pub mod sessions;
 pub mod settings;
@@ -183,6 +184,14 @@ pub fn application(state: AppState) -> Router {
         .route(
             "/orgs/{org}/policies",
             get(manage::policies_list).post(manage::create_policy_form),
+        )
+        .route(
+            "/orgs/{org}/policies/{id}/confirm",
+            post(second::confirm_policy),
+        )
+        .route(
+            "/orgs/{org}/policies/{id}/remove",
+            post(second::remove_proposal),
         )
         .route("/orgs/{org}/windows", post(manage::create_window_form))
         .route(

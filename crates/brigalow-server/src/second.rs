@@ -1,0 +1,161 @@
+//! A second person for what decides how everything is signed: a new policy, and a key that can start signing. It's off unless
+//! whoever runs the server chooses it, because a team with one administrator or one key custodian couldn't do either.
+use crate::{
+    manage,
+    web::{self, Result, WebError},
+    AppState,
+};
+use axum::{
+    extract::{Form, Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
+};
+use brigalow_core::{policy::Policy, rbac::Action};
+use serde::Deserialize;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub second_person: bool,
+}
+#[derive(Deserialize)]
+pub struct Input {
+    csrf: String,
+}
+pub(crate) const SAME_CUSTODIAN: &str = "Nothing was activated. You got this key ready, and here a second key custodian has to check it and activate it.";
+
+/// Whoever loaded the certificate that a key has now, or made the key if it doesn't need one. Without an answer nobody can
+/// activate it, because then we can't tell who the second person is.
+async fn prepared_by(tenant: &brigalow_store::Tenant, key: Uuid) -> Result<Option<String>> {
+    let events = tenant.key_events(key).await?;
+    let last = |actions: &[&str]| {
+        let found = events
+            .iter()
+            .rev()
+            .find(|e| actions.contains(&e.action.as_str()));
+        found.map(|e| e.actor.clone())
+    };
+    Ok(last(&["key.certificate_imported"])
+        .or_else(|| last(&["key.generated", "key.remote_registered"])))
+}
+/// Whether this person may activate the key.
+pub(crate) async fn may_activate(
+    state: &AppState,
+    tenant: &brigalow_store::Tenant,
+    key: Uuid,
+    actor: &str,
+) -> Result<bool> {
+    if !state.portal.second_person {
+        return Ok(true);
+    }
+    Ok(prepared_by(tenant, key)
+        .await?
+        .is_some_and(|by| by != actor))
+}
+/// What the Users page says when there aren't enough people for this.
+pub(crate) fn too_few(users: &[brigalow_store::access::User]) -> Vec<String> {
+    use brigalow_core::rbac::Role;
+    let few = |role: Role| {
+        let able = users
+            .iter()
+            .filter(|u| !u.access.blocked && u.roles().contains(&role));
+        able.count() < 2
+    };
+    let mut said = vec![];
+    if few(Role::OrgAdmin) {
+        said.push(
+            "A new policy needs a second administrator to confirm it, and there aren\u{2019}t two."
+                .into(),
+        );
+    }
+    if few(Role::KeyCustodian) {
+        said.push(
+            "Activating a key needs a second key custodian, and there aren\u{2019}t two.".into(),
+        );
+    }
+    said
+}
+/// Makes the policy, or proposes it if a second administrator has to confirm it. Says whether it waits.
+pub(crate) async fn save(
+    state: &AppState,
+    tenant: &brigalow_store::Tenant,
+    actor: &str,
+    policy: &Policy,
+    lab: bool,
+) -> std::result::Result<bool, brigalow_store::Error> {
+    let waits = state.portal.second_person;
+    if waits {
+        tenant.propose_policy(actor, policy, lab).await?;
+        crate::mail::tell_of_proposal(state, tenant, actor, policy).await;
+    } else {
+        tenant.create_policy(actor, policy, lab).await?;
+        crate::mail::tell_of_policy(state, tenant, actor, None, policy).await;
+    }
+    Ok(waits)
+}
+/// Policies that were proposed before the setting was turned off still wait, so these work either way.
+pub async fn confirm_policy(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(input): Form<Input>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let credential = web::session(&state, &headers, org).await?;
+    web::csrf(&credential, Some(&input.csrf))?;
+    if !credential.principal.allows(Action::ManageProject) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    crate::confirm::needed(&credential)?;
+    let tenant = state.store.tenant(org);
+    let Some(keys) = state.keys.as_ref() else {
+        return Err(WebError(StatusCode::SERVICE_UNAVAILABLE));
+    };
+    let lab = state.mode == crate::config::Mode::Lab || keys.backend.is_lab();
+    let actor = &credential.principal.actor;
+    let why = match tenant.confirm_policy(actor, id, lab).await {
+        Ok((policy, by)) => {
+            crate::mail::tell_of_policy(&state, &tenant, &by, Some(actor), &policy).await;
+            return Ok(Redirect::to(&format!("/orgs/{org}/policies?done=confirmed")).into_response());
+        }
+        Err(brigalow_store::Error::Forbidden) => "You proposed this policy, so another administrator has to confirm it.",
+        Err(brigalow_store::Error::NotFound) => "Somebody has confirmed or removed that policy already.",
+        Err(brigalow_store::Error::Conflict) => "This project has a policy with that name now. Remove this one, and propose it again with another name.",
+        Err(brigalow_store::Error::Invalid) => "The key can\u{2019}t be used in a policy any more. Remove this one, and propose it again with a key that works.",
+        Err(other) => return Err(other.into()),
+    };
+    manage::policies_page(
+        &state,
+        org,
+        &credential,
+        Default::default(),
+        None,
+        Some(why.into()),
+    )
+    .await
+}
+pub async fn remove_proposal(
+    State(state): State<AppState>,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Form(input): Form<Input>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let credential = web::session(&state, &headers, org).await?;
+    web::csrf(&credential, Some(&input.csrf))?;
+    if !credential.principal.allows(Action::ManageProject) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let tenant = state.store.tenant(org);
+    match tenant
+        .remove_proposal(&credential.principal.actor, id)
+        .await
+    {
+        // Somebody else was quicker. It's gone, which is what they asked for.
+        Ok(()) | Err(brigalow_store::Error::NotFound) => {}
+        Err(other) => return Err(other.into()),
+    }
+    Ok(Redirect::to(&format!("/orgs/{org}/policies?done=removed")).into_response())
+}

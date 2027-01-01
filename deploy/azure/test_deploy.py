@@ -337,6 +337,14 @@ class DeployHelpersTest(unittest.TestCase):
         self.assertEqual(rules, {"session": {"lock_after_minutes": 15}, "client_address": {"header": "x-forwarded-for", "proxies": 1}})
         self.assertEqual(deploy.sign_out({"lock_after": 15}, "https://login.test"), {"logout_url": "https://login.test/oauth2/v2.0/logout"})
 
+    def test_the_second_person_is_off_until_somebody_chooses_it(self):
+        self.assertEqual((deploy.choose_second_person({"org": "o"}, None), deploy.second_person_rule({})), ({"org": "o"}, ""))
+        on = deploy.choose_second_person({"org": "o"}, "on")
+        self.assertEqual(deploy.choose_second_person(on, None), on)
+        both = tomllib.loads(deploy.session_rules({"lock_after": 15}) + deploy.second_person_rule(on))
+        self.assertEqual((both["changes"], both["session"]), ({"second_person": True}, {"lock_after_minutes": 15}))
+        self.assertEqual(deploy.choose_second_person(on, "off"), {"org": "o"})
+
     def test_the_session_rules_can_be_turned_off_again(self):
         self.assertEqual(deploy.choose_lock({"org": "o"}, None), {"org": "o"})
         on = deploy.choose_lock({"org": "o"}, deploy.lock_after("15"))

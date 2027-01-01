@@ -86,6 +86,39 @@ proxies = 1
 
 `proxies` is how many of your own servers pass the request on. Brigalow believes only what those wrote. **If nothing of yours is in front of Brigalow, leave `[client_address]` out,** because then anyone could write that header.
 
+## Two people for policies and keys
+
+Who can sign, and with what, is decided by two things: **policies** and **keys**. Normally one administrator can make a policy, and one key custodian can switch a key on. You can ask for a second person for both. It's off unless you choose it.
+
+| | With the setting on |
+|---|---|
+| **A new policy** | It waits on the **Policies** page, under **Waiting for a second administrator**. Nothing can use it. Any administrator except whoever proposed it can choose **Confirm policy**. Any administrator can choose **Remove proposal** |
+| **A key** | Whoever loaded its certificate can't activate it. Another key custodian checks the certificate and chooses **Activate key**. For a key without a certificate, it's whoever made the key |
+| **Email** | If it's on, every administrator gets one when a policy waits, and another when it's confirmed |
+| **Audit log** | `policy.proposed`, `policy.created` with `proposed_by`, and `policy.proposal_removed` |
+
+![A policy that waits for a second administrator](images/policies-waiting.png)
+
+**What it costs a small team:** you need at least two administrators and two key custodians, all the time. If one is on leave, a new policy or a new certificate waits until they're back. Only these two things wait. Uploads, approvals and signing go on as before, and **disabling a key never needs a second person.** **Users** says so if there aren't enough people.
+
+**What it doesn't do:** it doesn't cover who has which role, API tokens, or how long files are kept. Brigalow can't tell that two accounts belong to one person, and an administrator can give somebody a role. Keep the emails on, so that the others hear about it.
+
+To turn it on, on Azure:
+
+1. Finish the installation first. Its steps use one account for all of this.
+2. Check on **Users** that there are two of each.
+3. Add `--second-person on` to `$W/app-command`, then run `source "$W/app-command"`.
+4. Propose a policy with a name such as `try-two-people`, and check that **you** can't confirm it. Then remove it.
+
+**If nobody else can confirm and it can't wait,** whoever runs the server can use `--second-person off`, and turn it on again afterwards. The audit log and your SIEM record both, as `settings.changed`. A policy that's waiting already still needs the second person, so remove it and make it again.
+
+**With Docker or Helm,** put this in `config.toml`:
+
+```toml
+[changes]
+second_person = true
+```
+
 ## When a file needs two approvals
 
 A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can't ask your sign-in about someone who isn't there. So when the last approval comes, it checks what it knows about everyone who approved earlier.
@@ -679,7 +712,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | Someone signed in with a new name or address | `person.renamed` | Usually a marriage or a new address. Look closely if the new name is like an approver's or an administrator's. `Details.was` has the old one |
 | Someone joined a Brigalow group | In Entra ID's own audit log, not Brigalow's | It gives them the same power, and Brigalow can't see it happen |
 | A key changed | starts with `key.` | This should only happen when you've planned it |
-| A policy was created | `policy.created` | It could lower the number of approvals |
+| A policy was created | `policy.created` | It could lower the number of approvals. If you ask for a second person, `Details.proposed_by` is the first one |
 | Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |

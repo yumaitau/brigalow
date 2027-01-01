@@ -964,6 +964,14 @@ impl Mailer {
             }
             "power" => admin || locked_out(mail, &person.actor),
             "retention" | "hold" | "token" | "policy-new" | "token-new" => admin,
+            // Somebody may have confirmed or removed it by the time email is back.
+            "policy-waiting" => {
+                let waits = tenant.proposals().await?;
+                admin
+                    && waits
+                        .iter()
+                        .any(|p| p.policy.id.to_string() == mail.subject)
+            }
             "certificate" => admin || person.allows(Action::ManageKey),
             "blocked" if !admin && mail.details["downloaded"] == true => true,
             "blocked" if !admin => {
@@ -1233,17 +1241,27 @@ impl Mailer {
                 )
             }
             // A name is only used once in a project, and two that look the same are only sent once.
-            "policy-new" => item(
+            "policy-new" | "policy-waiting" => item(
                 format!("{} in {}", text("name"), text("project")),
                 "policies",
                 vec![
-                    ("Made by", name(mail.details["by"].as_str().unwrap_or_default())),
+                    match mail.details["confirmed_by"].as_str() {
+                        Some(second) => (
+                            "Made by",
+                            format!("{}, and confirmed by {}", name(mail.details["by"].as_str().unwrap_or_default()), name(second)),
+                        ),
+                        None => ("Made by", name(mail.details["by"].as_str().unwrap_or_default())),
+                    },
                     ("Who has to approve", match mail.details["approvals"].as_u64() {
                         Some(1) => "One person".into(),
                         Some(many) => format!("{many} people"),
                         None => "Nobody. What uses it is signed without a person".into(),
                     }),
-                    ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, ask whoever made it. If they didn\u{2019}t, block their account and tell your security team.".into()),
+                    ("What to do", if mail.kind == "policy-waiting" {
+                        "Nothing can use it yet. If you didn\u{2019}t make it, check it on Policies, then confirm it or remove it. If nobody expected it, block whoever made it and tell your security team."
+                    } else {
+                        "Nothing, if you expected this. If you didn\u{2019}t, ask whoever made it. If they didn\u{2019}t, block their account and tell your security team."
+                    }.into()),
                 ],
             ),
             "token-new" => {
@@ -1544,7 +1562,7 @@ impl Mailer {
                         "outcome" => "scripts?show=all",
                         "folder" | "folder-done" => "folders",
                         "access" | "power" | "token" | "token-new" => "users",
-                        "policy-new" => "policies",
+                        "policy-new" | "policy-waiting" => "policies",
                         _ => "",
                     };
                     sections.push(Section {
@@ -1660,7 +1678,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 24] = [
+const KINDS: [(&str, &str, &str); 25] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1698,6 +1716,11 @@ const KINDS: [(&str, &str, &str); 24] = [
     ("folder-done", "Your folder", "Open the folder"),
     ("key-active", "A key that can sign now", "Open the key"),
     ("certificate", "Signing certificate", "Open the key"),
+    (
+        "policy-waiting",
+        "A signing policy that needs a second administrator",
+        "Open Policies",
+    ),
     ("policy-new", "A new signing policy", "Open Policies"),
     ("token-new", "A new API token", "Open Users"),
     ("token", "API token", "Open Users"),
@@ -1738,18 +1761,33 @@ pub(crate) async fn tell_of_policy(
     state: &AppState,
     tenant: &Tenant,
     by: &str,
+    confirmed_by: Option<&str>,
     policy: &brigalow_core::policy::Policy,
 ) {
+    let mut details = about_policy(tenant, by, policy).await;
+    if let Some(second) = confirmed_by {
+        details["confirmed_by"] = second.into();
+    }
+    let id = policy.id.to_string();
+    tell_administrators(state, tenant, "policy-new", &id, &details).await;
+}
+pub(crate) async fn tell_of_proposal(
+    state: &AppState,
+    tenant: &Tenant,
+    by: &str,
+    policy: &brigalow_core::policy::Policy,
+) {
+    let details = about_policy(tenant, by, policy).await;
+    let id = policy.id.to_string();
+    tell_administrators(state, tenant, "policy-waiting", &id, &details).await;
+}
+async fn about_policy(
+    tenant: &Tenant,
+    by: &str,
+    policy: &brigalow_core::policy::Policy,
+) -> serde_json::Value {
     let project = tenant.project_name(policy.project).await.ok().flatten();
-    let details = json!({"by":by,"name":policy.name,"project":project,"approvals":policy.approval.as_ref().map(|a| a.required)});
-    tell_administrators(
-        state,
-        tenant,
-        "policy-new",
-        &policy.id.to_string(),
-        &details,
-    )
-    .await;
+    json!({"by":by,"name":policy.name,"project":project,"approvals":policy.approval.as_ref().map(|a| a.required)})
 }
 /// A file name, cut at its dots. Mail programs turn something like a web address into a link by themselves, and a link in an
 /// email from Brigalow shouldn't go where an author chose. With each dot on its own, they leave it alone.

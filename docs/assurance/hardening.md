@@ -12,6 +12,7 @@ Each line says where the steps are. SOP numbers are in the [Standard Operating P
 | Only managed computers can open it | The same | The same |
 | At least two administrators and two approvers | Nobody can change their own access, or approve what they sent | **Users** |
 | Different people as administrator and key custodian | One person could otherwise make a key, a policy and an approver | **Users** says so if somebody is both |
+| A second person for every policy and key: `--second-person on` | One stolen or careless account can't decide alone how things are signed. It needs two administrators and two key custodians. It's off until you choose it | *Administrator Guide*, guide 1 |
 | Sessions lock after 15 minutes: `--lock-after 15` | An unlocked browser is somebody else's chance. A new site starts this way. One from before version 1.109 doesn't | *Administrator Guide*, guide 1 |
 | Screens lock after 15 minutes too | A lock in Brigalow doesn't cover the rest of the computer | Group Policy or Intune |
 | People who leave are blocked in Brigalow the same day | Taking them out of a group isn't enough | SOP 3, and SOP 26 for an administrator |
@@ -58,7 +59,7 @@ Each line says where the steps are. SOP numbers are in the [Standard Operating P
 | Set this | Why | Where |
 | --- | --- | --- |
 | The audit log sent to your SIEM | It's the only copy that Brigalow's operators can't change | [SIEM](../guides/siem.md) |
-| Alerts for `settings.changed`, `policy.created`, `key.activated`, `access.changed`, `token_revoked` and your break glass account | One person can do each of these alone | [Audit events](audit-events.md) |
+| Alerts for `settings.changed`, `policy.created`, `key.activated`, `access.changed`, `token_revoked` and your break glass account | One person can do each of these alone. With `--second-person on`, not the policy or the key | [Audit events](audit-events.md) |
 | Email on | It tells every administrator about new approvers, policies, tokens and keys | [Email](../guides/email.md) |
 | Somebody does the daily check, and samples approvals every quarter | Nothing else notices a careless reviewer | SOP 10. The *Solution Design* says what to sample, under "Risks" |
 

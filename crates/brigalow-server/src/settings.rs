@@ -55,6 +55,9 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
     if let Some(seconds) = state.portal.lock {
         all["lock_after_minutes"] = json!(seconds / 60);
     }
+    if state.portal.second_person {
+        all["second_person"] = json!(true);
+    }
     if let Some(a) = &state.portal.address {
         all["client_address"] = json!([a.header, a.proxies]);
     }
@@ -281,6 +284,10 @@ pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
         ("test_only", "Whether this is only for testing"),
         ("lock_after_minutes", "When a session locks"),
         ("client_address", "Where network addresses come from"),
+        (
+            "second_person",
+            "Whether policies and keys need a second person",
+        ),
     ] {
         if was[key] != now[key] {
             said.push(name.into());

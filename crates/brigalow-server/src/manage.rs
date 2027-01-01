@@ -480,6 +480,17 @@ pub(crate) struct KeyOption {
     pub label: String,
 }
 
+pub(crate) struct Waiting {
+    pub id: Uuid,
+    pub row: PolicyRow,
+    pub timestamp: &'static str,
+    /// The reviewers it names, if not anyone with the role will do.
+    pub named: Vec<String>,
+    pub by: String,
+    pub at: When,
+    /// The person looking proposed it, so they can't confirm it.
+    pub yours: bool,
+}
 #[derive(Template)]
 #[template(path = "policies.html")]
 pub(crate) struct PoliciesTemplate {
@@ -492,6 +503,9 @@ pub(crate) struct PoliciesTemplate {
     pub reviewers: Vec<Reviewer>,
     /// Names that uploads are set to use, with no policy that they can use behind them.
     pub missing: Vec<String>,
+    /// Policies that a second administrator has to confirm.
+    pub waiting: Vec<Waiting>,
+    pub second_person: bool,
     pub entered: Entered,
     pub entered_window: Entered,
     pub can_manage_projects: bool,
@@ -513,7 +527,9 @@ impl KeysTemplate {
 impl PoliciesTemplate {
     fn several_projects(&self) -> bool {
         let windows = self.windows.iter().map(|w| &w.project);
-        several(self.policies.iter().map(|p| &p.project).chain(windows))
+        let waiting = self.waiting.iter().map(|w| &w.row.project);
+        let all = self.policies.iter().map(|p| &p.project);
+        several(all.chain(windows).chain(waiting))
     }
 }
 
@@ -560,6 +576,9 @@ impl Done {
     fn notice(&self) -> Option<(String, String)> {
         let (heading, detail) = match self.done.as_str() {
             "key" => ("Key added", "It can\u{2019}t sign anything yet. The next step is below."),
+            "proposed" => ("Policy proposed", "Nothing can use it yet. Another administrator has to confirm it on this page."),
+            "confirmed" => ("Policy confirmed", "Pipelines can use it now. For files uploaded to Brigalow, ask whoever runs the server to put its name in the settings."),
+            "removed" => ("Proposal removed", "Nothing was ever signed with it."),
             "policy" => ("Policy created", "Pipelines can use it now. For files uploaded to Brigalow, ask whoever runs the server to put its name in the settings."),
             "opened" => ("Release window open", "The key can sign until the window closes."),
             "closed" => ("Release window closed", "The key can\u{2019}t sign again until someone opens another one."),
@@ -714,6 +733,12 @@ impl KeyTemplate {
     async fn counted(mut self, state: &AppState, p: &Principal) -> Result<Self> {
         let tenant = state.store.tenant(p.org_id);
         self.lists_files = crate::intake::sees_all(p);
+        if self.can_activate
+            && !crate::second::may_activate(state, &tenant, self.id, &p.actor).await?
+        {
+            self.can_activate = false;
+            self.activate_hint = Some("You got this key ready, so a second key custodian has to check the certificate and activate it.".into());
+        }
         if self.can_retire {
             let record = tenant.key(self.id).await?;
             let service = state.keys.as_ref();
@@ -934,6 +959,78 @@ pub(crate) fn key_detail_view(
     .with_in_use(policies, record, &[], now)
 }
 
+fn policy_row(
+    p: &Policy,
+    projects: &[(Uuid, String)],
+    keys: &[KeyRecord],
+    in_use: &[(Uuid, String, bool)],
+    now: i64,
+) -> PolicyRow {
+    // The key's own page has the rest. Here, only what someone should notice.
+    let (mut key_note_tone, key_note) =
+        policy_key_note(keys.iter().find(|k| k.key.id == p.key), now);
+    let (uploads, used) = upload_use(p, in_use);
+    // Nobody can delete an old policy, so after every change of key one is left behind. That isn't a problem.
+    if uploads.is_some() && !used {
+        key_note_tone = "";
+    }
+    let approval = match &p.approval {
+        None => "No reviewer".to_string(),
+        Some(rule) => {
+            let hours = (rule.ttl_seconds / 3600).max(1);
+            let who = if rule.any_reviewer() {
+                format!(
+                    "{} {}",
+                    rule.required,
+                    if rule.required == 1 {
+                        "approver"
+                    } else {
+                        "approvers"
+                    }
+                )
+            } else {
+                match rule.approvers.len() {
+                    1 => "1 named person".into(),
+                    n => format!("{} of {n} named people", rule.required),
+                }
+            };
+            let unit = if hours == 1 { "hour" } else { "hours" };
+            format!("{who}, within {hours} {unit}")
+        }
+    };
+    let timestamp = match p.timestamp {
+        Timestamp::Required => "Required",
+        Timestamp::Optional => "Optional",
+        Timestamp::Disabled => "Disabled",
+    };
+    PolicyRow {
+        name: p.name.clone(),
+        project: projects
+            .iter()
+            .find(|(id, _)| *id == p.project)
+            .map_or("Unknown project", |(_, name)| name.as_str())
+            .to_string(),
+        purpose: purpose_label(p.purpose),
+        key_id: p.key,
+        key_short: short_id(p.key),
+        key_note_tone,
+        key_note,
+        timestamp,
+        approval,
+        uploads,
+        claims: p
+            .claims
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        gates: if p.gates.is_empty() {
+            "None".into()
+        } else {
+            p.gates.join(", ")
+        },
+        attestation: p.attestation,
+    }
+}
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn policies_view(
     shell: Shell,
@@ -968,71 +1065,7 @@ pub(crate) fn policies_view(
     let missing = missing.map(|(_, name, _)| name.clone()).collect();
     let policy_rows = policies
         .iter()
-        .map(|p| {
-            // The key's own page has the rest. Here, only what someone should notice.
-            let (mut key_note_tone, key_note) = policy_key_note(key_map.get(&p.key).copied(), now);
-            let (uploads, used) = upload_use(p, in_use);
-            // Nobody can delete an old policy, so after every change of key one is left behind. That isn't a problem.
-            if uploads.is_some() && !used {
-                key_note_tone = "";
-            }
-            let approval = match &p.approval {
-                None => "No reviewer".to_string(),
-                Some(rule) => {
-                    let hours = (rule.ttl_seconds / 3600).max(1);
-                    let who = if rule.any_reviewer() {
-                        format!(
-                            "{} {}",
-                            rule.required,
-                            if rule.required == 1 {
-                                "approver"
-                            } else {
-                                "approvers"
-                            }
-                        )
-                    } else {
-                        match rule.approvers.len() {
-                            1 => "1 named person".into(),
-                            n => format!("{} of {n} named people", rule.required),
-                        }
-                    };
-                    let unit = if hours == 1 { "hour" } else { "hours" };
-                    format!("{who}, within {hours} {unit}")
-                }
-            };
-            let timestamp = match p.timestamp {
-                Timestamp::Required => "Required",
-                Timestamp::Optional => "Optional",
-                Timestamp::Disabled => "Disabled",
-            };
-            PolicyRow {
-                name: p.name.clone(),
-                project: project_names
-                    .get(&p.project)
-                    .copied()
-                    .unwrap_or("Unknown project")
-                    .to_string(),
-                purpose: purpose_label(p.purpose),
-                key_id: p.key,
-                key_short: short_id(p.key),
-                key_note_tone,
-                key_note,
-                timestamp,
-                approval,
-                uploads,
-                claims: p
-                    .claims
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-                gates: if p.gates.is_empty() {
-                    "None".into()
-                } else {
-                    p.gates.join(", ")
-                },
-                attestation: p.attestation,
-            }
-        })
+        .map(|p| policy_row(p, projects, keys, in_use, now))
         .collect();
 
     let window_rows = windows
@@ -1147,6 +1180,8 @@ pub(crate) fn policies_view(
         .collect();
 
     PoliciesTemplate {
+        waiting: vec![],
+        second_person: false,
         shell,
         policies: policy_rows,
         windows: window_rows,
@@ -2098,6 +2133,18 @@ pub async fn mutate_key_form(
                 )
                 .await;
             }
+            if !crate::second::may_activate(&state, &tenant, id, &credential.principal.actor)
+                .await?
+            {
+                return render_page(
+                    StatusCode::CONFLICT,
+                    &record,
+                    None,
+                    None,
+                    Some(crate::second::SAME_CUSTODIAN.into()),
+                )
+                .await;
+            }
             let mut activated = record.clone();
             if !activated.activate() {
                 return render_page(
@@ -2219,33 +2266,91 @@ pub async fn policies_list(
     Path(org): Path<Uuid>,
     Query(done): Query<Done>,
     headers: HeaderMap,
-) -> Result<Html<String>> {
+) -> Result<Response> {
     let credential = web::session(&state, &headers, org).await?;
     readable(&credential.principal)?;
-    let tenant = state.store.tenant(org);
-    let shell = Shell::load(&state, org, &credential, "policies").await?;
-    let projects = tenant.projects().await?;
-    let keys = tenant.keys().await?;
-    let policies = tenant.policies().await?;
-    let windows = tenant.windows().await?;
-    html(
-        policies_view(
-            shell,
-            &projects,
-            &keys,
-            &policies,
-            &windows,
-            &crate::intake::policies_in_use(&state, org),
-            reviewers(&tenant).await?,
-            Default::default(),
-            credential.principal.allows(Action::ManageProject),
-            credential.principal.allows(Action::ManageKey),
-            auth::now(),
-            done.notice(),
-            None,
-        )
-        .render(),
+    policies_page(
+        &state,
+        org,
+        &credential,
+        Default::default(),
+        done.notice(),
+        None,
     )
+    .await
+}
+/// With what somebody typed into either form, if something was wrong with it.
+pub(crate) async fn policies_page(
+    state: &AppState,
+    org: Uuid,
+    credential: &brigalow_store::identity::Credential,
+    entered: (Entered, Entered),
+    notice: Option<(String, String)>,
+    error: Option<String>,
+) -> Result<Response> {
+    let tenant = state.store.tenant(org);
+    let p = &credential.principal;
+    let (projects, keys) = (tenant.projects().await?, tenant.keys().await?);
+    let proposals = tenant.proposals().await?;
+    let mut named: Vec<&str> = vec![];
+    for proposal in &proposals {
+        named.push(&proposal.by);
+        if let Some(rule) = &proposal.policy.approval {
+            named.extend(rule.approvers.iter().map(String::as_str));
+        }
+    }
+    let people = crate::people::People::load(&tenant, &p.actor, named.into_iter()).await?;
+    let status = match error {
+        Some(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        None => StatusCode::OK,
+    };
+    let in_use = crate::intake::policies_in_use(state, org);
+    let page = policies_view(
+        Shell::load(state, org, credential, "policies").await?,
+        &projects,
+        &keys,
+        &tenant.policies().await?,
+        &tenant.windows().await?,
+        &in_use,
+        reviewers(&tenant).await?,
+        entered,
+        p.allows(Action::ManageProject),
+        p.allows(Action::ManageKey),
+        auth::now(),
+        notice,
+        error,
+    );
+    let waiting = proposals.iter().map(|proposal| Waiting {
+        id: proposal.policy.id,
+        row: policy_row(&proposal.policy, &projects, &keys, &in_use, auth::now()),
+        timestamp: match proposal.policy.timestamp {
+            Timestamp::Required => "Needed",
+            Timestamp::Optional => "Added if the service is up",
+            Timestamp::Disabled => {
+                "Never added, so signatures stop working when the certificate ends"
+            }
+        },
+        named: match &proposal.policy.approval {
+            Some(rule) if !rule.any_reviewer() => {
+                rule.approvers.iter().map(|a| people.mention(a)).collect()
+            }
+            _ => vec![],
+        },
+        by: people.mention(&proposal.by),
+        at: When(proposal.at),
+        yours: proposal.by == p.actor,
+    });
+    let waiting: Vec<Waiting> = waiting.collect();
+    // One that waits isn't missing. It's above, and making it again wouldn't help.
+    let mut missing = page.missing.clone();
+    missing.retain(|name| waiting.iter().all(|w| w.row.name != *name));
+    let page = PoliciesTemplate {
+        waiting,
+        missing,
+        second_person: state.portal.second_person,
+        ..page
+    };
+    Ok((status, html(page.render())?).into_response())
 }
 
 fn parse_claims_lines(raw: &str) -> std::result::Result<BTreeMap<String, String>, &'static str> {
@@ -2302,36 +2407,14 @@ pub async fn create_policy_form(
     }
     crate::confirm::needed(&credential)?;
     let tenant = state.store.tenant(org);
-    let can_manage_keys = credential.principal.allows(Action::ManageKey);
-    let render_err = |msg: String| async {
-        let shell = Shell::load(&state, org, &credential, "policies").await?;
-        let projects = tenant.projects().await?;
-        let keys = tenant.keys().await?;
-        let policies = tenant.policies().await?;
-        let windows = tenant.windows().await?;
-        Ok::<_, WebError>(
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                html(
-                    policies_view(
-                        shell,
-                        &projects,
-                        &keys,
-                        &policies,
-                        &windows,
-                        &crate::intake::policies_in_use(&state, org),
-                        reviewers(&tenant).await?,
-                        (Entered(entered.0.clone()), Entered::default()),
-                        true,
-                        can_manage_keys,
-                        auth::now(),
-                        None,
-                        Some(msg),
-                    )
-                    .render(),
-                )?,
-            )
-                .into_response(),
+    let render_err = |msg: String| {
+        policies_page(
+            &state,
+            org,
+            &credential,
+            (Entered(entered.0.clone()), Entered::default()),
+            None,
+            Some(msg),
         )
     };
     let timestamp = match one("timestamp") {
@@ -2473,16 +2556,14 @@ pub async fn create_policy_form(
         attestation_key,
     };
     let lab = state.mode == crate::config::Mode::Lab || backend.backend.is_lab();
-    match tenant
-        .create_policy(&credential.principal.actor, &policy, lab)
-        .await
-    {
-        Ok(()) => {
-            crate::mail::tell_of_policy(&state, &tenant, &credential.principal.actor, &policy).await;
-            Ok(Redirect::to(&format!("/orgs/{org}/policies?done=policy")).into_response())
+    let actor = &credential.principal.actor;
+    match crate::second::save(&state, &tenant, actor, &policy, lab).await {
+        Ok(waits) => {
+            let done = if waits { "proposed" } else { "policy" };
+            Ok(Redirect::to(&format!("/orgs/{org}/policies?done={done}")).into_response())
         }
         Err(brigalow_store::Error::Conflict) => {
-            render_err("This project already has a policy with that name.".into()).await
+            render_err("This project already has a policy with that name, or one that waits for a second administrator.".into()).await
         }
         Err(brigalow_store::Error::Invalid | brigalow_store::Error::NotFound) => {
             render_err("That key can\u{2019}t be used in a policy. It must be active and have a certificate from an issuer this server trusts.".into()).await
@@ -2506,36 +2587,14 @@ pub async fn create_window_form(
     }
     crate::confirm::needed(&credential)?;
     let tenant = state.store.tenant(org);
-    let can_manage_projects = credential.principal.allows(Action::ManageProject);
-    let render_err = |msg: String| async {
-        let shell = Shell::load(&state, org, &credential, "policies").await?;
-        let projects = tenant.projects().await?;
-        let keys = tenant.keys().await?;
-        let policies = tenant.policies().await?;
-        let windows = tenant.windows().await?;
-        Ok::<_, WebError>(
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                html(
-                    policies_view(
-                        shell,
-                        &projects,
-                        &keys,
-                        &policies,
-                        &windows,
-                        &crate::intake::policies_in_use(&state, org),
-                        reviewers(&tenant).await?,
-                        (Entered::default(), Entered(entered.0.clone())),
-                        can_manage_projects,
-                        true,
-                        auth::now(),
-                        None,
-                        Some(msg),
-                    )
-                    .render(),
-                )?,
-            )
-                .into_response(),
+    let render_err = |msg: String| {
+        policies_page(
+            &state,
+            org,
+            &credential,
+            (Entered::default(), Entered(entered.0.clone())),
+            None,
+            Some(msg),
         )
     };
     let chosen = Uuid::parse_str(entered.one("key")).unwrap_or_default();

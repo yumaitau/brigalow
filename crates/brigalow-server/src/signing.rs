@@ -88,15 +88,14 @@ pub async fn create_policy(
         .keys
         .as_ref()
         .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))?;
-    tenant
-        .create_policy(
-            &p.actor,
-            &policy,
-            state.mode == crate::config::Mode::Lab || backend.backend.is_lab(),
-        )
-        .await?;
-    crate::mail::tell_of_policy(&state, &tenant, &p.actor, &policy).await;
-    Ok((StatusCode::CREATED, Json(policy)))
+    let lab = state.mode == crate::config::Mode::Lab || backend.backend.is_lab();
+    let waits = crate::second::save(&state, &tenant, &p.actor, &policy, lab).await?;
+    // Accepted, and not created: a second administrator has to confirm it on the Policies page.
+    let status = match waits {
+        true => StatusCode::ACCEPTED,
+        false => StatusCode::CREATED,
+    };
+    Ok((status, Json(policy)))
 }
 pub async fn lookup_policy(
     State(state): State<AppState>,

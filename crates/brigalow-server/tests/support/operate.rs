@@ -6,7 +6,7 @@ use std::{io::BufRead, os::unix::fs::PermissionsExt};
 fn serve(f: &Fixture, org: Uuid) -> Router {
     application(people_state(f, org))
 }
-fn people_state(f: &Fixture, org: Uuid) -> AppState {
+pub(crate) fn people_state(f: &Fixture, org: Uuid) -> AppState {
     let authority = Authority {
         org_id: org,
         name: "entra".into(),

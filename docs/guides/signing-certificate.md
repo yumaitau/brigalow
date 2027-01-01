@@ -21,7 +21,7 @@ If somebody offers you a `.pfx` or `.p12` file, you don't need it. It has a secr
 | Get the authority's root into the settings | Whoever runs the server, with the file from the authority | Minutes, once you have the file |
 | Add the key and make the request | A **key custodian** | 5 minutes |
 | Issue the certificate | The certificate authority | An hour to a few weeks. **This is the wait to plan for** |
-| Load it and activate the key | A key custodian | 5 minutes |
+| Load it and activate the key | A key custodian, or two if your site asks for a second person | 5 minutes |
 | Put the certificates on every computer | The Windows team | A day or more, because computers have to be on |
 | Make the two policies | An **administrator** | 5 minutes |
 
@@ -133,7 +133,7 @@ Send back both files. `signing-chain.p7b` has the certificate and everything abo
 2. Under **Certificate files you were sent**, choose every file you got, in any order. Files that end in `.cer`, `.crt`, `.pem`, `.der` and `.p7b` all work. You can also paste the text.
 3. Choose **Load certificate**. If something is wrong with it, the page says what, and what to ask your authority for.
 4. Check who it's issued to and when it ends. **You can't change it after the next step.** If the name isn't the one you asked for, or it ends soon, the page says so in a yellow box.
-5. Choose **Activate key**. If a colleague has loaded another certificate since you opened the page, nothing is activated, and you see theirs. Every administrator and key custodian gets an email when a key can sign.
+5. Choose **Activate key**. If your site asks for a second person, somebody else with the Key custodian role does this step. If a colleague has loaded another certificate since you opened the page, nothing is activated, and you see theirs. Every administrator and key custodian gets an email when a key can sign.
 6. Under **For your computers**, download the certificates and give them to your Windows team. The page says where each one goes. The *Administrator Guide*, guide 9, has the steps for Group Policy and Intune.
 7. On a new site, an administrator then makes the two signing policies that use the key.
 

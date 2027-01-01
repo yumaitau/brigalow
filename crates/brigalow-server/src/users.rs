@@ -377,6 +377,10 @@ pub async fn list(
     let wanted = query.q.trim().to_lowercase();
     let rows = state.store.tenant(org).users().await?;
     let cut_short = cut_short(&rows);
+    let few = match state.portal.second_person {
+        true => crate::second::too_few(&rows),
+        false => vec![],
+    };
     let gaps = match wanted.is_empty() {
         true => gaps(&rows),
         false => vec![],
@@ -423,6 +427,7 @@ pub async fn list(
     let mut gaps = gaps;
     if wanted.is_empty() {
         gaps.extend(crate::sessions::too_long(state.portal.lock));
+        gaps.extend(few);
     }
     html(
         ListTemplate {
