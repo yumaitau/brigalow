@@ -198,3 +198,31 @@ pub(crate) async fn office_files_need_a_person(
     assert_eq!(fetch(f, author, &format!("{path}/download")).await.0, 200);
     f.router = on;
 }
+
+/// AT-MAC-05: a slide show goes the same way as a presentation, from the upload to the signed copy.
+pub(crate) async fn a_slide_show_is_signed(
+    f: &Fixture,
+    author: &(String, String),
+    reviewer: &(String, String),
+) {
+    let org = f.orgs[0];
+    let code = "Sub Next()\r\n    SlideShowWindows(1).View.Next\r\nEnd Sub\r\n";
+    let file = Sample::new("ppsm", code).build();
+    let id = id_from(&upload(f, author, &[("Induction.ppsm", &file)]).await.1);
+    assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+    let review = fetch(f, reviewer, &format!("/orgs/{org}/scripts/{id}")).await;
+    let review = String::from_utf8(review.2).unwrap();
+    assert!(review.contains("SlideShowWindows") && review.contains("Approve these macros"));
+    let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
+    let done = json_as(f, &decide, reviewer, json!({"decision":"approve"})).await;
+    assert!(done.0.is_success(), "{}", done.2);
+    assert_eq!(settle(f, author, id).await["status"], "signed");
+    let signed = fetch(f, author, &format!("/orgs/{org}/scripts/{id}/download")).await;
+    assert_eq!(signed.0, 200);
+    let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
+    let anchors = [std::fs::read(secrets.join("ca.der")).unwrap()];
+    let now = std::time::SystemTime::now();
+    let now = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let name = "Induction.ppsm";
+    brigalow_crypto::verify::verify_office_macro(name, &signed.2, &anchors, now).unwrap();
+}

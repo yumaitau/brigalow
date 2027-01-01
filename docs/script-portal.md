@@ -31,7 +31,7 @@ You can change that for each project with `without_review` (`--without-review` o
 
 ## Office files with macros
 
-Set `macros = true` for a project (`--macros` on Azure) to accept `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam` files too. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
+Set `macros = true` for a project (`--macros` on Azure) to accept `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm`, `.ppam` and `.ppsm` files too. They go through the same page, malware scan, threat lists, approvals and audit log, with these differences:
 
 - **Every one needs a reviewer.** Brigalow reads the code and points out risks, but can't run it.
 - **The signed copy is rebuilt from the code the reviewer read.** The compiled copy and any older signature are left out.

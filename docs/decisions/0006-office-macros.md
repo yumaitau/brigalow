@@ -6,7 +6,7 @@ Status: accepted. Built, and off unless a project turns it on. [Proven in deskto
 
 People can upload Word, Excel and PowerPoint files with macros, the same way they upload PowerShell scripts.
 
-1. **Only the current file formats** (`.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm`, `.ppam`). Older ones such as `.doc` and `.xls` are refused, with advice to save them in a current format.
+1. **Only the current file formats** (`.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm`, `.ppam`, `.ppsm`). Older ones such as `.doc` and `.xls` are refused, with advice to save them in a current format. `.ppsm` came after version 1.119. It's a `.pptm` that says it's a slide show: the parts, the macro project and what the signature covers are the same, and so are all the checks. It hasn't been opened in PowerPoint yet.
 2. **A person approves every macro.** The sandbox runs Linux without Office, so it can't run a macro to watch it. A quiet scan never leads to a signature by itself. This may change once there's a list of harmless commands that has been tested.
 3. **What's signed is what was read.** A macro project holds source code and a compiled copy, and they can differ. Office may run the compiled one. Brigalow removes the compiled copy before signing, so Office has to build it again from the source the reviewer saw.
 4. **Only the newest signature type (V3).** The older two are based on MD5 or leave out parts of the project (CVE-2020-0760). A file with any earlier signature has it removed. Office needs an update from about March 2021 or later to accept V3.

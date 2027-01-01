@@ -741,6 +741,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 | Files, decisions, folders and the audit log | All kept, including what happened on the new version | Everything since the upgrade is lost from Brigalow. Your SIEM still has the log |
 | Files waiting for a reviewer | Still waiting, and can be decided on either version | As they were when you upgraded |
 | Files waiting for a service that's away | Going back to 1.92 or earlier, they fail. Their author uploads them again, and somebody approves them again | The same |
+| PowerPoint slide shows (`.ppsm`) | 1.119 and earlier don't know this kind. Decide on any that are waiting before you go back. Ones that are signed already still work on computers, but don't count on downloading or checking them again there | The same |
 | A rejection that was taken back as a mistake | Before 1.97, it says **Couldn't finish**. It can still be sent again | Lost |
 | What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The same |
 

@@ -31,7 +31,7 @@ const V3_TYPE: &str = "application/vnd.ms-office.vbaProjectSignatureV3";
 const V3_LINK: &str =
     "http://schemas.microsoft.com/office/2020/07/relationships/vbaProjectSignatureV3";
 /// The type each kind of file has to say it is.
-const MAIN_TYPES: [(&str, &str); 8] = [
+const MAIN_TYPES: [(&str, &str); 9] = [
     (
         "docm",
         "application/vnd.ms-word.document.macroEnabled.main+xml",
@@ -63,6 +63,10 @@ const MAIN_TYPES: [(&str, &str); 8] = [
     (
         "ppam",
         "application/vnd.ms-powerpoint.addin.macroEnabled.main+xml",
+    ),
+    (
+        "ppsm",
+        "application/vnd.ms-powerpoint.slideshow.macroEnabled.main+xml",
     ),
 ];
 
@@ -799,6 +803,49 @@ mod tests {
         parts.remove("xl/vbaProject.bin");
         parts.remove("xl/_rels/workbook.xml.rels");
         assert_eq!(e("a.xlsm", &rezip(parts)), NoMacros);
+    }
+    #[test]
+    fn every_kind_that_can_be_uploaded_can_be_read() {
+        assert_eq!(
+            MAIN_TYPES.map(|(end, _)| end),
+            brigalow_core::intake::MACRO_ENDINGS
+        );
+    }
+    /// A slide show is a presentation that says it's something else. What's read and what's signed are the same.
+    #[test]
+    fn a_slide_show_is_signed_like_a_presentation() {
+        let show = Sample::new("ppsm", CODE)
+            .with("Ask", Kind::Form, CODE)
+            .build();
+        let deck = Sample::new("pptm", CODE)
+            .with("Ask", Kind::Form, CODE)
+            .build();
+        let text = |name, file| inspect(name, file).unwrap().text;
+        assert_eq!(text("a.ppsm", &show), text("a.pptm", &deck));
+        assert_eq!(
+            digest("a.ppsm", &show).unwrap(),
+            digest("a.pptm", &deck).unwrap()
+        );
+        // Renaming one doesn't make it the other.
+        assert_eq!(check("a.pptm", &show).unwrap_err(), OfficeError::WrongName);
+        assert_eq!(check("a.ppsm", &deck).unwrap_err(), OfficeError::WrongName);
+
+        // One that PowerPoint made, with only its type changed.
+        let real = include_bytes!("../../tests/office-signed/plain.pptm");
+        let mut parts = unzip(real);
+        let types = String::from_utf8(parts[TYPES].clone()).unwrap();
+        let [deck, show] = ["presentation", "slideshow"]
+            .map(|t| format!("application/vnd.ms-powerpoint.{t}.macroEnabled.main+xml"));
+        assert!(types.contains(&deck));
+        parts.insert(TYPES.into(), types.replace(&deck, &show).into_bytes());
+        let show = rezip(parts);
+        assert_eq!(
+            digest("a.ppsm", &show).unwrap(),
+            digest("a.pptm", real).unwrap()
+        );
+        let out = unsigned("a.ppsm", &show).unwrap();
+        assert_eq!(unzip(&out)["ppt/vbaProjectSignatureV3.bin"], b"signature");
+        assert_eq!(text("a.ppsm", &show), text("a.ppsm", &out));
     }
     #[test]
     fn anything_that_could_be_read_two_ways_is_refused() {

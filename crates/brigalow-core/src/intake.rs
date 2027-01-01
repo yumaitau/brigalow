@@ -27,8 +27,8 @@ const REMINDERS: [&str; 4] = [
     "script-review",
     "format-review",
 ];
-pub const MACRO_ENDINGS: [&str; 8] = [
-    "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam",
+pub const MACRO_ENDINGS: [&str; 9] = [
+    "docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "ppsm",
 ];
 pub const PROGRAM_ENDINGS: [&str; 4] = ["exe", "dll", "ocx", "msi"];
 /// The type in a file's name: "ps1" for "Get-Thing.PS1", and "office" for "Budget.xlsm".
