@@ -73,11 +73,12 @@ impl Services {
     pub async fn stamp(&self, signature: &[u8], id: Uuid) -> (Result<Vec<u8>, Error>, Stamped) {
         self.each(id, &self.waits, |n| self.ask(n, signature)).await
     }
-    /// Whether none of them answers. It asks each one once, about a made-up signature.
-    pub async fn all_away(&self, id: Uuid) -> bool {
+    /// Whether none of them answers, and what the audit log should say. It asks each one once, about a made-up signature.
+    pub async fn all_away(&self, id: Uuid) -> (bool, Stamped) {
         let made_up = Uuid::new_v4();
         let asked = self.each(id, &[], |n| self.ask(n, made_up.as_bytes()));
-        matches!(asked.await.0, Err(Error::Backend))
+        let (result, told) = asked.await;
+        (matches!(result, Err(Error::Backend)), told)
     }
     async fn ask(&self, n: usize, signature: &[u8]) -> Result<Vec<u8>, Error> {
         let now = u64::try_from(crate::auth::now()).map_err(|_| Error::Backend)?;

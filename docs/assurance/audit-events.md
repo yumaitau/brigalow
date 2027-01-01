@@ -18,7 +18,7 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 
 `Details.network_address` is where the request came from, if the site is set up for that. It's the address your front door saw, so behind your own proxy it's the proxy's. Work that Brigalow does by itself has none.
 
-`Details.timestamp_service`, on `request.signed`, is the timestamp service that was used. `Details.timestamp_untrusted`, on `request.signed` or `request.failed`, lists any that sent an answer that couldn't be trusted. Neither is there if it doesn't apply, or on entries from before 1.120.
+`Details.timestamp_service`, on `request.signed`, is the timestamp service that was used. `Details.timestamp_untrusted`, on `request.signed`, `request.failed` or `request.waiting`, lists any that sent an answer that couldn't be trusted. Neither is there if it doesn't apply, or on entries from before 1.120.
 
 **What's missing:** Brigalow's version, and a number that ties together the events of one request. Use `Subject` to follow one file.
 

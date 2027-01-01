@@ -4,7 +4,7 @@ Date: 1 January 2027. Status: **proposed. Nothing has changed, and the owner dec
 
 ## The problem
 
-Brigalow has two numbers. The documents and the website say 1.119. The programs say 0.0.1, which nobody has changed since the start. Somebody who runs `brig --version` can't tell which release it came from, and a buyer who sees 0.0.1 may take it for an early draft.
+Brigalow has two numbers. When this was written, the documents and the website said 1.119. The programs say 0.0.1, which nobody has changed since the start. Somebody who runs `brig --version` can't tell which release it came from, and a buyer who sees 0.0.1 may take it for an early draft.
 
 | Where | What it says |
 | --- | --- |

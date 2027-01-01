@@ -342,7 +342,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
     let result = match still {
         Ok(Still::Good) => match may_use_key(state, &tenant, &request).await {
             Err(why) => Err(why),
-            Ok(()) => match still_away(state, &request).await {
+            Ok(()) => match still_away(state, &request, &mut stamped).await {
                 false => produce(state, &request, &mut stamped).await,
                 true => Err(Unsigned::Timestamp(Crypto::Backend)),
             },
@@ -380,7 +380,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
                 _ => None,
             };
             if let Some(reason) = away {
-                let wait = || tenant.wait_for_service(id, mark, reason);
+                let wait = || tenant.wait_for_service(id, mark, reason, &stamped);
                 match persist(wait, &SAVE_AGAIN).await {
                     (Ok(true), _) => {
                         tracing::warn!(%org, %id, reason, "a service didn't answer, so this file waits and is tried again");
@@ -460,7 +460,7 @@ async fn may_use_key(
 const NO_TIMESTAMP: &str = "timestamp_unavailable";
 /// Whether a file that waited for a timestamp would have to again. This asks with a made-up signature first, so the signing
 /// key isn't used each time only to find out.
-async fn still_away(state: &AppState, request: &SignRequest) -> bool {
+async fn still_away(state: &AppState, request: &SignRequest, stamped: &mut Stamped) -> bool {
     if request.failure.as_deref() != Some(NO_TIMESTAMP) {
         return false;
     }
@@ -468,7 +468,9 @@ async fn still_away(state: &AppState, request: &SignRequest) -> bool {
     let Some(tsa) = state.tsa.as_ref() else {
         return true;
     };
-    tsa.all_away(request.submission.request_id).await
+    let (away, told) = tsa.all_away(request.submission.request_id).await;
+    stamped.add(told);
+    away
 }
 /// Whether the database has it waiting for this.
 async fn waits(tenant: &brigalow_store::Tenant, id: Uuid, reason: &str) -> bool {
@@ -846,7 +848,7 @@ async fn produce(
         let result = match &state.tsa {
             Some(tsa) => {
                 let (result, told) = tsa.stamp(&signature, request.submission.request_id).await;
-                *stamped = told;
+                stamped.add(told);
                 result
             }
             None => Err(Error::Unavailable),

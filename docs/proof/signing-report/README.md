@@ -29,7 +29,9 @@ The whole report is [`report.csv`](report.csv). We made the two workbooks marked
 
 ## What we test every time
 
-GitHub runs [35 checks](../../../scripts/windows/test_report.ps1) on Windows with every change, in Windows PowerShell 5.1 and in PowerShell 7. They make real signed files, change one, sign one with a certificate the computer doesn't trust, lock a folder, make a link that leads back to where it started, and share a folder on the network. They also check that no original is touched.
+GitHub runs [108 checks](../../../scripts/windows/test_report.ps1) on Windows with every change, in Windows PowerShell 5.1 and in PowerShell 7. They make real signed files, change one, sign one with a certificate the computer doesn't trust, lock a folder, make a link that leads back to where it started, and share a folder on the network. They also check that no original is touched.
+
+On 1 January 2027, they also proved which other kinds Windows can sign and check: `.vbs`, `.vbe`, `.js`, `.jse` and `.wsf`. It refused to sign `.bat`, `.cmd`, `.hta`, `.wsh`, `.reg` and `.py`. We didn't test whether Windows stops a changed `.vbs` or `.js` file when somebody runs it.
 
 Using a real share showed two mistakes that local folders didn't. The first version lost the share's name in the batch folders, and in PowerShell 7 it followed links inside a share. Both are fixed, with checks.
 

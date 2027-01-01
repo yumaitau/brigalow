@@ -18,6 +18,17 @@ pub struct Stamped {
     pub by: Option<String>,
     pub untrusted: Vec<String>,
 }
+impl Stamped {
+    /// What another round of asking found. Nobody may lose a wrong answer on the way, because people watch for those.
+    pub fn add(&mut self, later: Self) {
+        self.by = later.by;
+        for name in later.untrusted {
+            if !self.untrusted.contains(&name) {
+                self.untrusted.push(name);
+            }
+        }
+    }
+}
 /// Why an upload is tried a second time: the server stopped during the first.
 const INTERRUPTED: &str = "signing_interrupted";
 /// What the log says about a new policy. Nobody can change one, so this stays true. No approval means that nobody has to.
@@ -167,6 +178,7 @@ impl Tenant {
         id: Uuid,
         mark: Uuid,
         reason: &str,
+        stamped: &Stamped,
     ) -> Result<bool, Error> {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
@@ -192,8 +204,13 @@ impl Tenant {
         .bind(reason)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some((requester, true)) = &first {
-            let details = serde_json::json!({ "reason": reason });
+        // The log says it once, or it would fill up. A wrong answer from a timestamp service is news each time.
+        let wrong = !stamped.untrusted.is_empty();
+        if let Some((requester, _)) = first.as_ref().filter(|(_, new)| *new || wrong) {
+            let mut details = serde_json::json!({ "reason": reason });
+            if wrong {
+                details["timestamp_untrusted"] = stamped.untrusted.clone().into();
+            }
             self.append(
                 &mut tx,
                 requester,

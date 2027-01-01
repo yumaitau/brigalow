@@ -58,32 +58,30 @@ pub(super) fn meaning(error: &Pkcs11Error) -> Meaning {
 pub(super) enum Login {
     /// The library still counts this process as logged in, so no PIN was tried.
     Already,
-    /// The connection was lost, so the HSM never judged the PIN.
+    /// The library didn't even ask the HSM.
     Away,
     /// It may have been the PIN. Only a few of these in a row are safe.
     Unclear,
     /// Another try could lock the account.
     Stop,
 }
-/// A maker's own code could mean anything, a wrong PIN too, so it stops. `DeviceError` only says that something is wrong with
-/// the HSM, so here it's unclear, though it ends a session anywhere else.
+/// A maker's own code could mean anything, a wrong PIN too, so it stops. Errors that mean a lost connection anywhere else are
+/// unclear here: the PIN was sent, and a library may close the session after it was refused.
 pub(super) fn after_login(error: &Pkcs11Error) -> Login {
     match error {
         Pkcs11Error::Pkcs11(RvError::UserAlreadyLoggedIn, _) => Login::Already,
-        Pkcs11Error::Pkcs11(
-            RvError::SessionHandleInvalid
-            | RvError::SessionClosed
-            | RvError::DeviceRemoved
-            | RvError::TokenNotPresent
-            | RvError::TokenNotRecognized
-            | RvError::SlotIdInvalid
-            | RvError::CryptokiNotInitialized,
-            _,
-        ) => Login::Away,
+        Pkcs11Error::Pkcs11(RvError::SlotIdInvalid | RvError::CryptokiNotInitialized, _) => {
+            Login::Away
+        }
         Pkcs11Error::Pkcs11(
             RvError::GeneralError
             | RvError::FunctionFailed
             | RvError::DeviceError
+            | RvError::DeviceRemoved
+            | RvError::SessionClosed
+            | RvError::SessionHandleInvalid
+            | RvError::TokenNotPresent
+            | RvError::TokenNotRecognized
             | RvError::HostMemory
             | RvError::DeviceMemory,
             _,
@@ -141,7 +139,7 @@ pub(super) enum Failure {
     Pin(String),
     /// The HSM was sent the PIN, and its answer doesn't say whether that was the problem.
     Unclear(String),
-    /// The HSM didn't get to judge the PIN.
+    /// No PIN was sent.
     Away(String),
 }
 /// What a quick look at the session says.
@@ -325,7 +323,7 @@ impl<H: Hardware> Connection<H> {
                 state.refused = true;
                 tracing::error!(
                     hsm_said = said,
-                    "the HSM refused the PIN, so Brigalow has stopped trying, because more tries could lock the account; nothing can be signed until somebody checks the PIN and restarts Brigalow"
+                    "the HSM didn't accept the login, so Brigalow has stopped trying, because more tries could lock the account; nothing can be signed until somebody checks the PIN and restarts Brigalow"
                 );
                 Err(Error::Backend)
             }
@@ -519,15 +517,7 @@ mod tests {
         ] {
             assert_eq!(of(value), Login::Stop, "{value:?}");
         }
-        for value in [
-            E::DeviceRemoved,
-            E::TokenNotPresent,
-            E::TokenNotRecognized,
-            E::SlotIdInvalid,
-            E::SessionHandleInvalid,
-            E::SessionClosed,
-            E::CryptokiNotInitialized,
-        ] {
+        for value in [E::SlotIdInvalid, E::CryptokiNotInitialized] {
             assert_eq!(of(value), Login::Away, "{value:?}");
         }
         for value in [
@@ -536,6 +526,12 @@ mod tests {
             E::DeviceError,
             E::HostMemory,
             E::DeviceMemory,
+            // The PIN was sent, and then the connection went. That can be how a library says that it was wrong.
+            E::DeviceRemoved,
+            E::TokenNotPresent,
+            E::TokenNotRecognized,
+            E::SessionHandleInvalid,
+            E::SessionClosed,
         ] {
             assert_eq!(of(value), Login::Unclear, "{value:?}");
         }

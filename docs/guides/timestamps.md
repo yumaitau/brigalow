@@ -96,7 +96,7 @@ One outage is one line there, and not one for each file. If two services have th
 
 ## If it says that a service answered wrongly
 
-The log says `a timestamp service sent an answer that can't be trusted`. The audit log says it too, on the line about that file, and the SIEM has the name in `Details.timestamp_untrusted`.
+The log says `a timestamp service sent an answer that can't be trusted`. The audit log says it too, on the line that says the file was signed, failed or has to wait, and the SIEM has the name in `Details.timestamp_untrusted`.
 
 **This isn't an outage.** The service answered, and the answer was signed by somebody else, was about something else, had the wrong time, or had been changed. Brigalow never uses an answer like that, and doesn't ask that service again for the same file.
 
@@ -142,9 +142,9 @@ brig verify --ca-file root.pem --tsa-ca-file timestamp-roots.pem Get-Report.ps1
 
 ## If you go back to an earlier version
 
-A version before 1.120 doesn't start with more than one service. Before you go back:
+A version before 1.120 doesn't start with more than one service. It also doesn't start with a database that 1.120 has changed, whatever you use timestamps for. So going back means going back to the copy of the database from before the upgrade as well. SOP 14 has the steps. For the timestamps:
 
 - **With Docker or Helm,** leave one service in `config.toml`, and write `[tsa]` with one bracket.
-- **On Azure,** take out the second `--tsa` in `app-command`, and add `--turn-off second-tsa` for that one run. SOP 14 has the rest.
+- **On Azure,** take out the second `--tsa` in `app-command`, and add `--turn-off second-tsa` for that one run.
 
-Nothing in the database changes. Files that are signed already keep their timestamps, whichever service they came from.
+Files that are signed already keep their timestamps, whichever service they came from.

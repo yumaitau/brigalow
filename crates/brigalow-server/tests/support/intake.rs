@@ -1657,7 +1657,13 @@ async fn a_file_waits_while_a_service_is_away(
         );
         run("UPDATE brigalow.sign_requests SET dispatch_at=clock_timestamp() WHERE org_id=$1 AND id=$2", id).await.unwrap();
     }
-    brigalow_server::signing::recover_jobs(&back, org)
+    // By now the first answers wrongly, and a second one answers well. That comes out when Brigalow asks whether they're back,
+    // before it uses the key. The audit log still names the first.
+    let wrong = services(&[address("bad-signature"), address("")], 0);
+    let name = |n: usize| wrong.names()[n].clone();
+    let expected =
+        json!({"reason":null,"timestamp_service":name(1),"timestamp_untrusted":[name(0)]});
+    brigalow_server::signing::recover_jobs(&server(wrong, f.keys.clone()), org)
         .await
         .unwrap();
     let done = finished(f, org, id).await;
@@ -1667,6 +1673,9 @@ async fn a_file_waits_while_a_service_is_away(
     );
     assert!(done.output.is_some() && done.timestamp.is_some());
     assert!(tenant.daily().await.unwrap().waiting.is_empty());
+    let logged: Value = sqlx::query_scalar("SELECT entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='request.signed' AND entry->>'subject'=$2::text")
+        .bind(org).bind(id).fetch_one(&f.admin).await.unwrap();
+    assert_eq!(logged, expected);
 
     // The same when it's the signing key that can't be reached.
     let id = approved("Wait-For-Key.ps1", "1 minute").await;
