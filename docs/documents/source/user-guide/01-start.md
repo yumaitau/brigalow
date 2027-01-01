@@ -73,6 +73,8 @@ If your organisation has turned on email, Brigalow writes to you when something 
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 | Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
 | Uploaded or downloaded a file that's now blocked | The daily check found something harmful in it, somebody stopped it, or a threat list names something in it. For a threat list, the email asks you not to run it for now, and not to delete it. A list can be wrong. If it turns out to be fine, you get another email |
+| Look after a signed file | It's stopped, a threat list names it, or it needs a reviewer. If your organisation asks owners whether files are still needed, you also hear two weeks before one is due, and when it is. All the files that are due together are in one email |
+| Are given files to look after | An administrator handed you somebody else's files. One email, however many there are |
 
 Scripts that are signed automatically don't send an email, because they only take a few minutes.
 
@@ -213,6 +215,30 @@ A mark on the first line can be about the whole script.
 ![Red and yellow marks on a script that downloads code and runs it](../proof/vs-code/blocked.png)
 
 If you use Git, add `Signed/` to your `.gitignore` file.
+
+## Look after what's been signed
+
+**Every signed file has an owner, and at first that's you, if you sent it.** Its page says so, under **Who looks after it**. You're the one who hears if it's stopped, turns up on a threat list or needs a reviewer.
+
+If you change jobs, ask an administrator to hand your files to somebody else. They don't have to be sent again. Who uploaded and who approved each one stays on record.
+
+**Your organisation may ask you now and then whether a file is still needed.** It's off unless an administrator turns it on. Each file's page then has a date, **Look at it again by**. Two weeks before, you get an email, and the **Overview** says how many are waiting for you.
+
+![A file that its owner is asked about](images/still-needed.png)
+
+1. Open the file from the email or the **Overview**. To see all of yours, open **Signed files**, choose **Filter** and type `me` under **Owner**.
+2. Find out whether anybody still uses it. If you don't know, ask the team it was made for.
+3. **If it's needed,** say who uses it and what for, and choose **Still needed**. The next period starts that day. Auditors can read your answer.
+4. **If it isn't,** choose **Stop it** and say why. Nobody can download it after that, Brigalow won't sign the same file again, and you can't undo it. **Copies already on computers still run,** so tell your IT security team.
+
+| You may wonder | |
+|---|---|
+| What if I do nothing? | The file can still be used. Nothing is stopped by itself. It's listed as **Overdue**, where administrators and auditors see it. You don't get a third email |
+| Can I answer for all of them at once? | No. One click for hundreds of files wouldn't be a review |
+| Why am I asked about one file and not its older version? | You're only asked about the newest one that can be used. If the same file was sent more than once, it's the last time |
+| The file isn't mine | Ask an administrator to hand it to the right person |
+| It says that my answer wasn't saved | Somebody answered, stopped the file or handed it over while you had the page open. Go back to see how it is now |
+| It says to ask an administrator to stop it | Somebody else sent the same file, or looks after a copy. Stopping yours would stop theirs too |
 
 ## What's recorded
 
@@ -718,7 +744,7 @@ Nobody can download a file you've stopped, and you can't undo it. Brigalow won't
 
 ## If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it or looks after it now. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 

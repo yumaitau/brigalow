@@ -219,8 +219,8 @@ Brigalow can't reach copies on computers, but it can make a **block list** for A
 
 | What it finds | What happens |
 |---|---|
-| Malware, or something that's always blocked | **Now blocked.** Nobody can download it. Administrators and whoever uploaded it get an email |
-| Nothing, but a person decides nobody should use it | **Now blocked,** with their reason. They can be an administrator, a reviewer or whoever uploaded it |
+| Malware, or something that's always blocked | **Now blocked.** Nobody can download it. Administrators, its owner and whoever uploaded it get an email |
+| Nothing, but a person decides nobody should use it | **Now blocked,** with their reason. They can be an administrator, a reviewer, whoever uploaded it or its owner |
 | A script it signed by itself, which would now go to a person | **Needs a reviewer.** It can still be downloaded. A reviewer reads it, then says it's fine or stops it |
 
 ## Rejections and other explanations
@@ -325,6 +325,10 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `fingerprints` | The hash Windows works out for each file, for the block list. It's kept after the file is erased | Add only |
 | `late_matches` | Signed files that were listed later | Add only |
 | `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
+| `file_owners` | Who looks after a signed file, if an administrator gave it to somebody. Any other belongs to whoever sent it | Yes. The audit log keeps the old one |
+| `review_periods` | How often owners are asked, who chose that and when | Add only |
+| `still_needed` | Each time an owner said that a file is still needed, and why | Add only |
+| `files_due` | The files to ask about now | Yes, every hour |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |
 
 Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren't listed: folders, files kept past their period, used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.
@@ -407,6 +411,7 @@ Brigalow has its own scheduler, so it doesn't need another service to remind peo
 | Job | How often |
 |---|---|
 | Look for emails to send, reminders that are due and warnings for administrators | Every 20 seconds |
+| List the signed files whose owners have to say whether they're still needed, if the organisation has them asked | Every hour, and when the server starts |
 | Send audit entries to each SIEM | Every 5 seconds |
 | Look for threat lists that are due an update | Every 30 seconds. Each list is fetched every hour unless you change it |
 | Compare signed files with threat lists again | Every 30 seconds |
@@ -517,6 +522,7 @@ The likelihoods are our judgement. Replace them with your own.
 | Azure Artifact Signing is optional | It has no Australian region, and its certificate changes daily | `docs/decisions/0005` |
 | A person approves every macro, and compiled code is removed | Brigalow can't run macros, and the compiled copy can differ from what was read | `docs/decisions/0006` |
 | A person approves every program and installer, and the uploader says where it came from | Nobody can read a finished program, and the sandbox can't run one | `docs/decisions/0007` |
+| Files past their review date stay signed | A forgotten email mustn't break somebody's script. They're listed as overdue instead | `docs/decisions/0022` |
 | Files that are already signed are refused | Signing again would put your name where the maker's was | `docs/decisions/0007` |
 | Old files are deleted only after an administrator chooses a period, and only the file goes | Records rules differ, and people still need to see why something was signed | `docs/decisions/0008` |
 | Key custodian comes only from the identity provider | Running the site should never lead to the keys | `docs/threat-model.md` |

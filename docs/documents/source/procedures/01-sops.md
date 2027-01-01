@@ -81,6 +81,7 @@ You can't change your own access. Ask another administrator.
 2. Under **Remove or pause access**, choose the red **Block** button with their name on it.
 3. Remove them from the Brigalow groups in Entra ID. **That isn't enough by itself.** Brigalow only hears about it when they sign in. Until then they stay on the list of approvers, and an approval they've given counts for up to 12 hours after they last signed in.
 4. Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again. If your files need two approvals, one they've already given stops counting, and someone else has to give it.
+5. If their page says that they look after signed files, hand those to somebody else (SOP 29). It can wait a day. Until then, only administrators and the people who downloaded a file hear if it's stopped.
 
 **Check it worked.** Their page says they're blocked. They're signed out at once, and API tokens they made have stopped working.
 
@@ -128,7 +129,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
    It finds the original or the signed copy, unless someone has changed the file since. **Finding nothing doesn't prove that Brigalow didn't sign it.** Search for its name as well.
 
-   At the bottom of the file's page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, whoever uploaded it and everybody who downloaded it get an email that says not to run it, with your reason. You can't undo this, and Brigalow won't sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+   At the bottom of the file's page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, its owner, whoever uploaded it and everybody who downloaded it get an email that says not to run it, with your reason. You can't undo this, and Brigalow won't sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file's name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
    ![A signed script's page](images/signed.png){.part}
 
@@ -1523,7 +1524,9 @@ Whoever has it can send files as that build. They can't approve anything, see ot
 | Time | 1 hour for about 50 scripts |
 :::
 
-Signed scripts go on working whoever leaves. **But the new team sees nothing in Brigalow at first,** because people who upload see only their own files. Emails about a script, such as that it's been stopped, go to whoever uploaded it and whoever downloaded it from Brigalow.
+Signed scripts go on working whoever leaves. **But the new team sees nothing in Brigalow at first,** because people who upload see only their own files.
+
+**If somebody on the new team is an approver, a project administrator or an administrator,** hand them the files (SOP 29), and skip steps 4 and 5. They can open everybody's files already, and they get the emails from then on. Nothing has to be sent again. Use steps 4 and 5 for people who only upload.
 
 **Find out what there is**
 
@@ -1534,7 +1537,7 @@ Signed scripts go on working whoever leaves. **But the new team sees nothing in 
 **Hand over the files**
 
 4. Get the originals from the old team's repository. If there isn't one, open each script's page and choose **Download the original**. **Do this before Brigalow deletes its copies.** The **Retention** page says when. If only a signed copy is left, the *User Guide*, guide 4, says how to turn it back into an original.
-5. Have whoever will look after them send all of them once, unchanged, with the ticket number of the handover. For many, send a folder (*User Guide*, guide 12). **Only the person who sends a script sees it and gets its emails.** If two people share the work, have both send them.
+5. Have whoever will look after them send all of them once, unchanged, with the ticket number of the handover. For many, send a folder (*User Guide*, guide 12). **Of the people who only upload, only the one who sent a script sees it and gets its emails.** If two people share the work, have both send them.
    - Harmless ones are signed by themselves, unless you've chosen that a person reads every one.
    - For the others, the reviewer sees **This exact file was approved before**, with who did it. **They still have to read it:** it's a chance to ask whether anybody needs it.
    - Nothing is marked as replaced, because it's the same version. The copies already on computers are still fine.
@@ -1558,3 +1561,64 @@ Signed scripts go on working whoever leaves. **But the new team sees nothing in 
 **If it goes wrong.** If a script was missed, an administrator or auditor can still find it by the old team's names, and send its original to the new team.
 
 **Record.** The spreadsheet from step 1, the date, who handed over and who took over, and any script that nobody wanted.
+
+# Hand over a leaver's files
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Make sure that somebody hears about the signed files of a person who has left or changed jobs |
+| Who | Administrator, with the leaver's manager |
+| When | In their last week if you can, or after SOP 3 |
+| Time | 10 minutes |
+:::
+
+Signed files go on working whoever leaves. But nobody hears if one is stopped, and nobody says whether it's still needed.
+
+**Before you start.** Ask their manager who takes over. It has to be somebody who can open the files: an approver, a project administrator or an administrator. **Don't give somebody the Approver role only for this.** They could then approve other people's files. If the right person only uploads, use steps 4 and 5 of SOP 28 instead.
+
+1. Open **Users** and choose the leaver's name. Near the bottom, it says how many signed files they look after. Choose **See the files** to look through them.
+2. **If everything goes to one person,** choose the **New owner** on that page, then **Hand over**.
+3. **If it goes to several people,** open the list of files and choose **Hand files over**. Tick the files for one person, choose the **New owner** and choose **Hand over**. Do that again for the next person.
+4. Ask the new owners to open **Signed files** and check that they know what each file is for. If nobody does, decide together whether to stop it (SOP 4).
+
+**Check it worked.** The leaver's page doesn't mention signed files any more. In the **Audit log**, there's an entry for each file with the old and the new owner. If email is on, each new owner has one email.
+
+**If it goes wrong**
+
+| What you see | What to do |
+|---|---|
+| **They can't look after these files** | The person you chose is blocked, or can't open one of the files. Nothing was changed. Choose somebody else |
+| The number on the leaver's page isn't zero | One of their files was signed after you did this, or the work was interrupted. Do step 2 again |
+| You chose the wrong person | Hand the files over again from that person's page. If they had files of their own, tick only the right ones in **Signed files** |
+
+**What doesn't change:** who uploaded and who approved each file. A search for the leaver in **Signed files** still finds them.
+
+**Record.** The ticket number, who took over, and how many files.
+
+# Review whether signed files are still needed
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Make sure that somebody has looked at each signed file again, and that files nobody needs are stopped |
+| Who | Administrator. An auditor can check it |
+| When | Every three months, if owners are asked about their files |
+| Time | 30 minutes, and a minute or two for each file's owner |
+:::
+
+Brigalow asks the owners and writes down what they say. **It doesn't stop anything by itself, and it can't tell whether an answer is true.** This review is where somebody looks at the answers.
+
+**Before the first time.** Choose how often owners are asked (*Administrator Guide*, guide 13). Twelve months is a good start. Hand over the files of people who have left first (SOP 29), and tell owners what's coming.
+
+1. Open **Signed files**, choose **Filter**, and type `none` under **Owner**. Give each file that matters an owner. Stop the ones that nobody needs (SOP 4).
+2. Choose **Overdue**, and take `none` away. Ask each owner why. If they've changed jobs, hand the file over.
+3. Choose **Download for Excel**. Sort by **Last answer**. Look at answers that are the same for many files, or that say nothing, such as "yes". Ask about a few.
+4. **If a file has been overdue for three months and nobody can say what it's for,** decide whether to stop it. Ask the service desk first whether anything runs it. Stopping can't be undone, and copies already on computers still run.
+5. Open **Numbers for a period**, set the last three months, and note **Overdue now** and how many were answered.
+
+**Check it worked.** **Overdue** has fewer files than last time, and each one that's left has a reason in your record.
+
+**If it goes wrong.** If an owner stopped a file that somebody needs, it can't be brought back. Somebody has to change it a little, such as a comment, and have it checked and approved as a new file.
+
+**Record.** The spreadsheet, the two numbers, what was stopped, and why anything is still overdue.

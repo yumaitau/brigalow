@@ -40,6 +40,9 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 | `access.denials_suppressed`, `access.sign_ins_suppressed`, `pipeline.refusals_suppressed` | There were more than 50 in an hour. Somebody may be trying things, or hiding one |
 | `credential.issued` with `Details.kind` of `api` | A new API token |
 | `retention.changed`, `script.hold_ended` | Files can be deleted sooner |
+| `review.period_changed` | How often owners are asked whether their signed files are still needed. `Details.months` is empty if nobody is asked any more |
+| `script.owner_changed` | An administrator gave a signed file to somebody. `Details.was` has the old owner, and is empty if there wasn't one |
+| `script.still_needed` | An owner said that a signed file is still needed. `Details.reason` has why, and `Details.next` when it's due again |
 | `script.stopped`, `script.found_later` | Somebody stopped a signed file, or a later check found something in it |
 | `notification.failed` | A message to your other system was given up. `Details.reason` says why, and `Details.tries` how often it was tried. There's nothing while it's still being tried |
 | `pipeline.refused` with `ref_protected` in `Details.claims` | A build came from a branch or tag that nothing protects. Somebody may have taken the protection away |

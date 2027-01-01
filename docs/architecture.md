@@ -78,6 +78,8 @@ Three files are checked at a time, or six on Azure, unless you change it. A prog
 
 Once a minute, the server erases files past the period an administrator has chosen, if there is one. The record and the audit log stay. The database checks the rule again, so the server can't erase a file early ([decision 0008](decisions/0008-retention.md)).
 
+Once an hour, it lists the signed files that their owners have to say something about, if the organisation has them asked. It never stops one because nobody answered ([decision 0022](decisions/0022-owners.md)).
+
 ## Certificates the service replaces
 
 Most keys have one certificate that a custodian imports. Azure Artifact Signing issues a new one about once a day, so for those keys Brigalow stores the profile's permanent EKU and the root it must chain to. Each signature arrives with its own certificate. Brigalow checks the signature, the chain and the EKU, then stores that certificate with the request. Code that expects a fixed public key gets an error for these keys. See [decision 0005](decisions/0005-artifact-signing.md).

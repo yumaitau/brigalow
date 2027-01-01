@@ -24,7 +24,7 @@ This is why an organisation would use Brigalow. It gives Windows something to ch
 | ism-1658: drivers | Agency's task | Refuses drivers | Use Microsoft's own signing for them | AT-PRG-03 |
 | ism-0955: hash, publisher or path rules | Supports | One certificate for a publisher rule, and a list of hashes of files you've stopped | Choose the kind of rule | [App Control test](../proof/app-control/README.md), [block list](../proof/block-list/README.md) |
 | ism-1471: publisher names **and product names** | Partly supports | Gives you the publisher name. It doesn't add a product name to a file. A script can't have one | Add product names to rules for programs that have them. Our own tests used the publisher only | [App Control test](../proof/app-control/README.md) |
-| ism-1582: rules validated at least once a year | Partly supports | Lists everything it signed, and finds signed files on a share | Validate the rules | [Signing report](../guides/signing-report.md) |
+| ism-1582: rules validated at least once a year | Partly supports | Lists everything it signed, and finds signed files on a share. If you turn it on, it asks each signed file's owner every 1 to 36 months whether the file is still needed, and keeps the answer. **It reminds and records. It doesn't check your rules, and never stops a file because nobody answered** | Validate the rules, and follow up what's overdue (SOP 30) | [Signing report](../guides/signing-report.md), AT-OWN-03 to 05 |
 | ism-0846, 1392, 1544, 1659, 1660 and 1746 | Agency's task | Nothing. Its block list isn't Microsoft's | Set these in App Control, and collect its events | |
 
 ## PowerShell

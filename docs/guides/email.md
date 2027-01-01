@@ -11,7 +11,9 @@ An email never approves anything. It links to the file's page, where the reviewe
 | Reviewers | A script, Office file, program or installer needs their decision. Again after 24 hours, and 24 hours before it closes |
 | Whoever uploaded it | A reviewer approves or rejects it, or nobody decides in time |
 | Administrators | Someone is waiting for access. Nobody can approve a file. A signed file turns up on a threat list. Someone chooses when old files will be deleted. The audit log has failed to reach your SIEM for an hour, or a threat list to update for a day. |
-| Administrators and whoever uploaded it | A signed file is blocked afterwards, because of something found later or because a reviewer stopped it |
+| Administrators, the file's owner and whoever uploaded it | A signed file is blocked afterwards, because of something found later or because a reviewer stopped it |
+| The file's owner | A signed file turns up on a threat list, or needs a reviewer. If owners are asked whether their files are still needed, two weeks before a file is due and when it is. Administrators get those if nobody can answer |
+| A new owner | An administrator hands them files. One email, however many there are |
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |

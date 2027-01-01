@@ -295,6 +295,33 @@ They're signed out straight away and can't get back in, even if a group still gi
 
 To let them back in, choose **Unblock**. Tokens they made before stay off, so they'll need new ones.
 
+**If they look after signed files, their page says how many.** Hand those to somebody else, as below.
+
+## Hand over somebody's files
+
+Every signed file has an owner, who hears when it's stopped, turns up on a threat list or needs a reviewer. At first that's whoever sent it. When people leave or change jobs, give their files to somebody else. Nobody has to send anything again. You need the **Administrator** role.
+
+![Somebody who has left still looks after files](images/user-owns.png){.part}
+
+| To hand over | Do this |
+|---|---|
+| Everything one person has | Open their page on **Users**. Near the bottom, choose the **New owner**, then **Hand over** |
+| Only some files | Open **Signed files**, choose **Hand files over**, and tick them. Choose the **New owner** under the list, then **Hand over**. It works for one page of the list at a time |
+| One file | Open its page. Under **Who looks after it**, choose **Hand it to somebody else** |
+
+![Choosing files to hand over](images/signed-hand-over.png)
+
+- **The new owner has to be able to open the files already.** That's an approver, a project administrator or an administrator. Somebody who only uploads can open nothing but their own uploads, so they can only be given those. An auditor can't be an owner, because they change nothing in Brigalow. If the right person only uploads, have them send the files once themselves (SOP 28).
+- **They get one email,** however many files there are. You don't get one if you give files to yourself.
+- **Who uploaded a file and who approved it never changes.** The audit log has an entry for each file, with the old and the new owner.
+- **Owning a file doesn't stop anybody from approving its next version.** The rule is that nobody approves what they uploaded themselves. An owner who didn't write the new version reads it as independently as anyone, and knows best what it should do. If they did upload it, somebody else has to approve it, as always.
+- **An owner can stop a file,** just as whoever uploaded it can. Stopping only ever takes something away. If somebody else looks after a copy of the same file, only an administrator can stop it.
+- **If it's interrupted,** such as by a restart, the files that were already handed over stay that way. Do it again for the rest.
+
+**A file from a build or an API token has no owner,** because there's no person who sent it. Brigalow says **No owner** instead of guessing, such as by naming whoever made the token. Choose somebody if the file matters.
+
+**To find files that nobody can answer for,** open **Signed files**, choose **Filter** and type `none` under **Owner**. That's every file with no owner, and every file whose owner is blocked or can't open it any more. You can also type part of a name or email address, or `me`.
+
 ## When someone's name or address changes
 
 Brigalow knows people by their permanent ID in your sign-in service. So when somebody marries, or gets a new address, nothing they've done is lost, and neither are their roles. Nobody has to do anything.
@@ -604,7 +631,7 @@ Assessors often ask for this first. **Signed files** lists every file Brigalow h
 3. To look at a period, choose **Filter**, set **From** and **To**, then choose **Show**. To see every date again, choose the dates above the list. You can also search for a file's name, a ticket number, the person who uploaded it, or a pipeline's repository. If you have a copy from a computer, search for its SHA-256 from `Get-FileHash`. That finds the original or the signed copy, unless someone has changed the file since. Files signed for a build system aren't on this list.
 4. Choose **Download for Excel** for everything the search found. It has the approvers' full names, the ticket number, what the checks found, when it was last checked again, and the fingerprint of each original. Near the end are the rules each file was signed under: **Policy**, **Approvals needed**, and **What was signed without a person then**, which says **Not known** for files from before version 1.85. Then **Downloaded by** has everybody who has downloaded the signed copy, and each build that did. After it comes **Approvers who got or lost the role within a week**. These five are empty for people who only upload. After those, **Checked by** has the version of Brigalow that checked the file, and a short code for its rules. It says **Not known** for files from before version 1.103, because Brigalow didn't keep that yet.
 
-   The last seven columns are for files that a build sent: **Build system**, **Repository**, **Branch or tag**, **Commit**, **Environment**, **Workflow or pipeline** and **Run number**. The build system vouches for them. **Not known** means that it didn't say, or that Brigalow didn't keep it. They're empty for a file from a person or an API token. **Where it came from,** further to the left, is different: it's what somebody typed about a program. If your organisation has a protective marking, its column is still the very last one.
+   The next seven columns are for files that a build sent: **Build system**, **Repository**, **Branch or tag**, **Commit**, **Environment**, **Workflow or pipeline** and **Run number**. The build system vouches for them. **Not known** means that it didn't say, or that Brigalow didn't keep it. They're empty for a file from a person or an API token. **Where it came from,** further to the left, is different: it's what somebody typed about a program. After those come five more: **Owner**, **Look at it again by (UTC)**, **Last answer**, **Answered by** and **Answered (UTC)**. The date is empty if nobody is asked about the file. If your organisation has a protective marking, its column is still the very last one.
 
 **To check a few files at random,** open each one from the **Link** column. Its page says who uploaded it and who approved it, when, and what the checks found. **The rules it was signed under** has the policy, how many approvals that needed, and what Brigalow signed without a person on that day, even if the rules have changed since. You see that as an auditor, administrator or reviewer. Brigalow knows who uploaded a file, not who wrote it. For that, ask them, or look at the ticket.
 
@@ -631,7 +658,7 @@ Files stay on the list after Brigalow deletes its copies. People who only upload
 | **Now blocked** | Something harmful was found after it was signed, a threat list named it, or a reviewer stopped it. Nobody can download it | SOP 17, straight away |
 | **Needs a reviewer** | Brigalow signed it by itself, and its rules have changed. Today it would go to a person. People can still download it | Ask a reviewer who didn't upload it to read it. The *User Guide*, guide 5, has the steps |
 
-**You can stop any signed file yourself.** Open its page and choose **Stop this file** at the bottom. Reviewers can too, and so can whoever uploaded it. It stops every signed copy of the same file, and Brigalow won't sign that file again, so check that you have the right one. To stop copies that are already on computers, **Download the block list** and give it to your Windows team. It tells App Control to refuse exactly the files that are now blocked. SOP 4 has the steps, and what it can't do.
+**You can stop any signed file yourself.** Open its page and choose **Stop this file** at the bottom. Reviewers can too, and so can whoever uploaded it or looks after it. It stops every signed copy of the same file, and Brigalow won't sign that file again, so check that you have the right one. To stop copies that are already on computers, **Download the block list** and give it to your Windows team. It tells App Control to refuse exactly the files that are now blocked. SOP 4 has the steps, and what it can't do.
 
 ![Files that are now blocked, and the block list](images/signed-blocked.png)
 
@@ -662,6 +689,8 @@ Each upload is in exactly one row, so the rows add up to the number at the top. 
 | **Waiting for a person now** and **Being checked or signed now** | Not finished. They move to another row later, so last month's numbers can still change a little |
 
 **The work for reviewers** has how long decisions took, from the end of the checks. Half were quicker than the first number. The longest can be one file over a holiday. Under it is how many uploads each reviewer decided. If one person decides nearly everything, make somebody else an approver too. These numbers can't show how carefully anybody read a file, so don't use them to judge people.
+
+**Are signed files still needed?** appears if you have owners asked about their files. **Overdue now** and **Due within two weeks** are how things stand today, whatever dates you chose. The third number is how often an owner said **Still needed** in the period. An overdue file can still be used, so this shows how well people keep up, not how much is wrong.
 
 **An example you can adapt:** "In December, people and builds uploaded 327 files. 212 had nothing risky in them, and were signed at once. A person read and approved 74, and turned down 11. The checks stopped 19. Half of the decisions took under three and a half hours. Two requests closed with no answer, and two people do all the reviewing."
 
@@ -858,6 +887,9 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A key changed | starts with `key.` | This should only happen when you've planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals. `Details.name` says which policy, and `Details.approvals` how many people have to approve. Look closely at a 0. If you ask for a second person, `Details.proposed_by` is the first one |
 | Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
+| Someone changed how often owners are asked | `review.period_changed` | `Details.months` is empty if nobody is asked any more |
+| A signed file got another owner | `script.owner_changed` | `Details.was` and `Details.owner` say who. Many at once usually means that somebody has left |
+| An owner said that a file is still needed | `script.still_needed` | Nothing to worry about. `Details.reason` says why. The same few words for a hundred files in an hour are worth a question |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who's lost their role had approved a file |
@@ -904,10 +936,13 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators | A signed file turns up on a threat list |
 | Administrators | Someone chooses when old files will be deleted |
 | Administrators | The audit log hasn't reached your SIEM for an hour, or a threat list hasn't updated for a day |
-| Administrators, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren't people, so look at **See who downloaded it** for those. |
-| Whoever uploaded or downloaded it | A signed file turns up on a threat list. They're asked not to run it for now, nor to delete it, because a list can be wrong. They get another email when the file can be used again |
+| Administrators, the file's owner, whoever uploaded it, and everybody who downloaded it | Somebody stops a signed file, or the daily check finds something harmful in it. Builds aren't people, so look at **See who downloaded it** for those. |
+| The file's owner, and whoever uploaded or downloaded it | A signed file turns up on a threat list. They're asked not to run it for now, nor to delete it, because a list can be wrong. They get another email when the file can be used again |
 | Administrators | A threat list takes out an entry that still blocks signed files. Somebody has to decide (SOP 17) |
-| Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
+| Administrators, reviewers who can read it, and the file's owner | A signed file that nobody read needs a reviewer. One message a day, however many there are |
+| The file's owner | A signed file is due in two weeks, and again when it's due. One message for all the files that are due on the same day. Only if you have owners asked |
+| Administrators | The same, for files that nobody can answer for: a build sent them, or their owner has left or can't open them any more |
+| The new owner | An administrator hands files over. One message, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
 | Administrators, including whoever did it | Somebody makes a signing policy or an API token. It says who, for which project, and for a policy, how many people have to approve. If nobody knows about it, block their account and tell your security team |
@@ -979,7 +1014,7 @@ Connect at least one list of indicators. With only ATT&CK, each file's page says
 | The file itself is listed | Blocked |
 | A listed domain, address or link in the file | Blocked, or sent to a reviewer if you choose that |
 | A name under a listed domain | Sent to a reviewer |
-| Something in a file that's already signed | Nobody can download it any more. Administrators are told, and so is whoever uploaded or downloaded it |
+| Something in a file that's already signed | Nobody can download it any more. Administrators are told, and so are its owner and whoever uploaded or downloaded it |
 
 In a program or installer, Brigalow compares only full web addresses, such as `https://bad.example/file`. It can miss a domain or IP address on its own.
 
@@ -1735,6 +1770,8 @@ Choose **Help**, then **About Brigalow** at the bottom. It shows the version, th
 | Every working day | Rebuild the sandbox image, so malware signatures are fresh | SOP 12 |
 | Monthly | Download the audit log, verify it and store it | SOP 13 |
 | Every three months | Review who has each role | SOP 5 |
+| Every three months, if owners are asked about their files | Look at what's overdue, and at files that nobody can answer for | SOP 30 |
+| When somebody leaves | Hand over the files they look after | SOP 29 |
 | Every six months | Practise restoring the database | SOP 15 |
 | Every year | Replace the passwords in Key Vault | SOP 18 |
 | When there's a release | Upgrade the test site, then production | SOP 14 |
@@ -1805,6 +1842,31 @@ The **Retention** page shows how many files Brigalow is storing. You can choose 
 Agree on how long to keep uploads with your records team before you start. Uploaded scripts can contain server names and other internal details, and Office files can contain anything that was in the document.
 
 **Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. Deleting old files keeps it steady. In the Azure portal, look at the database's **Storage percent**.
+
+## Have owners say whether files are still needed
+
+An approval doesn't end by itself. So a script that somebody needed for a week can stay signed for years. Brigalow can ask each file's owner now and then. **It's off until you turn it on.** You need the **Administrator** role. Auditors can see the setting.
+
+![The setting on the Retention page](images/review-period.png){.part}
+
+1. Open **Retention**. Under **Months until an owner is asked again**, type a whole number from 1 to 36.
+2. Choose **Save months**.
+
+| | |
+|---|---|
+| When a file is due | That many months after it was signed, or after its owner last said **Still needed**. It's always at the end of a day in UTC, which is late morning in eastern Australia |
+| Files from before you turned it on | They count from that day. So nothing is due at first, and then many files can be due on the same day. Tell people before that, or hand some over first |
+| Who's asked | The owner, two weeks before and when it's due. Without email, they see it on the **Overview** and in **Signed files** |
+| What they can say | **Still needed**, with a reason, or **Stop it**. Each file needs its own answer. There's no button for several at once, because one click for hundreds of files wouldn't be a review. That goes for a folder too |
+| If they don't answer | **Nothing is stopped.** A forgotten email mustn't break a department's script. The file shows as **Overdue** to administrators and auditors, on the **Overview**, in **Signed files** and in **Numbers for a period** |
+| Which files | Only the newest version with each name that can be used. Not ones that were stopped, are on a threat list, or whose key is off. A file that Brigalow has deleted its copy of is still asked about, because it may still run on computers |
+| How soon a change shows | Brigalow makes its list of due files once an hour. Answers, stopped files and turned-off keys count at once |
+
+**Changing it.** A change starts straight away. It doesn't wait 24 hours or need a second person, as deleting files does, because nothing is lost and you can change it back. If you choose a shorter period, no file is due sooner than two weeks from then. Empty the box to ask nobody. The answers people gave stay. If you turn it on again, files count from that day.
+
+**If a lot is overdue,** open **Signed files** and choose **Overdue**. Look for owners who have left, and hand their files over. SOP 30 has the steps for a regular review.
+
+**If nobody is asked when they should be,** check that the file is the newest version, that it has an owner who can open it, and that the **Email** page shows no problem. Brigalow's own log says `couldn't work out which signed files are due` if the hourly job fails. It tries again after five minutes.
 
 ## Keep one file for an investigation
 
