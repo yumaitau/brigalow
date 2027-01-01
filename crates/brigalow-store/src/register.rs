@@ -7,7 +7,7 @@ use crate::{
     *,
 };
 use brigalow_core::{again::Later, intake::Intake};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The most files to look inside for one file's code.
 pub const MOST_CODE: usize = 50_000;
@@ -73,6 +73,8 @@ pub struct SignedFile {
     pub since: Option<Since>,
     /// When it was last checked again.
     pub again: Option<LastLook>,
+    /// Who looks after it, and when they have to say again that it's needed.
+    pub care: crate::owners::Care,
 }
 macro_rules! found {
     () => {
@@ -216,6 +218,14 @@ pub struct Versions {
     pub newest: Option<(Uuid, i64)>,
     /// How many different files there are besides this one that people can still use.
     pub others: usize,
+    /// Exactly the same file was sent and signed again after this.
+    pub again: bool,
+}
+impl Versions {
+    /// Whether this is the one people mean by its name, so that it's the one to ask about.
+    pub fn current(&self) -> bool {
+        self.newest.is_none() && !self.again
+    }
 }
 /// How often one person approved another's files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,19 +268,50 @@ impl Tenant {
                 .or_insert_with(|| versions(signed.iter().filter(|o| file.like(o))));
             // One that's been stopped doesn't replace anything.
             let usable = || versions.iter().filter(|v| !v.stopped);
-            let own = usable().find(|v| v.sha256 == file.sha256).map(|v| v.place);
+            let same = usable().find(|v| v.sha256 == file.sha256);
+            let own = same.map(|v| v.place);
             let others = || usable().filter(|v| v.sha256 != file.sha256);
             let newest = others().max_by_key(|v| v.place);
             let newest = newest.filter(|v| own.is_none_or(|own| v.place > own));
             let found = Versions {
                 newest: newest.map(|v| (v.id, v.signed.div_euclid(1_000_000))),
                 others: others().count(),
+                again: same.is_some_and(|v| v.id != file.id),
             };
-            if found.others > 0 {
+            if found.others > 0 || found.again {
                 out.insert(file.id, found);
             }
         }
         Ok(out)
+    }
+    /// Which of these signed files aren't the one people mean by their name any more: a newer version was signed, or the same file
+    /// was sent again. Only that one is asked about. `useless` are ones that nobody can use, which don't replace anything.
+    pub async fn superseded(&self, of: &[Uuid], useless: &[Uuid]) -> Result<HashSet<Uuid>, Error> {
+        if of.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let (files, signed) = self.named(of, None, useless).await?;
+        let mut by_name: HashMap<(Uuid, &str), Vec<&Named>> = HashMap::new();
+        for one in signed.iter().filter(|s| !s.stopped) {
+            let name = (one.project, one.name.as_str());
+            by_name.entry(name).or_default().push(one);
+        }
+        let mut newest: HashMap<_, Option<Uuid>> = HashMap::new();
+        let mut old = HashSet::new();
+        for file in &files {
+            let meant = newest
+                .entry((file.project, &file.name, &file.folder))
+                .or_insert_with(|| {
+                    let all = by_name.get(&(file.project, file.name.as_str()));
+                    let all = all.into_iter().flatten().copied();
+                    let found = versions(all.filter(|o| file.like(o)));
+                    found.into_iter().max_by_key(|v| v.place).map(|v| v.id)
+                });
+            if meant.is_some_and(|id| id != file.id) {
+                old.insert(file.id);
+            }
+        }
+        Ok(old)
     }
     /// These files, and everything that was signed under any of their names, by when it was uploaded.
     pub(crate) async fn named(
@@ -488,6 +529,7 @@ impl Tenant {
             Option<bool>,
             Option<Uuid>,
             Option<String>,
+            Json<crate::owners::Care>,
         );
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
@@ -496,7 +538,8 @@ impl Tenant {
             progress!(),
             ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, c.stopped_reason, s.since, ",
             last_look!(),
-            ", f.id, f.name",
+            ", f.id, f.name, ",
+            crate::owners::care!(),
             found!(),
             " AND ($12::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$12))
              ORDER BY r.closed_at DESC, r.id DESC LIMIT $13"
@@ -533,6 +576,7 @@ impl Tenant {
             finished,
             folder,
             folder_name,
+            care,
         ): Row| {
             let request = request.map(|r: Json<Progress>| r.0);
             SignedFile {
@@ -552,6 +596,7 @@ impl Tenant {
                 stopped,
                 since: since.as_deref().and_then(Since::parse),
                 again: LastLook::of(looked_at, finished),
+                care: care.0,
             }
         };
         Ok(rows.into_iter().map(file).collect())

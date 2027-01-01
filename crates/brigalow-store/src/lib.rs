@@ -20,6 +20,7 @@ pub mod intake;
 pub mod intel;
 pub mod keys;
 pub mod mail;
+pub mod owners;
 pub mod people;
 pub mod private_ca;
 mod rate_limit;

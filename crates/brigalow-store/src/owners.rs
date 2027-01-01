@@ -1,0 +1,598 @@
+//! Who looks after each signed file, and asking them again whether it's still needed. See migration 0040.
+use crate::*;
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::HashMap;
+
+pub const MOST_MONTHS: i32 = 36;
+/// How long before a file is due its owner first hears about it. The queries have the same number.
+pub const AHEAD_DAYS: i64 = 14;
+/// How many files change hands in one go. Everyone else who needs the audit log waits for that.
+const AT_ONCE: usize = 200;
+
+/// Who looks after the upload `i`: whoever an administrator gave it to, or else whoever sent it, if that's a person. A build or
+/// an API token can't answer a question or read an email, so for theirs there's nobody until an administrator names someone.
+macro_rules! owner {
+    () => {
+        "coalesce((SELECT o.owner FROM brigalow.file_owners o WHERE o.org_id=i.org_id AND o.intake_id=i.id),
+                  (SELECT p.actor FROM brigalow.people p WHERE p.org_id=i.org_id AND p.actor=i.submitter))"
+    };
+}
+/// Files that somebody is asked about now: `d`, and their uploads `i`. A file that was stopped a moment ago, or whose key was
+/// turned off, isn't one of them, although the list is only made once an hour. $2 has those that a threat list names.
+macro_rules! asked {
+    () => {
+        "FROM brigalow.files_due d JOIN brigalow.script_intakes i ON i.org_id=d.org_id AND i.id=d.intake_id
+         WHERE d.org_id=$1 AND d.intake_id<>ALL($2::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM brigalow.rechecks c WHERE c.org_id=d.org_id AND c.intake_id=d.intake_id
+               AND (c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL))
+           AND NOT EXISTS (SELECT 1 FROM brigalow.signing_keys k WHERE k.org_id=d.org_id AND k.id=d.key_id
+               AND k.record->>'state' IN ('disabled','retired'))"
+    };
+}
+/// A `Care` for the signed upload `i`, as JSON.
+macro_rules! care {
+    () => {
+        concat!(
+            "jsonb_build_object('owner', ",
+            $crate::owners::owner!(),
+            ", 'due', (SELECT floor(extract(epoch FROM v.due_at))::bigint FROM brigalow.review_dates v WHERE v.org_id=i.org_id AND v.id=i.id),
+             'asked', EXISTS (SELECT 1 FROM brigalow.files_due d WHERE d.org_id=i.org_id AND d.intake_id=i.id),
+             'answer', (SELECT jsonb_build_object('by', n.said_by, 'at', floor(extract(epoch FROM n.said_at))::bigint, 'reason', n.reason)
+                 FROM brigalow.still_needed n WHERE n.org_id=i.org_id AND n.intake_id=i.id ORDER BY n.said_at DESC LIMIT 1))"
+        )
+    };
+}
+pub(crate) use {care, owner};
+
+/// What an administrator last chose. No months means that nobody is asked. Times are Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Period {
+    pub months: Option<i32>,
+    pub changed_by: String,
+    pub changed_at: i64,
+    /// When it was turned on. Files signed before that count from here.
+    pub counted_from: i64,
+}
+/// The last time an owner said that a file is still needed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Answer {
+    pub by: String,
+    pub at: i64,
+    pub reason: String,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Care {
+    /// Nobody, if a build sent it and no administrator has named anyone.
+    pub owner: Option<String>,
+    /// When somebody has to say again that it's needed. That's worked out for every signed file, also for ones nobody is asked
+    /// about. See `superseded`.
+    pub due: Option<i64>,
+    /// Whether it's on the list of files to ask about now.
+    pub asked: bool,
+    pub answer: Option<Answer>,
+}
+/// People who can open everybody's files, and people who can only open what they uploaded themselves. Nobody else can look
+/// after one.
+#[derive(Debug, Clone, Default)]
+pub struct Keepers {
+    pub any: Vec<String>,
+    pub own: Vec<String>,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Due within two weeks.
+    pub soon: i64,
+    pub overdue: i64,
+}
+/// Files to send one email about: they're due together, and the same person looks after them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Together {
+    /// Nobody, if there's no owner or they can't open the files any more.
+    pub owner: Option<String>,
+    pub due: i64,
+    pub overdue: bool,
+}
+/// What a new owner was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Handed {
+    pub files: i64,
+    /// One of their names.
+    pub name: String,
+}
+impl Tenant {
+    pub async fn review_period(&self) -> Result<Option<Period>, Error> {
+        let mut tx = self.begin().await?;
+        let row: Option<(Option<i32>, String, i64, i64)> = sqlx::query_as(
+            "SELECT months, changed_by, floor(extract(epoch FROM changed_at))::bigint, floor(extract(epoch FROM counted_from))::bigint
+             FROM brigalow.review_periods WHERE org_id=$1 ORDER BY changed_at DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(
+            row.map(|(months, changed_by, changed_at, counted_from)| Period {
+                months,
+                changed_by,
+                changed_at,
+                counted_from,
+            }),
+        )
+    }
+    /// Saves a choice. Saving the same thing again changes nothing. The caller works out the list of files to ask about again.
+    pub async fn set_review_period(&self, actor: &str, months: Option<i32>) -> Result<(), Error> {
+        if months.is_some_and(|m| !(1..=MOST_MONTHS).contains(&m)) {
+            return Err(Error::Invalid);
+        }
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let was: Option<Option<i32>> = sqlx::query_scalar(
+            "SELECT months FROM brigalow.review_periods WHERE org_id=$1 ORDER BY changed_at DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let was = was.flatten();
+        if was == months {
+            return Ok(());
+        }
+        sqlx::query(
+            "WITH was AS (SELECT months, counted_from, not_before FROM brigalow.review_periods WHERE org_id=$1 ORDER BY changed_at DESC LIMIT 1)
+             INSERT INTO brigalow.review_periods (org_id,months,changed_by,counted_from,not_before)
+             SELECT $1, $2, $3, coalesce((SELECT counted_from FROM was WHERE months IS NOT NULL), clock_timestamp()),
+                    CASE WHEN $2 < (SELECT months FROM was) THEN clock_timestamp() + interval '14 days'
+                         ELSE coalesce((SELECT not_before FROM was), clock_timestamp()) END",
+        )
+        .bind(self.org_id)
+        .bind(months)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await?;
+        if months.is_none() {
+            sqlx::query("DELETE FROM brigalow.files_due WHERE org_id=$1")
+                .bind(self.org_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let details = json!({ "months": months, "was": was });
+        let subject = self.org_id.to_string();
+        self.append(&mut tx, actor, "review.period_changed", &subject, details)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Works out which files to ask about now. `listed` are ones that a threat list names. It reads every signed file that could
+    /// be due, so it's for once an hour, not for a page.
+    pub async fn refresh_due(&self, listed: &[Uuid]) -> Result<(), Error> {
+        let mut tx = self.begin().await?;
+        // Nothing can be due this early, whenever it was signed.
+        let possible: Option<bool> = sqlx::query_scalar(
+            "SELECT coalesce(greatest(not_before, counted_from + make_interval(months => months)) < clock_timestamp() + interval '14 days', false)
+                    AND months IS NOT NULL
+             FROM brigalow.review_periods WHERE org_id=$1 ORDER BY changed_at DESC LIMIT 1",
+        )
+        .bind(self.org_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let mut asked: Vec<Uuid> = vec![];
+        if possible == Some(true) {
+            let signed: Vec<(Uuid, bool, bool)> = sqlx::query_as(
+                "SELECT r.id, v.due_at <= clock_timestamp() + interval '14 days',
+                        (k.record->>'state' IN ('disabled','retired') OR c.found->>'concern'='harmful' OR c.stopped_reason IS NOT NULL) IS TRUE
+                 FROM brigalow.review_dates v
+                 JOIN brigalow.sign_requests r ON r.org_id=v.org_id AND r.id=v.id
+                 JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+                 LEFT JOIN brigalow.signing_keys k ON k.org_id=r.org_id AND k.id=(r.record->'policy'->>'key')::uuid
+                 LEFT JOIN brigalow.rechecks c ON c.org_id=r.org_id AND c.intake_id=r.id
+                 WHERE v.org_id=$1",
+            )
+            .bind(self.org_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            // One that can't be used doesn't replace another.
+            let mut useless = listed.to_vec();
+            useless.extend(signed.iter().filter(|(.., bad)| *bad).map(|(id, ..)| id));
+            let due = signed.iter().filter(|(_, due, _)| *due).map(|(id, ..)| *id);
+            let due: Vec<Uuid> = due.collect();
+            let old = self.superseded(&due, &useless).await?;
+            let useless: std::collections::HashSet<Uuid> = useless.into_iter().collect();
+            asked = due
+                .into_iter()
+                .filter(|id| !old.contains(id) && !useless.contains(id))
+                .collect();
+            tx = self.begin().await?;
+        }
+        // An answer, or another choice of period, waits for this. So everything is checked again here.
+        self.lock_audit(&mut tx).await?;
+        sqlx::query(
+            "DELETE FROM brigalow.files_due f WHERE f.org_id=$1 AND NOT EXISTS (
+                 SELECT 1 FROM unnest($2::uuid[]) a JOIN brigalow.review_dates v ON v.org_id=$1 AND v.id=a
+                 WHERE a=f.intake_id AND v.due_at <= clock_timestamp() + interval '14 days')",
+        )
+        .bind(self.org_id)
+        .bind(&asked)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO brigalow.files_due AS f (org_id,intake_id,key_id,due_at)
+             SELECT r.org_id, r.id, (r.record->'policy'->>'key')::uuid, v.due_at
+             FROM unnest($2::uuid[]) a
+             JOIN brigalow.review_dates v ON v.org_id=$1 AND v.id=a
+             JOIN brigalow.sign_requests r ON r.org_id=$1 AND r.id=a
+             WHERE v.due_at <= clock_timestamp() + interval '14 days' AND r.record->'policy'->>'key' IS NOT NULL
+             ON CONFLICT (org_id,intake_id) DO UPDATE SET due_at=excluded.due_at, key_id=excluded.key_id
+             WHERE (f.due_at, f.key_id) IS DISTINCT FROM (excluded.due_at, excluded.key_id)",
+        )
+        .bind(self.org_id)
+        .bind(&asked)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// The files somebody is asked about now: the ones that are overdue, or the ones that will be due within two weeks.
+    pub async fn due_files(&self, overdue: bool, listed: &[Uuid]) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let ids = sqlx::query_scalar(concat!(
+            "SELECT d.intake_id ",
+            asked!(),
+            " AND (d.due_at <= clock_timestamp())=$3"
+        ))
+        .bind(self.org_id)
+        .bind(listed)
+        .bind(overdue)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ids)
+    }
+    /// How many files are due, or only how many of one person's.
+    pub async fn due_counts(&self, owner: Option<&str>, listed: &[Uuid]) -> Result<Counts, Error> {
+        let mut tx = self.begin().await?;
+        let (soon, overdue) = sqlx::query_as(concat!(
+            "SELECT count(*) FILTER (WHERE d.due_at > clock_timestamp()), count(*) FILTER (WHERE d.due_at <= clock_timestamp()) ",
+            asked!(),
+            " AND ($3::text IS NULL OR ",
+            owner!(),
+            "=$3)"
+        ))
+        .bind(self.org_id)
+        .bind(listed)
+        .bind(owner)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Counts { soon, overdue })
+    }
+    /// The same files, by who looks after them and when they're due, for emails. One that's been overdue for a month has had its
+    /// email.
+    pub async fn due_together(
+        &self,
+        keepers: &Keepers,
+        listed: &[Uuid],
+    ) -> Result<Vec<Together>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Option<String>, i64, bool)> = sqlx::query_as(concat!(
+            "SELECT DISTINCT CASE WHEN w.owner=ANY($3) OR (w.owner=ANY($4) AND w.owner=w.submitter) THEN w.owner END AS owner, w.due, w.overdue
+             FROM (SELECT ",
+            owner!(),
+            " AS owner, i.submitter, extract(epoch FROM d.due_at)::bigint AS due, d.due_at <= clock_timestamp() AS overdue ",
+            asked!(),
+            " AND d.due_at > clock_timestamp() - interval '30 days') w ORDER BY w.due, owner"
+        ))
+        .bind(self.org_id)
+        .bind(listed)
+        .bind(&keepers.any)
+        .bind(&keepers.own)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let each = |(owner, due, overdue)| Together {
+            owner,
+            due,
+            overdue,
+        };
+        Ok(rows.into_iter().map(each).collect())
+    }
+    /// The names of the files in one of those, for its email. Without an owner, it's the ones that nobody looks after.
+    pub async fn due_names(
+        &self,
+        one: &Together,
+        keepers: &Keepers,
+        listed: &[Uuid],
+    ) -> Result<Vec<String>, Error> {
+        let mut tx = self.begin().await?;
+        let names = sqlx::query_scalar(concat!(
+            "SELECT i.record->>'name' ",
+            asked!(),
+            " AND extract(epoch FROM d.due_at)::bigint=$5 AND (d.due_at <= clock_timestamp())=$6
+              AND (CASE WHEN ",
+            owner!(),
+            "=ANY($3) OR (i.submitter=ANY($4) AND i.submitter=",
+            owner!(),
+            ") THEN ",
+            owner!(),
+            " END) IS NOT DISTINCT FROM $7 ORDER BY 1, d.intake_id"
+        ))
+        .bind(self.org_id)
+        .bind(listed)
+        .bind(&keepers.any)
+        .bind(&keepers.own)
+        .bind(one.due)
+        .bind(one.overdue)
+        .bind(&one.owner)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(names)
+    }
+    /// Who looks after each of these files, and who uploaded it.
+    pub async fn owners(
+        &self,
+        files: &[Uuid],
+    ) -> Result<HashMap<Uuid, (Option<String>, String)>, Error> {
+        if files.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, Option<String>, String)> = sqlx::query_as(concat!(
+            "SELECT i.id, ",
+            owner!(),
+            ", i.submitter FROM brigalow.script_intakes i WHERE i.org_id=$1 AND i.id=ANY($2)"
+        ))
+        .bind(self.org_id)
+        .bind(files)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let each = |(id, owner, by)| (id, (owner, by));
+        Ok(rows.into_iter().map(each).collect())
+    }
+    /// Who looks after a signed file, when it's due and what was said about it last. Nothing for one that isn't signed.
+    pub async fn care(&self, id: Uuid) -> Result<Option<Care>, Error> {
+        let mut tx = self.begin().await?;
+        let care: Option<Json<Care>> = sqlx::query_scalar(concat!(
+            "SELECT ",
+            care!(),
+            " FROM brigalow.script_intakes i JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+             WHERE i.org_id=$1 AND i.id=$2"
+        ))
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(care.map(|c| c.0))
+    }
+    /// People with any of this in their name or sign-in name.
+    pub async fn people_like(&self, text: &str) -> Result<Vec<String>, Error> {
+        let mut tx = self.begin().await?;
+        let actors = sqlx::query_scalar(
+            "SELECT p.actor FROM brigalow.people p WHERE p.org_id=$1 AND strpos(lower(concat_ws(' ', p.name, p.login)), lower($2)) > 0",
+        )
+        .bind(self.org_id)
+        .bind(text)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(actors)
+    }
+    /// Every signed file that one of these people looks after.
+    pub async fn owned(&self, by: &[String]) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let ids = sqlx::query_scalar(
+            "SELECT r.id FROM brigalow.sign_requests r WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL AND r.id IN (
+                 SELECT o.intake_id FROM brigalow.file_owners o WHERE o.org_id=$1 AND o.owner=ANY($2)
+                 UNION ALL
+                 SELECT i.id FROM brigalow.script_intakes i WHERE i.org_id=$1
+                     AND i.submitter IN (SELECT p.actor FROM brigalow.people p WHERE p.org_id=$1 AND p.actor=ANY($2))
+                     AND NOT EXISTS (SELECT 1 FROM brigalow.file_owners o WHERE o.org_id=i.org_id AND o.intake_id=i.id))
+             ORDER BY r.id",
+        )
+        .bind(self.org_id)
+        .bind(by)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ids)
+    }
+    /// Every signed file that nobody can look after now: it has no owner, or they've left or can't open it.
+    pub async fn unowned(&self, keepers: &Keepers) -> Result<Vec<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let ids = sqlx::query_scalar(
+            "SELECT r.id FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
+             LEFT JOIN brigalow.file_owners o ON o.org_id=i.org_id AND o.intake_id=i.id
+             WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL
+               AND (coalesce(o.owner,i.submitter)=ANY($2) OR (i.submitter=ANY($3) AND i.submitter=coalesce(o.owner,i.submitter))) IS NOT TRUE",
+        )
+        .bind(self.org_id)
+        .bind(&keepers.any)
+        .bind(&keepers.own)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ids)
+    }
+    /// Whether this person uploaded all of these files.
+    pub async fn sent_all(&self, actor: &str, files: &[Uuid]) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let all = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM brigalow.script_intakes WHERE org_id=$1 AND id=ANY($2) AND submitter<>$3)",
+        )
+        .bind(self.org_id)
+        .bind(files)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(all)
+    }
+    /// Gives signed files to somebody, with an audit entry for each, and says how many changed hands. With `from`, only what that
+    /// person still has. It's done a part at a time, so that nobody has to wait for thousands. If it's interrupted, what's done
+    /// stays done, and doing it again does the rest. The caller checks that `to` can open them. `tell` is whether they get an
+    /// email, and it's one however many there are.
+    pub async fn hand_over(
+        &self,
+        by: &str,
+        from: Option<&str>,
+        to: &str,
+        files: &[Uuid],
+        tell: bool,
+    ) -> Result<usize, Error> {
+        let handover = Uuid::new_v4();
+        let mut done = 0;
+        for (n, some) in files.chunks(AT_ONCE).enumerate() {
+            let mut tx = self.begin().await?;
+            self.lock_audit(&mut tx).await?;
+            let rows: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(concat!(
+                "SELECT w.id, w.name, w.owner FROM (SELECT i.id, i.record->>'name' AS name, ",
+                owner!(),
+                " AS owner FROM brigalow.script_intakes i
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+                 WHERE i.org_id=$1 AND i.id=ANY($2)) w
+                 WHERE w.owner IS DISTINCT FROM $3 AND ($4::text IS NULL OR w.owner=$4) ORDER BY w.id"
+            ))
+            .bind(self.org_id)
+            .bind(some)
+            .bind(to)
+            .bind(from)
+            .fetch_all(&mut *tx)
+            .await?;
+            for (id, name, was) in rows {
+                sqlx::query(
+                    "INSERT INTO brigalow.file_owners (org_id,intake_id,owner,given_by,handover) VALUES ($1,$2,$3,$4,$5)
+                     ON CONFLICT (org_id,intake_id) DO UPDATE SET owner=excluded.owner, given_by=excluded.given_by,
+                         given_at=clock_timestamp(), handover=excluded.handover",
+                )
+                .bind(self.org_id)
+                .bind(id)
+                .bind(to)
+                .bind(by)
+                .bind(handover)
+                .execute(&mut *tx)
+                .await?;
+                let details = json!({ "name": name, "owner": to, "was": was });
+                self.append(
+                    &mut tx,
+                    by,
+                    "script.owner_changed",
+                    &id.to_string(),
+                    details,
+                )
+                .await?;
+                done += 1;
+            }
+            let last = (n + 1) * AT_ONCE >= files.len();
+            if tell && last && done > 0 {
+                sqlx::query(
+                    "INSERT INTO brigalow.outbox (org_id,id,reason,actor,kind,subject,details) VALUES ($1,$2,$3,$4,'owner',$5,$6)
+                     ON CONFLICT (org_id,reason) DO NOTHING",
+                )
+                .bind(self.org_id)
+                .bind(Uuid::new_v4())
+                .bind(format!("owner:{handover}"))
+                .bind(to)
+                .bind(handover.to_string())
+                .bind(json!({ "by": by, "from": from }))
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+        }
+        Ok(done)
+    }
+    /// What somebody was given in one handover, and still has.
+    pub async fn handed(&self, handover: Uuid, to: &str) -> Result<Option<Handed>, Error> {
+        let mut tx = self.begin().await?;
+        let (files, name): (i64, String) = sqlx::query_as(
+            "SELECT count(*) AS files, coalesce(min(i.record->>'name'),'') AS name FROM brigalow.file_owners o
+             JOIN brigalow.script_intakes i ON i.org_id=o.org_id AND i.id=o.intake_id
+             WHERE o.org_id=$1 AND o.owner=$2 AND o.handover=$3",
+        )
+        .bind(self.org_id)
+        .bind(to)
+        .bind(handover)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok((files > 0).then_some(Handed { files, name }))
+    }
+    /// The owner says that a file is still needed, and why. Its next period starts now. It only counts while they're asked, and
+    /// while it's still theirs: somebody may just have handed it over, stopped it or answered.
+    pub async fn still_needed(
+        &self,
+        actor: &str,
+        id: Uuid,
+        reason: &str,
+        listed: &[Uuid],
+    ) -> Result<(), Error> {
+        if reason.trim().is_empty() || reason.chars().count() > 500 {
+            return Err(Error::Invalid);
+        }
+        let mut tx = self.begin().await?;
+        // Handing over and stopping take the same lock.
+        self.lock_audit(&mut tx).await?;
+        let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(concat!(
+            "SELECT ",
+            owner!(),
+            ", i.record->>'name' ",
+            asked!(),
+            " AND d.intake_id=$3"
+        ))
+        .bind(self.org_id)
+        .bind(listed)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((_, name)) = row.filter(|(owner, _)| owner.as_deref() == Some(actor)) else {
+            return Err(Error::Conflict);
+        };
+        sqlx::query("INSERT INTO brigalow.still_needed (org_id,intake_id,said_by,reason) VALUES ($1,$2,$3,$4)")
+            .bind(self.org_id)
+            .bind(id)
+            .bind(actor)
+            .bind(reason.trim())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM brigalow.files_due WHERE org_id=$1 AND intake_id=$2")
+            .bind(self.org_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let next: Option<i64> = sqlx::query_scalar(
+            "SELECT extract(epoch FROM due_at)::bigint FROM brigalow.review_dates WHERE org_id=$1 AND id=$2",
+        )
+        .bind(self.org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let details = json!({ "name": name, "reason": reason.trim(), "next": next });
+        self.append(
+            &mut tx,
+            actor,
+            "script.still_needed",
+            &id.to_string(),
+            details,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// How many times somebody said in a period that a file is still needed.
+    pub async fn answers(&self, from: Option<i64>, to: Option<i64>) -> Result<i64, Error> {
+        let mut tx = self.begin().await?;
+        let answers = sqlx::query_scalar(
+            "SELECT count(*) FROM brigalow.still_needed WHERE org_id=$1
+               AND ($2::bigint IS NULL OR said_at >= to_timestamp($2)) AND ($3::bigint IS NULL OR said_at < to_timestamp($3))",
+        )
+        .bind(self.org_id)
+        .bind(from)
+        .bind(to)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(answers)
+    }
+}

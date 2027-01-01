@@ -142,6 +142,8 @@ fn in_code(name: &str) -> (String, String) {
     let before = "(^|[^[:alnum:]_.-]|\\\\[0-3][0-7][0-7])";
     (sure.into(), format!("{before}{pattern}($|[^[:alnum:]_-])"))
 }
+/// A copy's project, uploader, token's owner, and whoever it was handed to.
+pub type Copied = (Uuid, String, Option<String>, Option<String>);
 /// A script that may load another file.
 pub struct Loader {
     pub intake: Intake,
@@ -738,12 +740,13 @@ impl Tenant {
         tx.commit().await?;
         Ok(at)
     }
-    /// The project, uploader and token's owner of this file, and of every other one that's the same and is signed, or
-    /// still could be.
-    pub async fn copies(&self, id: Uuid) -> Result<Vec<(Uuid, String, Option<String>)>, Error> {
+    /// The project and uploader of this file, and of every other one that's the same and is signed, or still could be. Then who
+    /// else it belongs to: the token's owner, and whoever it was handed to.
+    pub async fn copies(&self, id: Uuid) -> Result<Vec<Copied>, Error> {
         let mut tx = self.begin().await?;
         let copies = sqlx::query_as(
-            "SELECT DISTINCT i.project_id, i.submitter, i.record->'principal'->>'credential_owner'
+            "SELECT DISTINCT i.project_id, i.submitter, i.record->'principal'->>'credential_owner',
+                    (SELECT o.owner FROM brigalow.file_owners o WHERE o.org_id=i.org_id AND o.intake_id=i.id)
              FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
              WHERE r.org_id=$1 AND r.state NOT IN ('rejected','failed','expired') AND (r.id=$2 OR r.id IN (
                  SELECT b.intake_id FROM brigalow.fingerprints a
