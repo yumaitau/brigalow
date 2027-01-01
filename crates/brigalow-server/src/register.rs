@@ -39,27 +39,45 @@ enum Read {
     Review,
     /// Nobody should use it any more.
     Blocked,
+    /// Its owner has to say within two weeks that it's still needed.
+    Due,
+    /// Nobody has said so in time.
+    Overdue,
 }
 impl Read {
-    const EVERY: [(Self, &'static str, &'static str); 5] = [
+    const EVERY: [(Self, &'static str, &'static str); 7] = [
         (Self::All, "all", "Everything"),
         (Self::Yes, "yes", "Approved by a person"),
         (Self::No, "no", "Automatic checks only"),
         (Self::Review, "review", "Needs a reviewer"),
         (Self::Blocked, "blocked", "Now blocked"),
+        (Self::Due, "due", "Due soon"),
+        (Self::Overdue, "overdue", "Overdue"),
     ];
+    /// The ones to choose from. Nothing is ever due if the organisation hasn't set a period.
+    fn groups(self, asks: bool) -> Vec<Group> {
+        let shown = Self::EVERY
+            .into_iter()
+            .filter(|(r, ..)| asks || *r == self || !matches!(r, Self::Due | Self::Overdue));
+        let group = |(choice, name, label): (Self, _, _)| Group {
+            name,
+            label,
+            current: choice == self,
+        };
+        shown.map(group).collect()
+    }
     fn choice(self) -> Option<bool> {
         match self {
             Self::Yes => Some(true),
             Self::No => Some(false),
-            Self::All | Self::Review | Self::Blocked => None,
+            Self::All | Self::Review | Self::Blocked | Self::Due | Self::Overdue => None,
         }
     }
     fn since(self) -> Option<Since> {
         match self {
             Self::Review => Some(Since::Review),
             Self::Blocked => Some(Since::Blocked),
-            Self::All | Self::Yes | Self::No => None,
+            Self::All | Self::Yes | Self::No | Self::Due | Self::Overdue => None,
         }
     }
 }
@@ -69,7 +87,7 @@ impl Read {
 enum Timestamp {
     No,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct RegisterQuery {
     #[serde(default)]
     read: Read,
@@ -82,6 +100,15 @@ pub struct RegisterQuery {
     /// And only with these lines of it, such as `3, 12-14`.
     #[serde(default)]
     lines: String,
+    /// Part of the owner's name or sign-in name, `me`, or `none` for files that nobody can look after.
+    #[serde(default)]
+    owner: String,
+    /// Whether an administrator is choosing files to hand over.
+    #[serde(default)]
+    choose: String,
+    /// How many they've just handed over.
+    #[serde(default)]
+    handed: String,
     after: Option<Uuid>,
     #[serde(flatten)]
     period: Period,
@@ -119,7 +146,47 @@ impl RegisterQuery {
             None => None,
         };
         find.only = same.as_ref().map(|s| s.files.clone());
+        for only in [
+            Box::pin(self.owned(state, p)).await?,
+            Box::pin(self.due(state, p, &find)).await?,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            find.only = Some(match find.only.take() {
+                None => only,
+                Some(before) => {
+                    let only: std::collections::HashSet<Uuid> = only.into_iter().collect();
+                    before.into_iter().filter(|id| only.contains(id)).collect()
+                }
+            });
+        }
         Ok((find, same))
+    }
+    fn owner(&self) -> String {
+        self.owner.trim().chars().take(200).collect()
+    }
+    /// The files of the owner they asked for.
+    async fn owned(&self, state: &AppState, p: &Principal) -> Result<Option<Vec<Uuid>>> {
+        let tenant = state.store.tenant(p.org_id);
+        Ok(match self.owner().to_lowercase().as_str() {
+            "" => None,
+            "me" => Some(tenant.owned(std::slice::from_ref(&p.actor)).await?),
+            "none" => {
+                let keepers = crate::owners::keepers(p.org_id, &tenant.users().await?);
+                Some(tenant.unowned(&keepers).await?)
+            }
+            text => Some(tenant.owned(&tenant.people_like(text).await?).await?),
+        })
+    }
+    async fn due(&self, state: &AppState, p: &Principal, find: &Find) -> Result<Option<Vec<Uuid>>> {
+        let overdue = match self.read {
+            Read::Due => false,
+            Read::Overdue => true,
+            _ => return Ok(None),
+        };
+        let tenant = state.store.tenant(p.org_id);
+        Ok(Some(tenant.due_files(overdue, &find.listed).await?))
     }
     /// The search, without which group is showing or which page, to carry into a link.
     fn carry(&self) -> String {
@@ -142,6 +209,12 @@ impl RegisterQuery {
                 query.append_pair("lines", &self.lines());
             }
         }
+        if !self.owner().is_empty() {
+            query.append_pair("owner", &self.owner());
+        }
+        if self.choose == "true" {
+            query.append_pair("choose", "true");
+        }
         query.finish()
     }
 }
@@ -163,12 +236,21 @@ pub(crate) struct Entry {
     pub since: Option<Status>,
     /// Who has read it since, if nobody had before, or who stopped it.
     pub later: Option<String>,
+    /// Who looks after it, if that isn't whoever uploaded it.
+    pub owner: Option<String>,
+    /// When somebody has to say that it's still needed, if they're asked about it now, and whether that's passed.
+    pub due: Option<(When, bool)>,
 }
 impl Entry {
     /// Where it was in its folder. Its name is already beside this.
     pub fn folder(&self) -> Option<&str> {
         Some(self.path.as_deref()?.rsplit_once('/')?.0)
     }
+}
+/// When somebody is asked about this file, if it's one of those to ask about now.
+fn due_now(file: &SignedFile) -> Option<i64> {
+    let usable = !matches!(file.since, Some(Since::Blocked | Since::KeyOff));
+    file.care.due.filter(|_| usable && file.care.asked)
 }
 /// Everyone who approved it, oldest decision first.
 fn approvers(file: &SignedFile) -> impl Iterator<Item = &str> {
@@ -218,6 +300,13 @@ impl Entry {
                 };
                 format!("{} {did}", people.short(a))
             }),
+            owner: match &file.care.owner {
+                Some(owner) if *owner != listed.intake.principal.actor => {
+                    Some(format!("Owner: {}", people.short(owner)))
+                }
+                _ => None,
+            },
+            due: due_now(file).map(|at| (When(at), at <= crate::auth::now())),
         }
     }
 }
@@ -247,6 +336,16 @@ pub(crate) struct RegisterTemplate {
     pub carry: String,
     /// The dates in words, and the search without them.
     pub dates: Option<(String, String)>,
+    /// Whose files these are, and the search without that.
+    pub owner: String,
+    pub any_owner: String,
+    /// An administrator is choosing files to hand over, and who could have them.
+    pub choosing: bool,
+    pub heirs: Vec<crate::owners::Heir>,
+    /// The same list, with or without choosing.
+    pub other_way: String,
+    /// How many were just handed over.
+    pub handed: Option<usize>,
     pub total: i64,
     pub entries: Vec<Entry>,
     pub older: Option<Uuid>,
@@ -291,8 +390,13 @@ impl RegisterTemplate {
             || self.key.is_some()
             || self.unstamped
             || self.code.is_some()
+            || !self.owner.is_empty()
             || !self.from.is_empty()
             || !self.to.is_empty()
+    }
+    /// How many of the choices behind **Filter** are in use.
+    fn filters(&self) -> usize {
+        usize::from(self.dates.is_some()) + usize::from(!self.owner.is_empty())
     }
     /// Whether they asked for lines that Brigalow can't look for. The list is empty then, and that mustn't look like good news.
     fn not_looked(&self) -> bool {
@@ -323,6 +427,8 @@ async fn people_and<'a>(
     for file in files {
         actors.extend(intake::involved(&file.listed));
         actors.extend(file.read_since.as_deref());
+        actors.extend(file.care.owner.as_deref());
+        actors.extend(file.care.answer.as_ref().map(|a| a.by.as_str()));
     }
     Ok(People::load(&state.store.tenant(p.org_id), viewer, actors.into_iter()).await?)
 }
@@ -341,10 +447,24 @@ pub async fn page(
     let more = files.len() as i64 > PAGE;
     files.truncate(PAGE as usize);
     let people = people(&state, p, &p.actor, &files).await?;
-    let group = |(choice, name, label): (Read, _, _)| Group {
-        name,
-        label,
-        current: choice == query.read,
+    let asks = tenant.review_period().await?;
+    let asks = asks.is_some_and(|r| r.months.is_some());
+    let choosing = query.choose == "true" && p.allows(Action::ManageIdentity);
+    let heirs = match choosing {
+        true => {
+            let senders = files
+                .iter()
+                .map(|f| f.listed.intake.principal.actor.as_str());
+            let senders: Vec<&str> = senders.collect();
+            crate::owners::heirs(org, &tenant.users().await?, &senders)
+        }
+        false => vec![],
+    };
+    let link = |query: RegisterQuery| {
+        let carry = query.carry();
+        let more = if carry.is_empty() { "" } else { "&" };
+        let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
+        format!("read={}{more}{carry}", read.map_or("all", |r| r.1))
     };
     let looked = tenant.looked_again().await?.at;
     let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
@@ -352,7 +472,19 @@ pub async fn page(
         shell: Shell::load(&state, org, &session, "scripts").await?,
         all: sees_all(p),
         read: read.map_or("all", |r| r.1),
-        groups: Read::EVERY.map(group).into(),
+        groups: query.read.groups(asks),
+        owner: query.owner(),
+        any_owner: link(RegisterQuery {
+            owner: String::new(),
+            ..query.clone()
+        }),
+        other_way: link(RegisterQuery {
+            choose: if choosing { "" } else { "true" }.into(),
+            ..query.clone()
+        }),
+        choosing,
+        heirs,
+        handed: query.handed.parse().ok(),
         key: query.key,
         unstamped: find.unstamped,
         code: same,
@@ -366,7 +498,17 @@ pub async fn page(
             .says()
             .map(|says| (says, query.carry_with(String::new()))),
         total,
-        entries: files.iter().map(|f| Entry::new(f, &people)).collect(),
+        entries: files
+            .iter()
+            .map(|f| {
+                let mut entry = Entry::new(f, &people);
+                // On every row that a build sent, this would only be noise.
+                if choosing && f.care.owner.is_none() {
+                    entry.owner = Some("No owner".into());
+                }
+                entry
+            })
+            .collect(),
         older: files.last().filter(|_| more).map(|f| f.listed.intake.id),
         first_page: query.after.is_none(),
         overdue: match looked {
@@ -449,6 +591,16 @@ pub(crate) struct NumbersTemplate {
     pub longest: Option<String>,
     /// Who decided how many: their name, their address and the number.
     pub deciders: Vec<((String, String), i64)>,
+    /// How owners keep up, if the organisation has them asked.
+    pub care: Option<Care>,
+}
+/// Whether people say in time that signed files are still needed.
+pub(crate) struct Care {
+    /// How many were said to be still needed in the period.
+    pub answered: i64,
+    /// How many are due within two weeks, and how many are overdue. That's now, whatever the period.
+    pub soon: i64,
+    pub overdue: i64,
 }
 /// How long something took, for people. The biggest two units are enough.
 fn lasted(seconds: i64) -> String {
@@ -511,6 +663,7 @@ impl NumbersTemplate {
             half: numbers.half.map(lasted),
             longest: numbers.longest.map(lasted),
             deciders: numbers.deciders.iter().map(who).collect(),
+            care: None,
         }
     }
 }
@@ -532,8 +685,20 @@ pub async fn numbers(
     // As for who approves whom, nobody is "you" here.
     let people = People::load(&tenant, "", actors).await?;
     let shell = Shell::load(&state, org, &session, "scripts").await?;
-    let page = NumbersTemplate::new(shell, &period, &numbers, &people).render();
-    let page = page.map(Html);
+    let mut page = NumbersTemplate::new(shell, &period, &numbers, &people);
+    let answered = tenant.answers(period.from(), period.to()).await?;
+    let asks = tenant.review_period().await?;
+    // What was said before it was turned off still counts.
+    if answered > 0 || asks.is_some_and(|r| r.months.is_some()) {
+        let listed = crate::again::listed(&state, org).await?;
+        let counts = tenant.due_counts(None, &listed).await?;
+        page.care = Some(Care {
+            answered,
+            soon: counts.soon,
+            overdue: counts.overdue,
+        });
+    }
+    let page = page.render().map(Html);
     page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
 /// Who approves whom, for the people who watch over that. It's numbers only: Brigalow can't know what anybody read, and in a
@@ -578,6 +743,10 @@ async fn reader(
     Ok(session)
 }
 const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\",\"Approvers who got or lost the role within a week\",\"Checked by\"";
+/// Who looks after each file, and what they said about it. These come last, so that nothing that reads the older columns by their
+/// place has to change.
+const OWNER_HEADINGS: &str =
+    "\"Owner\",\"Look at it again by (UTC)\",\"Last answer\",\"Answered by\",\"Answered (UTC)\"";
 /// Names for one cell. Excel cuts off what's past 32,767 characters without a word, so a longer list says that it goes on.
 fn everybody(names: Vec<String>) -> String {
     const MOST: usize = 30_000;
@@ -706,7 +875,22 @@ fn row(
         crate::intake::checked_by(intake.checked_by.as_ref()),
     ];
     let build = crate::builds::cells(&intake.principal);
-    let cells = cells.iter().chain(&build).map(|c| cell(c));
+    let usable = !matches!(file.since, Some(Since::Blocked | Since::KeyOff));
+    let current = versions.is_none_or(Versions::current);
+    let answer = file.care.answer.as_ref();
+    let care = [
+        match &file.care.owner {
+            Some(owner) => people.full(owner),
+            None => "No owner".into(),
+        },
+        at(file.care.due.filter(|_| usable && current)),
+        answer
+            .map(|a| format!("Still needed: {}", a.reason))
+            .unwrap_or_default(),
+        answer.map(|a| people.full(&a.by)).unwrap_or_default(),
+        at(answer.map(|a| a.at)),
+    ];
+    let cells = cells.iter().chain(&build).chain(&care).map(|c| cell(c));
     let mut line = cells.collect::<Vec<_>>().join(",");
     line += "\r\n";
     line
@@ -739,7 +923,10 @@ pub async fn export(
         )
         .await?;
     let marking = state.portal.marking;
-    let headings = format!("{HEADINGS},{}\r\n", crate::builds::HEADINGS);
+    let headings = format!(
+        "{HEADINGS},{},{OWNER_HEADINGS}\r\n",
+        crate::builds::HEADINGS
+    );
     let headings = crate::marking::rows(headings, marking, true);
     let first =
         futures_util::stream::once(async { Ok::<_, std::io::Error>(Bytes::from(headings)) });
@@ -817,11 +1004,8 @@ pub async fn export(
 }
 #[cfg(test)]
 pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> RegisterTemplate {
-    let group = |(_, name, label): (Read, _, _)| Group {
-        name,
-        label,
-        current: name == read,
-    };
+    let chosen = Read::EVERY.iter().find(|(_, name, _)| *name == read);
+    let chosen = chosen.map_or(Read::All, |(r, ..)| *r);
     RegisterTemplate {
         shell,
         all: true,
@@ -829,7 +1013,13 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         from: String::new(),
         to: String::new(),
         read,
-        groups: Read::EVERY.map(group).into(),
+        groups: chosen.groups(true),
+        owner: String::new(),
+        any_owner: format!("read={read}"),
+        choosing: false,
+        heirs: vec![],
+        other_way: format!("read={read}&choose=true"),
+        handed: None,
         key: None,
         unstamped: false,
         code: None,
@@ -859,10 +1049,14 @@ mod tests {
             timestamp: Some(Timestamp::No),
             code: Some(code),
             lines: "3, 12-14".into(),
+            owner: " me ".into(),
+            choose: String::new(),
+            handed: "3".into(),
             after: Some(Uuid::from_u128(3)),
             period: serde_json::from_str(r#"{"from":"2026-12-01","to":"2026-12-31"}"#).unwrap(),
         };
-        let rest = format!("q=Sam+%26+co&key={key}&timestamp=no&code={code}&lines=3%2C+12-14");
+        let rest =
+            format!("q=Sam+%26+co&key={key}&timestamp=no&code={code}&lines=3%2C+12-14&owner=me");
         assert_eq!(query.carry_with(String::new()), rest);
         let all = query.carry();
         assert!(all.starts_with("from=2026-12-01&from_at=") && all.ends_with(&rest));

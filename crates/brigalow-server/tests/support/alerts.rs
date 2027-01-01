@@ -93,7 +93,7 @@ impl Outside {
             secret::VaultSecret::new(url.parse().unwrap(), identity, Self::ca().as_ref()).unwrap(),
         )
     }
-    fn mailer(&self, org: Uuid) -> Arc<mail::Mailer> {
+    pub(crate) fn mailer(&self, org: Uuid) -> Arc<mail::Mailer> {
         self.mailer_in(org, None)
     }
     /// Sends from Brigalow's own tenant, or from another one that approved its app.
@@ -127,7 +127,7 @@ impl Outside {
         Arc::new(mail::Mailer::new(&config, "https://brigalow.test/", identity).unwrap())
     }
     /// Who was written to, the subject and the page, oldest first.
-    fn sent(&self) -> Vec<(String, String, String)> {
+    pub(crate) fn sent(&self) -> Vec<(String, String, String)> {
         std::fs::read_to_string(self.dir.path().join("mail.jsonl"))
             .unwrap_or_default()
             .lines()
@@ -1086,7 +1086,7 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
     assert_eq!(fetch(f, author, &download).await.0, 409);
     f.router = old;
 }
-fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {
+pub(crate) fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {
     AppState {
         intake: None,
         portal: Portal {

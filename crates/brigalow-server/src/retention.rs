@@ -16,6 +16,7 @@ use axum::{
 };
 use brigalow_core::rbac::Action;
 use brigalow_store::identity::Credential;
+use brigalow_store::owners::MOST_MONTHS;
 use brigalow_store::retention::{Hold, Retention, Stored, LEAST_DAYS, MOST_DAYS};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -60,6 +61,21 @@ pub(crate) struct RetentionTemplate {
     pub saved: bool,
     pub emails: bool,
     pub holds: Vec<HoldRow>,
+    pub review: Review,
+}
+/// How often owners have to say that their signed files are still needed.
+#[derive(Default)]
+pub(crate) struct Review {
+    /// What's in the box, which may be something that couldn't be saved.
+    pub months: String,
+    /// What's in use.
+    pub chosen: Option<i32>,
+    pub changed: Option<(String, When)>,
+    pub error: Option<String>,
+    pub saved: bool,
+    /// How many files are due soon, and how many are overdue.
+    pub soon: i64,
+    pub overdue: i64,
 }
 pub(crate) struct HoldRow {
     pub file: Uuid,
@@ -204,12 +220,15 @@ pub(crate) fn view(
         saved: false,
         emails: false,
         holds: vec![],
+        review: Review::default(),
     }
 }
 #[derive(Default, Deserialize)]
 pub struct PageQuery {
     #[serde(default)]
     saved: bool,
+    #[serde(default)]
+    review: bool,
 }
 async fn load(state: &AppState, org: Uuid, session: &Credential) -> Result<RetentionTemplate> {
     let p = &session.principal;
@@ -235,6 +254,20 @@ async fn load(state: &AppState, org: Uuid, session: &Credential) -> Result<Reten
         let people = crate::people::People::load(&tenant, &p.actor, actors).await?;
         page.changed = Some((people.mention(&r.changed_by), When(r.changed_at)));
     }
+    if let Some(r) = tenant.review_period().await? {
+        let actors = std::iter::once(r.changed_by.as_str());
+        let people = crate::people::People::load(&tenant, &p.actor, actors).await?;
+        let listed = crate::again::listed(state, org).await?;
+        let counts = tenant.due_counts(None, &listed).await?;
+        page.review = Review {
+            months: r.months.map(|m| m.to_string()).unwrap_or_default(),
+            chosen: r.months,
+            changed: Some((people.mention(&r.changed_by), When(r.changed_at))),
+            soon: counts.soon,
+            overdue: counts.overdue,
+            ..Default::default()
+        };
+    }
     Ok(page)
 }
 fn html(page: &RetentionTemplate) -> Result<Html<String>> {
@@ -251,6 +284,7 @@ pub async fn page(
     let session = web::session(&state, &headers, org).await?;
     let mut page = load(&state, org, &session).await?;
     page.saved = query.saved;
+    page.review.saved = query.review;
     html(&page)
 }
 #[derive(Deserialize)]
@@ -311,10 +345,68 @@ pub async fn change(
         .await?;
     Ok(Redirect::to(&format!("/orgs/{org}/retention?saved=true")).into_response())
 }
+#[derive(Deserialize)]
+pub struct ReviewForm {
+    csrf: String,
+    #[serde(default)]
+    months: String,
+}
+/// An empty box asks nobody.
+fn months(typed: &str) -> std::result::Result<Option<i32>, ()> {
+    match typed.trim() {
+        "" => Ok(None),
+        typed if typed.bytes().all(|b| b.is_ascii_digit()) => match typed.parse() {
+            Ok(m) if (1..=MOST_MONTHS).contains(&m) => Ok(Some(m)),
+            _ => Err(()),
+        },
+        _ => Err(()),
+    }
+}
+/// How often owners are asked. Unlike deleting, this takes nothing away and can be changed back at any time. So it starts straight
+/// away, and doesn't need a second person or a fresh sign-in.
+pub async fn review(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+    Form(form): Form<ReviewForm>,
+) -> Result<Response> {
+    web::check_origin(&state, &headers)?;
+    let session = web::session(&state, &headers, org).await?;
+    web::csrf(&session, Some(&form.csrf))?;
+    if !session.principal.allows(Action::ManageIdentity) || state.intake.is_none() {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    let Ok(chosen) = months(&form.months) else {
+        let mut page = load(&state, org, &session).await?;
+        page.review.error = Some(format!(
+            "Months must be a whole number from 1 to {MOST_MONTHS}, or empty to ask nobody."
+        ));
+        page.review.months = form.months.chars().take(20).collect();
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(&page)?).into_response());
+    };
+    let tenant = state.store.tenant(org);
+    tenant
+        .set_review_period(&session.principal.actor, chosen)
+        .await?;
+    // It's saved. If this part fails, it's tried again within the hour.
+    if let Err(why) = crate::owners::refresh(&state, org).await {
+        tracing::warn!(%why, "couldn't work out which signed files are due after a change; will retry");
+    }
+    Ok(Redirect::to(&format!("/orgs/{org}/retention?review=true#review")).into_response())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn at_own_03_only_whole_months_are_accepted() {
+        assert_eq!(months(" "), Ok(None));
+        assert_eq!(months(" 12 "), Ok(Some(12)));
+        assert_eq!((months("1"), months("36")), (Ok(Some(1)), Ok(Some(36))));
+        for wrong in ["0", "37", "-1", "+6", "1.5", "6 months", "99999999999"] {
+            assert_eq!(months(wrong), Err(()), "{wrong}");
+        }
+    }
     #[test]
     fn at_ret_01_only_sensible_periods_are_accepted() {
         assert_eq!(days(""), Ok(None));

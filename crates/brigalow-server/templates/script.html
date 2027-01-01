@@ -35,7 +35,12 @@
 <dl class="details"><dt>It was called</dt><dd>{{ s.name }}</dd><dt>Stopped</dt><dd>{{ s.when() }}</dd><dt>Reason</dt><dd><blockquote class="quote">{{ s.why }}</blockquote></dd></dl>
 </section>
 {% endif %}
-{% if let Some((other, at, late)) = &replaced_by %}
+{% if let Some(c) = &care %}{% if c.ask %}<section class="panel" data-tone="warn" aria-labelledby="needed-heading"><div class="panel-header"><h2 id="needed-heading">Is this {{ noun }} still needed?</h2><p>You look after it.{% if let Some((at, late)) = &c.due %} {% if *late %}Your answer was due {{ at }}.{% else %}Please answer by {{ at }}.{% endif %}{% endif %} Nothing happens to it by itself, whatever the date.{% if c.more > 0 %} <a href="/orgs/{{ shell.org }}/signed?read=due&owner=me">You have {% if c.more == 1 %}1 more{% else %}{{ c.more }} more{% endif %} to answer for</a>.{% endif %}</p></div>
+<form class="panel-body form" method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/needed"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<div data-slot="field"><label data-slot="field-label" for="needed-reason">Who uses it, and what for?</label><textarea data-slot="textarea" id="needed-reason" name="reason" rows="2" required maxlength="500" aria-describedby="needed-hint"></textarea><p data-slot="field-description" id="needed-hint">A few words are enough. This goes in the audit log with your name.</p></div>
+<div class="actions"><button data-slot="button" type="submit">Still needed</button>{% if self.stops() %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop it</button><p class="hint">Stopping it can’t be undone. Nobody can download it after that, and copies already on computers still run.</p>{% else %}<p class="hint">If nobody needs it, ask an administrator to stop it.</p>{% endif %}</div>
+</form></section>
+{% endif %}{% endif %}{% if let Some((other, at, late)) = &replaced_by %}
 <section class="panel" data-tone="warn" aria-labelledby="replaced-heading">
 <div class="panel-header panel-header-row"><div><h2 id="replaced-heading">A newer file with this name has been signed</h2><p>It was signed {{ at }}. {% if *late %}This one was signed after that, but it was uploaded first. {% endif %}If it replaced this one, use that. Windows still runs copies of this one, because its signature is still good.</p></div><a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ other }}">See the newer file</a></div>
 </section>
@@ -155,6 +160,11 @@
 {% let pages_label = "Lines, below the source" %}{% include "_pages.html" %}
 </section>
 {% endif %}
+{% if let Some(c) = &care %}<section class="panel" aria-labelledby="owner-heading"><div class="panel-header"><h2 id="owner-heading">Who looks after it</h2>{% if c.gone %}<p>They can’t any more: they’re blocked, or their role doesn’t let them.{% if !c.heirs.is_empty() %} Hand it to somebody else.{% else %} Ask an administrator to hand it to somebody else.{% endif %}</p>{% else if c.owner.is_none() %}<p>A build or an API token sent it, so there’s no person to ask about it.{% if c.heirs.is_empty() %} An administrator can choose someone.{% endif %}</p>{% endif %}</div>
+<dl class="details"><dt>Owner</dt><dd>{% if let Some(owner) = &c.owner %}{{ owner }}{% else %}No owner{% endif %}</dd>{% if let Some((at, late)) = &c.due %}<dt>Look at it again by</dt><dd>{{ at }}{% if *late %} <span class="badge" data-tone="warn">Overdue</span>{% endif %}</dd>{% endif %}{% if let Some((by, at, why)) = &c.answer %}<dt>Last said to be still needed</dt><dd>{{ at }}, by {{ by }}<blockquote class="quote">{{ why }}</blockquote></dd>{% endif %}</dl>
+{% if !c.heirs.is_empty() %}<details class="panel-body disclosure"><summary>Hand it to somebody else</summary>
+<form class="form" method="post" action="/orgs/{{ shell.org }}/signed/hand-over"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="page" value="file"><input type="hidden" name="file" value="{{ id }}">{% let heirs = &c.heirs %}{% include "_heirs.html" %}</form></details>{% endif %}
+</section>{% endif %}
 {% if can_stop || can_hold || downloads || same_code %}<div class="actions">{% if same_code && !now_blocked() %}<a data-slot="button" href="/orgs/{{ shell.org }}/signed?code={{ id }}">Find files with this code</a>{% endif %}{% if downloads %}<a data-slot="button" href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">See who downloaded it</a>{% endif %}{% if can_stop %}<button data-slot="button" data-variant="destructive" type="button" popovertarget="stop-it">Stop this file</button>{% endif %}{% if can_hold %}<button data-slot="button" type="button" popovertarget="hold">{% if self.on_hold() %}End the hold{% else %}Put on hold{% endif %}</button>{% endif %}</div>{% endif %}
 {% if can_stop %}<div class="dialog" id="stop-it" popover role="dialog" aria-labelledby="stop-it-heading">
 <form class="form" method="post" action="/orgs/{{ shell.org }}/scripts/{{ id }}/stop"><input type="hidden" name="csrf" value="{{ shell.csrf }}">

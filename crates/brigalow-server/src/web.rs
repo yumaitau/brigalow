@@ -1380,6 +1380,10 @@ pub(crate) struct HomeTemplate {
     pub ending_tokens: usize,
     /// How far apart the server's clock and the database's are, if one must be wrong.
     pub clocks_apart: Option<String>,
+    /// Signed files that this person has to say something about.
+    pub own_due: brigalow_store::owners::Counts,
+    /// Everybody's that are overdue, for administrators and auditors.
+    pub overdue: i64,
 }
 pub async fn home(
     State(state): State<AppState>,
@@ -1438,8 +1442,22 @@ pub async fn home(
     // Turning it off isn't a fault.
     let intake = state.intake.as_ref();
     daily.windows_down &= intake.is_some_and(|s| s.scanner.has_windows());
+    let asks = match shell.scripts {
+        true => tenant.review_period().await?,
+        false => None,
+    };
+    let (mut own_due, mut overdue) = Default::default();
+    if asks.is_some_and(|r| r.months.is_some()) {
+        let listed = crate::again::listed(&state, org).await?;
+        own_due = tenant.due_counts(Some(&p.actor), &listed).await?;
+        if shell.can_audit {
+            overdue = tenant.due_counts(None, &listed).await?.overdue;
+        }
+    }
     Ok(Html(
         HomeTemplate {
+            own_due,
+            overdue,
             shell,
             request_id: Uuid::new_v4(),
             can_manage,

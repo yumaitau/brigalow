@@ -256,8 +256,10 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
     assert_eq!(tenant.delete_expired_files().await.unwrap(), 0);
     assert_eq!(tenant.stored().await.unwrap().deleted, 2);
     let gone: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM brigalow.script_intakes WHERE content IS NULL ORDER BY id",
+        "SELECT id FROM brigalow.script_intakes WHERE org_id=$1 AND content IS NULL ORDER BY id",
     )
+    // Other tests share the database.
+    .bind(org)
     .fetch_all(&f.admin)
     .await
     .unwrap();

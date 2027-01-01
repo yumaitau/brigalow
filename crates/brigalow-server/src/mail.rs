@@ -333,7 +333,7 @@ pub(crate) struct MailTemplate {
     pub support: Option<Arc<Support>>,
     pub logo: &'static str,
 }
-fn principal(org: Uuid, user: &User) -> Principal {
+pub(crate) fn principal(org: Uuid, user: &User) -> Principal {
     Principal {
         org_id: org,
         actor: user.actor.clone(),
@@ -366,6 +366,23 @@ fn due_before(hours: &[u32], left: i64, allowed: i64) -> Option<u32> {
             left <= h && allowed > h + HOUR
         })
         .min()
+}
+/// Who looks after each of these files, leaving out anyone who can't open it. They don't hear about it.
+async fn who_owns<'a>(
+    tenant: &Tenant,
+    people: &'a [(&'a User, Principal)],
+    files: &[Uuid],
+) -> Result<BTreeMap<Uuid, &'a str>, brigalow_store::Error> {
+    let mut out = BTreeMap::new();
+    for (file, (owner, sent)) in tenant.owners(files).await? {
+        let owner = people
+            .iter()
+            .find(|(u, _)| Some(&u.actor) == owner.as_ref());
+        if let Some((user, _)) = owner.filter(|(_, p)| crate::owners::may_open(p, &sent)) {
+            out.insert(file, user.actor.as_str());
+        }
+    }
+    Ok(out)
 }
 /// When a certificate stops working, as Unix seconds.
 fn expires(der: &[u8]) -> Option<i64> {
@@ -691,13 +708,20 @@ impl Mailer {
         let had = tenant
             .held_by(&new.iter().map(|l| l.intake).collect::<Vec<_>>())
             .await?;
+        let about: Vec<Uuid> = new.iter().map(|l| l.intake).collect();
+        let owners = who_owns(tenant, &people, &about).await?;
         for late in new {
             let id = late.intake.to_string();
             let details = json!({"script":late.script,"feed":late.found.feed,"found":late.found.found,"holder":true});
             for (user, _) in &people {
                 let theirs = had.contains(&(late.intake, user.actor.clone()));
-                if theirs && !admins.contains(&user.actor.as_str()) {
+                let owns = owners.get(&late.intake) == Some(&user.actor.as_str());
+                if (theirs || owns) && !admins.contains(&user.actor.as_str()) {
                     let reason = format!("{}:{}", which(late), user.actor);
+                    let mut details = details.clone();
+                    if !theirs {
+                        details["owner"] = true.into();
+                    }
                     tenant
                         .queue_mail(&reason, &user.actor, "threat", &id, &details)
                         .await?;
@@ -720,6 +744,8 @@ impl Mailer {
         }
         self.tell_its_over(state, tenant, &threats, &lates).await?;
         let blocked = tenant.found_later(Which::Blocked).await?;
+        let about: Vec<Uuid> = blocked.iter().map(|f| f.intake).collect();
+        let keep = who_owns(tenant, &people, &about).await?;
         let mut told: Vec<(&brigalow_store::again::LaterFile, Vec<&str>)> = vec![];
         for file in &blocked {
             let mut to = admins.clone();
@@ -750,6 +776,16 @@ impl Mailer {
             .filter(|(f, to)| to.iter().any(|to| !known.contains(&reason(f, to))));
         let new: Vec<Uuid> = new.map(|(f, _)| f.intake).collect();
         let had = tenant.downloaded_by(&new).await?;
+        for (file, to) in &told {
+            // Before the ones who only downloaded it: that it's theirs to look after says more.
+            if let Some(owner) = keep.get(&file.intake).filter(|o| !to.contains(o)) {
+                let id = file.intake.to_string();
+                let details = json!({ "owner": true });
+                tenant
+                    .queue_mail(&reason(file, owner), owner, "blocked", &id, &details)
+                    .await?;
+            }
+        }
         for (file, to) in &told {
             let id = file.intake.to_string();
             for (user, _) in &people {
@@ -791,7 +827,21 @@ impl Mailer {
                         .await?;
                 }
             }
+            // Whoever reviews has had it above, and nobody gets the same one twice. Only news: an upgrade, or setting email up,
+            // doesn't bring back what was found long ago.
+            let about = unread.iter().filter(|_| newest > now - 24 * HOUR);
+            let about: Vec<Uuid> = about.map(|f| f.intake).collect();
+            let theirs = who_owns(tenant, &people, &about).await?;
+            let of: BTreeSet<&str> = theirs.into_values().collect();
+            let details = json!({ "owner": true });
+            for owner in of {
+                let reason = format!("unread:{day}:{owner}");
+                tenant
+                    .queue_mail(&reason, owner, "unread", "signed", &details)
+                    .await?;
+            }
         }
+        self.ask_owners(state, tenant, &users, &admins).await?;
         for user in &users {
             if !user.access.blocked && user.roles().is_empty() && user.seen_at + 24 * HOUR > now {
                 alerts.push((
@@ -842,6 +892,49 @@ impl Mailer {
         }
         Ok(())
     }
+    /// Asks each owner once about the files that are due together: two weeks before, and when they're due. If nobody can answer for
+    /// them, the administrators hear instead, so that they can choose somebody.
+    async fn ask_owners(
+        &self,
+        state: &AppState,
+        tenant: &Tenant,
+        users: &[User],
+        admins: &[&str],
+    ) -> Result<(), brigalow_store::Error> {
+        let asks = tenant.review_period().await?;
+        if asks.is_none_or(|r| r.months.is_none()) {
+            return Ok(());
+        }
+        let listed = crate::again::listed(state, self.org).await?;
+        let keepers = crate::owners::keepers(self.org, users);
+        let mut queue = vec![];
+        for one in tenant.due_together(&keepers, &listed).await? {
+            let kind = match one.overdue {
+                true => "needed-now",
+                false => "needed-soon",
+            };
+            let to = match &one.owner {
+                Some(owner) => vec![owner.as_str()],
+                None => admins.to_vec(),
+            };
+            let nobody = if one.owner.is_none() { "nobody:" } else { "" };
+            for to in to {
+                let reason = format!("{kind}:{}:{nobody}{to}", one.due);
+                let details = json!({ "due": one.due, "nobody": one.owner.is_none() });
+                queue.push((reason, kind, to.to_string(), details));
+            }
+        }
+        let reasons: Vec<String> = queue.iter().map(|q| q.0.clone()).collect();
+        let known = tenant.mail_known(&reasons).await?;
+        for (reason, kind, to, details) in queue {
+            if !known.contains(&reason) {
+                tenant
+                    .queue_mail(&reason, &to, kind, "signed", &details)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
     /// Whoever was asked not to run a file, because it was on a threat list, hears when they can use it again.
     async fn tell_its_over(
         &self,
@@ -885,6 +978,11 @@ impl Mailer {
         let local = tenant.local_time(&self.zone, at).await;
         local.unwrap_or_else(|_| plain(at))
     }
+    /// Only the day. Files are due when one ends in UTC, so it's the day that last moment falls on here.
+    async fn day(&self, tenant: &Tenant, due: i64) -> String {
+        let time = self.time(tenant, due - 1).await;
+        time.split(',').next().unwrap_or_default().to_string()
+    }
     fn page(&self, path: &str) -> String {
         let page = format!("{}/orgs/{}/{path}", self.site, self.org);
         page.trim_end_matches('/').into()
@@ -919,6 +1017,20 @@ impl Mailer {
                 let users = tenant.users().await?;
                 let user = users.iter().find(|u| u.actor == mail.subject);
                 admin && user.is_some_and(|u| !u.access.blocked && u.roles().is_empty())
+            }
+            "threat" | "blocked" if mail.details["owner"] == true => {
+                let file: Uuid = mail.subject.parse().unwrap_or_default();
+                let owner = tenant.owners(&[file]).await?.remove(&file);
+                let theirs = owner.is_some_and(|(owner, sent)| {
+                    owner.as_ref() == Some(&person.actor) && crate::owners::may_open(person, &sent)
+                });
+                let feeds = crate::threats::of(&state.portal.threats, self.org);
+                theirs
+                    && (mail.kind == "blocked"
+                        || crate::threats::late(&feeds, tenant, Some(file))
+                            .await?
+                            .iter()
+                            .any(|l| mail.details["feed"] == l.found.feed))
             }
             "threat" => {
                 let feeds = crate::threats::of(&state.portal.threats, self.org);
@@ -981,6 +1093,8 @@ impl Mailer {
                     f.uploader == person.actor || f.owner.as_ref() == Some(&person.actor)
                 })
             }
+            // The message itself counts what's still theirs.
+            "unread" if mail.details["owner"] == true => true,
             "unread" if !admin => {
                 let unread = tenant.found_later(Which::Unread).await?;
                 let projects = unread.iter().map(|f| f.project);
@@ -1325,7 +1439,7 @@ impl Mailer {
                 if mail.details["holder"] == true {
                     vec![
                         ("Now on", format!("the {} threat list", text("feed"))),
-                        ("Why you\u{2019}re told", "You uploaded or downloaded it.".into()),
+                        ("Why you\u{2019}re told", if mail.details["owner"] == true { "You look after it." } else { "You uploaded or downloaded it." }.into()),
                         (
                             "What to do",
                             "Don\u{2019}t run it for now, and don\u{2019}t delete it. If it has run lately, tell your security team where. A list can be wrong, and Brigalow\u{2019}s administrators have been told. If it turns out to be fine, you get another email.".into(),
@@ -1392,8 +1506,30 @@ impl Mailer {
                 if mail.details["downloaded"] == true {
                     why.push(("Why you\u{2019}re told", "You downloaded it. If you gave it to someone, tell them too.".into()));
                 }
+                if mail.details["owner"] == true {
+                    why.push(("Why you\u{2019}re told", "You look after it. If other people use it, tell them too.".into()));
+                }
                 why.push(("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into()));
                 item(file.name, &format!("scripts/{}", mail.subject), why)
+            }
+            "unread" if mail.details["owner"] == true => {
+                let unread = tenant.found_later(Which::Unread).await?;
+                let ids: Vec<Uuid> = unread.iter().map(|f| f.intake).collect();
+                let owners = tenant.owners(&ids).await?;
+                let theirs = owners.into_values().filter(|(owner, sent)| {
+                    owner.as_ref() == Some(&person.actor) && crate::owners::may_open(person, sent)
+                });
+                let title = match theirs.count() {
+                    0 => return Ok(None),
+                    1 => "1 signed file you look after needs a reviewer".to_string(),
+                    n => format!("{n} signed files you look after need a reviewer"),
+                };
+                item(
+                    title,
+                    "signed?read=review&owner=me",
+                    vec![("Why", "Brigalow signed it without a person reading it. The rules have changed since.".into()),
+                         ("What to do", "Ask a reviewer who didn\u{2019}t upload it to read it. Reviewers have been told too.".into())],
+                )
             }
             "unread" => {
                 let unread = tenant.found_later(Which::Unread).await?;
@@ -1413,6 +1549,66 @@ impl Mailer {
                     "signed?read=review",
                     vec![("Why", "Brigalow signed them without a person reading them. The rules have changed since.".into()),
                          ("What to do", what.into())],
+                )
+            }
+            "owner" => {
+                let handover = mail.subject.parse().unwrap_or_default();
+                let Some(given) = tenant.handed(handover, &person.actor).await? else {
+                    return Ok(None);
+                };
+                let title = match given.files {
+                    1 => given.name,
+                    n => format!("{n} signed files"),
+                };
+                let mut lines = vec![("Handed over by", name(&text("by")))];
+                if let Some(from) = mail.details["from"].as_str() {
+                    lines.push(("Until now, looked after by", name(from)));
+                }
+                lines.push(("What it means", "You hear if one is stopped or needs a look. You may be asked whether it\u{2019}s still needed. You don\u{2019}t have to send anything again.".into()));
+                lines.push(("What to do", "Look through them. If one isn\u{2019}t yours to look after, ask an administrator to hand it to somebody else.".into()));
+                item(title, "signed?owner=me", lines)
+            }
+            "needed-soon" | "needed-now" => {
+                let nobody = mail.details["nobody"] == true;
+                if nobody && !person.allows(Action::ManageIdentity) {
+                    return Ok(None);
+                }
+                let keepers = crate::owners::keepers(self.org, &tenant.users().await?);
+                let listed = crate::again::listed(state, self.org).await?;
+                let one = brigalow_store::owners::Together {
+                    owner: (!nobody).then(|| person.actor.clone()),
+                    due: mail.details["due"].as_i64().unwrap_or_default(),
+                    overdue: mail.kind == "needed-now",
+                };
+                // Some may have been answered, stopped or handed over since.
+                let names = tenant.due_names(&one, &keepers, &listed).await?;
+                if names.is_empty() {
+                    return Ok(None);
+                }
+                let files = match names.len() {
+                    1 => "1 signed file".to_string(),
+                    n => format!("{n} signed files"),
+                };
+                let day = self.day(tenant, one.due).await;
+                let title = match one.overdue {
+                    true => format!("{files}, due {day}"),
+                    false => format!("{files}, due by {day}"),
+                };
+                const SHOWN: usize = 5;
+                let mut which = names[..names.len().min(SHOWN)].join(", ");
+                if names.len() > SHOWN {
+                    which += &format!(" and {} more", names.len() - SHOWN);
+                }
+                let what = match nobody {
+                    true => "Nobody can answer for them: a build sent them, or their owner has left or changed jobs. Choose somebody: open the list, then choose Hand files over.",
+                    false => "Open each one, and say whether it\u{2019}s still needed. If it isn\u{2019}t, stop it. Nothing is stopped by itself.",
+                };
+                let read = if one.overdue { "overdue" } else { "due" };
+                let owner = if nobody { "none" } else { "me" };
+                item(
+                    title,
+                    &format!("signed?read={read}&owner={owner}"),
+                    vec![("Which", which), ("What to do", what.into())],
                 )
             }
             "retention" => {
@@ -1575,6 +1771,7 @@ impl Mailer {
                         "blocked" | "threat" => "signed?read=blocked",
                         "withdrawn" => "threats",
                         "threat-over" => "signed",
+                        "owner" | "needed-soon" | "needed-now" => "signed?owner=me",
                         "outcome" => "scripts?show=all",
                         "folder" | "folder-done" => "folders",
                         "access" | "power" | "token" | "token-new" => "users",
@@ -1694,7 +1891,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 26] = [
+const KINDS: [(&str, &str, &str); 29] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1726,6 +1923,17 @@ const KINDS: [(&str, &str, &str); 26] = [
         "Open the list",
     ),
     ("remind", "Still waiting for you", "Read and decide"),
+    (
+        "needed-now",
+        "Say now whether these are still needed",
+        "Open the list",
+    ),
+    (
+        "needed-soon",
+        "Are these signed files still needed?",
+        "Open the list",
+    ),
+    ("owner", "Signed files you look after now", "See your files"),
     ("folder", "Folders that need your review", "Open the folder"),
     ("nobody", "Nobody can approve this", "Open the request"),
     ("outcome", "Your upload", "See the details"),

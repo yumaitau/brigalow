@@ -2410,6 +2410,11 @@ body:has(.gate) {
     clip-path: inset(50%);
   }
 
+  /* The box to tick stays beside the name. */
+  .table td:first-child:has(> .tick) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
   .source {
     padding-inline: 2.75rem var(--s12);
   }
@@ -2514,5 +2519,25 @@ body:has([data-marking="protected"]) { page: protected; }
   .badge:is([data-tone="warn"], [data-tone="bad"], [data-tone="new"]),
   .panel[data-tone] {
     border: 1px solid CanvasText;
+  }
+}
+
+/* A box to tick at the start of a row. It stays above the link that covers the row, and it's big enough for a finger. */
+.tick {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-end: var(--s8);
+  vertical-align: top;
+}
+
+@media (min-width: 48.01rem) {
+  .tick + .note {
+    display: inline-grid;
+    max-width: calc(100% - 40px);
   }
 }

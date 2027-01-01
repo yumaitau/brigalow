@@ -1,0 +1,2 @@
+<div data-slot="field"><label data-slot="field-label" for="to">New owner</label><select data-slot="input" id="to" name="to" required aria-describedby="to-hint"><option value="">Choose someone</option>{% for h in heirs %}<option value="{{ h.key }}">{{ h.label }}</option>{% endfor %}</select><p data-slot="field-description" id="to-hint">Only people who can open the files. Who uploaded and who approved them stays as it is.</p></div>
+<div class="actions"><button data-slot="button" type="submit">Hand over</button></div>

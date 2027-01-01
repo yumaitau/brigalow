@@ -600,6 +600,17 @@ fn retention(starts: Option<i64>) -> crate::retention::RetentionTemplate {
     page.emails = true;
     page
 }
+/// Who an administrator can hand files to.
+fn heirs() -> Vec<crate::owners::Heir> {
+    let heir = |name: &str, login: &str| crate::owners::Heir {
+        key: crate::auth::hash(login),
+        label: format!("{name} ({login}@example.gov.au)"),
+    };
+    vec![
+        heir("Alex Chen", "alex.chen"),
+        heir("Jo Nguyen", "jo.nguyen"),
+    ]
+}
 fn email(problem: Option<&str>) -> EmailTemplate {
     EmailTemplate {
         shell: Shell {
@@ -1332,6 +1343,48 @@ fn a_reviewer_can_go_on_to_the_next_file_once_this_one_is_signed() {
     let html = page.render().unwrap();
     assert!(html.contains("7 more waiting for you") && html.contains("Download signed script"));
 }
+/// Who looks after a signed file, when nobody is asked about it.
+fn owner() -> crate::owners::View {
+    crate::owners::View {
+        owner: Some("Lee Park (lee.park@example.gov.au)".into()),
+        gone: false,
+        due: None,
+        ask: false,
+        more: 0,
+        answer: None,
+        heirs: vec![],
+    }
+}
+/// Its owner is asked whether it's still needed.
+fn asked(can_stop: bool) -> PageTemplate {
+    let mut page = script(Sample::Signed, "sam");
+    page.can_stop = can_stop;
+    page.care = Some(Box::new(crate::owners::View {
+        owner: Some("You".into()),
+        due: Some((When(NOW + 600_000), false)),
+        ask: true,
+        more: 3,
+        ..owner()
+    }));
+    page
+}
+#[test]
+fn at_own_07_an_owner_sees_what_stopping_a_file_does_before_they_choose() {
+    let can = asked(true).render().unwrap();
+    assert!(can.contains("popovertarget=\"stop-it\"") && can.contains("id=\"stop-it\""));
+    for said in [
+        "Nothing happens to it by itself",
+        "Stopping it can\u{2019}t be undone",
+        "copies already on computers still run",
+        "3 more",
+    ] {
+        assert!(can.contains(said), "{said}");
+    }
+    // Each file needs its own answer, with a reason.
+    assert!(can.contains("name=\"reason\" rows=\"2\" required"));
+    let cant = asked(false).render().unwrap();
+    assert!(cant.contains("ask an administrator to stop it") && !cant.contains("stop-it"));
+}
 /// Signed, and then a newer one with the same name was.
 fn replaced() -> PageTemplate {
     let mut page = script(Sample::Signed, "alex");
@@ -1956,6 +2009,8 @@ fn overview(viewer: &str) -> HomeTemplate {
         old_list: None,
         ending_tokens: 0,
         clocks_apart: None,
+        own_due: Default::default(),
+        overdue: 0,
     }
 }
 /// What people who look after keys see when a key that uploads need doesn't sign.
@@ -2269,6 +2324,8 @@ fn pages() -> Vec<(&'static str, String)> {
                 deleted: false,
                 since: None,
                 later: None,
+                owner: None,
+                due: None,
             };
             let entries = vec![
                 entry(1, "Get-LargeFiles.ps1", None, "Sam Riley"),
@@ -2311,6 +2368,72 @@ fn pages() -> Vec<(&'static str, String)> {
             };
             render(crate::register::sample(shell, entries, "all").render())
         }),
+        ("signed-hand-over", {
+            let entry = |n: u128, name: &str, who: &str| crate::register::Entry {
+                id: Uuid::from_u128(n),
+                name: name.into(),
+                path: None,
+                source: None,
+                signed: Some(When(NOW - 31_000_000 - 90_000 * n as i64)),
+                approved_by: None,
+                who: who.into(),
+                build: None,
+                reference: None,
+                deleted: false,
+                since: None,
+                later: None,
+                owner: None,
+                due: None,
+            };
+            let entries = vec![
+                entry(1, "Get-LargeFiles.ps1", "Sam Riley"),
+                crate::register::Entry {
+                    owner: Some("Owner: Alex Chen".into()),
+                    due: Some((When(NOW + 600_000), false)),
+                    ..entry(2, "Restart-PrintSpooler.ps1", "Sam Riley")
+                },
+                crate::register::Entry {
+                    owner: Some("No owner".into()),
+                    due: Some((When(NOW - 600_000), true)),
+                    build: crate::builds::in_brief(&pipeline(GITHUB)),
+                    ..entry(3, "Set-Proxy.ps1", "example-org/tools on GitHub")
+                },
+            ];
+            let mut page = crate::register::sample(administrator("scripts"), entries, "all");
+            (page.choosing, page.heirs) = (true, heirs());
+            page.carry = "choose=true".into();
+            (page.total, page.older) = (3, None);
+            let html = render(page.render());
+            assert!(html.contains("name=\"file\"") && html.contains("Overdue") && html.contains("Stop choosing"));
+            html
+        }),
+        ("signed-overdue", {
+            let entry = |n: u128, name: &str| crate::register::Entry {
+                id: Uuid::from_u128(n),
+                name: name.into(),
+                path: None,
+                source: None,
+                signed: Some(When(NOW - 32_000_000)),
+                approved_by: Some("Alex Chen".into()),
+                who: "You".into(),
+                build: None,
+                reference: None,
+                deleted: n == 2,
+                since: None,
+                later: None,
+                owner: None,
+                due: Some((When(NOW - 86_400 * n as i64), true)),
+            };
+            let entries = vec![entry(1, "Get-LargeFiles.ps1"), entry(2, "Get-Status.ps1")];
+            let mut page = crate::register::sample(developer("scripts"), entries, "overdue");
+            (page.all, page.total, page.older) = (false, 2, None);
+            page.owner = "me".into();
+            page.carry = "owner=me".into();
+            let html = render(page.render());
+            assert!(html.contains("say whether it\u{2019}s still needed"));
+            assert!(html.contains("Nothing is stopped by itself."));
+            html
+        }),
         ("signed-same-code", {
             let entry = |n: u128, name: &str, who: &str, stopped: bool| crate::register::Entry {
                 id: Uuid::from_u128(n),
@@ -2325,6 +2448,8 @@ fn pages() -> Vec<(&'static str, String)> {
                 deleted: false,
                 since: stopped.then_some(crate::intake::NOW_BLOCKED),
                 later: None,
+                owner: None,
+                due: None,
             };
             let entries = vec![
                 entry(1, "Clear-OldLogs.ps1", "Jo Nguyen", false),
@@ -2357,6 +2482,8 @@ fn pages() -> Vec<(&'static str, String)> {
                 deleted: false,
                 since: None,
                 later: None,
+                owner: None,
+                due: None,
             };
             let entries = vec![
                 entry(1, "Clear-OldLogs.ps1", "Jo Nguyen"),
@@ -2403,6 +2530,8 @@ fn pages() -> Vec<(&'static str, String)> {
                 deleted: false,
                 since: Some(crate::intake::NOW_BLOCKED),
                 later: None,
+                owner: None,
+                due: None,
             };
             let entries = vec![entry(1, "Restart-IIS.ps1", Some("Jo Nguyen")), entry(2, "ToolSetup.exe", Some("Alex Chen"))];
             let mut page = crate::register::sample(administrator("scripts"), entries, "blocked");
@@ -2711,6 +2840,28 @@ fn pages() -> Vec<(&'static str, String)> {
         })),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),
+        ("script-still-needed", render(asked(true).render())),
+        ("script-no-owner", {
+            let mut page = script(Sample::Signed, "alex");
+            page.shell = administrator("scripts");
+            page.care = Some(Box::new(crate::owners::View { owner: None, heirs: heirs(), ..owner() }));
+            let html = render(page.render());
+            assert!(html.contains("No owner") && html.contains("Hand it to somebody else"));
+            html
+        }),
+        ("script-owner-gone", {
+            let mut page = script(Sample::Signed, "alex");
+            page.care = Some(Box::new(crate::owners::View {
+                gone: true,
+                due: Some((When(NOW - 600_000), true)),
+                answer: Some(("Lee Park (lee.park@example.gov.au)".into(), When(NOW - 32_000_000), "The print team runs it each Monday".into())),
+                ..owner()
+            }));
+            let html = render(page.render());
+            assert!(html.contains("They can\u{2019}t any more") && html.contains("Overdue"));
+            assert!(!html.contains("Still needed</button>"));
+            html
+        }),
         ("script-signed", {
             let mut page = script(Sample::Signed, "sam");
             page.outcome.works_until(None, NOW);
@@ -3051,6 +3202,14 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("user-owns", {
+            let user = user("Lee Park", &[Role::Submitter], &[], true);
+            let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider(), Takes::default());
+            (page.owns, page.heirs) = (14, heirs());
+            let html = render(page.render());
+            assert!(html.contains("Lee Park looks after 14 signed files") && html.contains("Hand them to somebody else"));
+            html
+        }),
         ("user-tokens", {
             let user = user("Jo Nguyen", &[Role::Submitter], &[Role::OrgAdmin], false);
             let mut page = users::view(administrator("users"), &user, false, Some("you".into()), &provider(), Takes::default());
@@ -3235,6 +3394,34 @@ fn pages() -> Vec<(&'static str, String)> {
             page.shell.can_manage_users = false;
             page.shell.role = "Auditor".into();
             render(page.render())
+        }),
+        ("retention-review", {
+            let mut page = retention(None);
+            page.review = crate::retention::Review {
+                months: "12".into(),
+                chosen: Some(12),
+                changed: Some(("Priya Shah".into(), When(NOW - 9_000_000))),
+                saved: true,
+                soon: 9,
+                overdue: 3,
+                ..Default::default()
+            };
+            let html = render(page.render());
+            assert!(html.contains("every 12 months") && html.contains("3 files are</a>") || html.contains("3 files are overdue"));
+            html
+        }),
+        ("retention-review-error", {
+            let mut page = retention(None);
+            page.review.months = "0".into();
+            page.review.error = Some("Months must be a whole number from 1 to 36, or empty to ask nobody.".into());
+            render(page.render())
+        }),
+        ("overview-due", {
+            let own_due = brigalow_store::owners::Counts { soon: 2, overdue: 1 };
+            render(HomeTemplate { own_due, ..overview("sam") }.render())
+        }),
+        ("overview-overdue", {
+            render(HomeTemplate { shell: administrator("overview"), overdue: 12, ..overview("priya") }.render())
         }),
         ("retention-error", {
             let mut page = retention(Some(-86_400 * 40));
@@ -3540,10 +3727,12 @@ fn pages() -> Vec<(&'static str, String)> {
                 deciders: vec![("alex".into(), 71), ("jo".into(), 14)],
             };
             let period = serde_json::from_value(serde_json::json!({"from":"2026-12-01","to":"2026-12-31"}));
-            let page = crate::register::NumbersTemplate::new(administrator("scripts"), &period.unwrap(), &numbers, &people(""));
+            let mut page = crate::register::NumbersTemplate::new(administrator("scripts"), &period.unwrap(), &numbers, &people(""));
             assert_eq!((page.total, page.rows.len()), (327, 9));
             assert_eq!(page.half.as_deref(), Some("3 hours 25 minutes"));
             assert_eq!(page.longest.as_deref(), Some("6 days 2 hours"));
+            assert!(!render(page.render()).contains("still needed"));
+            page.care = Some(crate::register::Care { answered: 41, soon: 9, overdue: 3 });
             render(page.render())
         }),
         ("script-opened", {
@@ -4484,6 +4673,13 @@ fn safety_messages_stay() {
         ),
         ("script-can-stop", "Copies already on computers still run"),
         ("script-can-stop", "You can\u{2019}t undo this"),
+        ("script-still-needed", "Stopping it can\u{2019}t be undone"),
+        (
+            "script-still-needed",
+            "copies already on computers still run",
+        ),
+        ("retention-review", "Nothing is stopped by itself"),
+        ("numbers", "an overdue file can still be used"),
         (
             "script-news-reader",
             "Copies already on computers still run",
@@ -5378,6 +5574,7 @@ fn help_puts_your_own_guides_first() {
             "not-signed",
             "vs-code",
             "folders",
+            "owners",
             "azure-devops",
             "github",
             "macros",

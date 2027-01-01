@@ -78,6 +78,7 @@ const GROUPS: [(&str, &str, &[&str]); 5] = [
             "request.",
             "script.stopped",
             "script.read_later",
+            "script.still_needed",
         ],
     ),
     (
@@ -97,6 +98,7 @@ const GROUPS: [(&str, &str, &[&str]); 5] = [
             "window.",
             "organisation.",
             "retention.",
+            "review.",
             "ca.",
             "notification.",
         ],
@@ -308,6 +310,28 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 crate::retention::period(d["signed_days"].as_i64()),
                 crate::retention::period(d["other_days"].as_i64())
             ),
+        ),
+        "review.period_changed" => (
+            "changed how often owners are asked about their signed files".into(),
+            match d["months"].as_i64() {
+                None => "Nobody is asked any more".into(),
+                Some(1) => "Every month".into(),
+                Some(n) => format!("Every {n} months"),
+            },
+        ),
+        "script.owner_changed" => (
+            format!(
+                "gave a signed file to {}",
+                people.mention(d["owner"].as_str().unwrap_or_default())
+            ),
+            match d["was"].as_str() {
+                Some(was) => format!("Before, {} looked after it", people.mention(was)),
+                None => "Before, it had no owner".into(),
+            },
+        ),
+        "script.still_needed" => (
+            "said that a signed file is still needed".into(),
+            format!("Reason: \u{201c}{}\u{201d}", text("reason")),
         ),
         "request.submitted" => said("asked for a file to be signed"),
         "request.authorised" => said("met the signing policy"),
@@ -669,7 +693,9 @@ async fn names(
     let mut actors: Vec<&str> = vec![];
     for e in entries {
         actors.extend([e.actor.as_str(), e.subject.as_str()]);
-        actors.extend(e.details["approver"].as_str());
+        for who in ["approver", "owner", "was"] {
+            actors.extend(e.details[who].as_str());
+        }
     }
     let people = People::load(&tenant, viewer, actors.into_iter()).await?;
     let ids: Vec<Uuid> = entries
@@ -690,7 +716,7 @@ pub struct LogQuery {
 }
 /// Two dates. A date means midnight where the reader is, which only their browser knows, so it sends
 /// the exact moments as well. Without them, dates are in UTC.
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 pub struct Period {
     #[serde(default)]
     pub(crate) from: String,

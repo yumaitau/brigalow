@@ -296,11 +296,12 @@ async fn run() -> Result<(), &'static str> {
         .iter()
         .flat_map(|s| s.bindings.iter().map(|b| b.org))
         .collect();
-    background.extend(
-        checked
-            .into_iter()
-            .map(|org| tokio::spawn(brigalow_server::again::run(app.clone(), org))),
-    );
+    background.extend(checked.into_iter().flat_map(|org| {
+        [
+            tokio::spawn(brigalow_server::again::run(app.clone(), org)),
+            tokio::spawn(brigalow_server::owners::run(app.clone(), org)),
+        ]
+    }));
     if app.intake.is_some() {
         let state = app.clone();
         background.push(tokio::spawn(async move {

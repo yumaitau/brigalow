@@ -27,13 +27,13 @@ impl Topic {
         match self.slug {
             "macros" => shell.takes.macros,
             "programs" => shell.takes.programs,
-            "retention" | "folders" | "azure-devops" | "github" => shell.scripts,
+            "retention" | "owners" | "folders" | "azure-devops" | "github" => shell.scripts,
             "vs-code" => shell.scripts && shell.editor,
             _ => true,
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 21] = [
+pub(crate) const TOPICS: [Topic; 22] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -58,6 +58,11 @@ pub(crate) const TOPICS: [Topic; 21] = [
         slug: "folders",
         title: "Get a folder of scripts signed",
         needs: Action::Submit,
+    },
+    Topic {
+        slug: "owners",
+        title: "Look after signed files",
+        needs: Action::Read,
     },
     Topic {
         slug: "azure-devops",

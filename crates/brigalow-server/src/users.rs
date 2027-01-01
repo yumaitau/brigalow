@@ -233,6 +233,11 @@ pub(crate) struct UserTemplate {
     pub tokens: usize,
     /// And how many would, if they were one again.
     pub paused: usize,
+    /// How many signed files they look after, and who could have those instead.
+    pub owns: usize,
+    pub heirs: Vec<crate::owners::Heir>,
+    /// How many were just handed over.
+    pub handed: Option<usize>,
 }
 /// In the order people meet them.
 pub(crate) const EVERY: [Role; 6] = [
@@ -603,6 +608,7 @@ async fn find(state: &AppState, org: Uuid, key: &str) -> Result<User> {
 pub struct UserQuery {
     #[serde(default)]
     done: String,
+    handed: Option<usize>,
 }
 /// Says what the last action did. Anything unexpected in the address says nothing.
 pub(crate) fn done(action: &str, name: &str) -> Option<(String, &'static str)> {
@@ -655,6 +661,15 @@ pub async fn page(
     let theirs = |t: &&Token| t.owner.as_ref() == Some(&user.actor);
     let (paused, working): (Vec<_>, Vec<_>) = tokens.iter().filter(theirs).partition(|t| t.paused);
     (page.tokens, page.paused) = (working.len(), paused.len());
+    if page.shell.scripts {
+        let tenant = state.store.tenant(org);
+        page.owns = tenant.owned(std::slice::from_ref(&user.actor)).await?.len();
+        if page.owns > 0 {
+            page.heirs = crate::owners::heirs(org, &tenant.users().await?, &[]);
+            page.heirs.retain(|h| h.key != page.row.key);
+        }
+        page.handed = query.handed;
+    }
     html(page.render())
 }
 pub(crate) fn view(
@@ -712,6 +727,9 @@ pub(crate) fn view(
         named_reviewers: false,
         tokens: 0,
         paused: 0,
+        owns: 0,
+        heirs: vec![],
+        handed: None,
     }
 }
 /// The form repeats a field for each ticked box, so it's read as pairs.

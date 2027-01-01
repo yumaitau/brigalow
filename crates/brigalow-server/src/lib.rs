@@ -21,6 +21,7 @@ pub mod marking;
 mod needs;
 pub mod notifications;
 mod outcome;
+pub mod owners;
 mod people;
 pub mod portal;
 pub mod rate_limit;
@@ -154,6 +155,7 @@ pub fn application(state: AppState) -> Router {
         .route("/orgs/{org}/signed/numbers", get(register::numbers))
         .route("/orgs/{org}/signed/export", get(register::export))
         .route("/orgs/{org}/signed/block-list", get(again::block_list))
+        .route("/orgs/{org}/signed/hand-over", post(owners::hand_over))
         .route("/orgs/{org}/help", get(help::index_page))
         .route("/orgs/{org}/about", get(help::about))
         .route("/orgs/{org}/about/notices", get(help::notices))
@@ -170,6 +172,7 @@ pub fn application(state: AppState) -> Router {
             "/orgs/{org}/retention",
             get(retention::page).post(retention::change),
         )
+        .route("/orgs/{org}/retention/review", post(retention::review))
         .route("/orgs/{org}/email/test", post(mail::test))
         .route("/orgs/{org}/users", get(users::list))
         .route("/orgs/{org}/users/export", get(users::export))
@@ -212,6 +215,7 @@ pub fn application(state: AppState) -> Router {
         // The same, from a script's own page, so that anyone who has to sign in first comes back to it.
         .route("/orgs/{org}/scripts/{id}/decisions", post(approvals::form))
         .route("/orgs/{org}/scripts/{id}/mistake", post(approvals::mistake))
+        .route("/orgs/{org}/scripts/{id}/needed", post(owners::needed))
         .route(
             "/orgs/{org}/scripts/{id}/withdraw",
             post(approvals::withdraw),

@@ -551,18 +551,21 @@ pub(crate) async fn counts(
     let looked = state.store.tenant(p.org_id).looked_again().await?;
     Ok((looked.unread, looked.blocked))
 }
-/// Whether this person can stop a signed file: an administrator, one of the project's reviewers, or whoever uploaded it.
-/// Stopping only ever takes something away, so it can be their own.
+/// Whether this person can stop a signed file: an administrator, one of the project's reviewers, whoever uploaded it, or whoever
+/// looks after it now. Stopping only ever takes something away, so it can be their own. An owner is asked whether the file is still
+/// needed, so they can also act on a no.
 pub(crate) async fn may_stop(
     state: &AppState,
     p: &Principal,
     project: Uuid,
     uploader: &str,
+    maker: Option<&str>,
     owner: Option<&str>,
 ) -> std::result::Result<bool, Error> {
     Ok(p.human
         && (p.allows(Action::ManageIdentity)
             || uploader == p.actor
+            || maker == Some(&p.actor)
             || owner == Some(&p.actor)
             || reviews(state, p, project).await?))
 }
@@ -571,12 +574,13 @@ pub(crate) async fn may_stop(
 async fn halt(state: &AppState, p: &Principal, id: Uuid, reason: &str) -> Result<Response> {
     let page = format!("/orgs/{}/scripts/{id}", p.org_id);
     let tenant = state.store.tenant(p.org_id);
-    for (project, uploader, owner) in tenant.copies(id).await? {
-        if !may_stop(state, p, project, &uploader, owner.as_deref()).await? {
+    for (project, uploader, maker, owner) in tenant.copies(id).await? {
+        let (maker, owner) = (maker.as_deref(), owner.as_deref());
+        if !may_stop(state, p, project, &uploader, maker, owner).await? {
             return refuse(
                 page,
                 "Ask an administrator to stop it",
-                "Nothing was changed. Someone else has uploaded the same file, and stopping it would stop theirs too.",
+                "Nothing was changed. Someone else has uploaded the same file, or looks after a copy of it, and stopping it would stop theirs too.",
             );
         }
     }
@@ -609,8 +613,11 @@ pub async fn stop(
     let p = &session.principal;
     let listed = crate::intake::visible(&state, p, id).await?;
     let from = &listed.intake.principal;
-    let owner = from.credential_owner.as_deref();
-    if !may_stop(&state, p, listed.intake.project, &from.actor, owner).await? {
+    let maker = from.credential_owner.as_deref();
+    let owner = state.store.tenant(org).owners(&[id]).await?.remove(&id);
+    let owner = owner.and_then(|(owner, _)| owner);
+    let project = listed.intake.project;
+    if !may_stop(&state, p, project, &from.actor, maker, owner.as_deref()).await? {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let page = format!("/orgs/{org}/scripts/{id}");

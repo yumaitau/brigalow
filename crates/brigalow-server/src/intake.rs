@@ -2580,6 +2580,8 @@ pub(crate) struct PageTemplate {
     pub others: usize,
     /// For a reviewer: the stopped file that has the same code as this one.
     pub like: Option<Stopped>,
+    /// Who looks after it, once it's signed.
+    pub care: Option<Box<crate::owners::View>>,
 }
 pub(crate) struct ModuleRow {
     pub name: String,
@@ -2821,6 +2823,34 @@ struct PageQuery {
     #[serde(default)]
     page: usize,
 }
+/// Whether somebody can stop the file, and who looks after it. Apart from `page`, and on the heap, because that's a big function
+/// already: a build for testing keeps every part of one on the stack.
+fn stop_and_care<'a>(
+    state: &'a AppState,
+    p: &'a Principal,
+    listed: &'a Listed,
+    // Whether it can be used, and is the newest with its name.
+    current: bool,
+    page: &'a mut PageTemplate,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+    Box::pin(async move {
+        let (id, from) = (listed.intake.id, &listed.intake.principal);
+        // The question a reviewer is asked has its own button.
+        let asked = page.news.as_ref().is_some_and(|n| n.can_stop);
+        if (shown_signed(listed) || page.waits) && !asked {
+            let owner = state.store.tenant(p.org_id).owners(&[id]).await?;
+            let owner = owner.get(&id).and_then(|(owner, _)| owner.as_deref());
+            let (project, maker) = (listed.intake.project, from.credential_owner.as_deref());
+            page.can_stop =
+                crate::again::may_stop(state, p, project, &from.actor, maker, owner).await?;
+        }
+        if outcome::state(listed) == "signed" {
+            let care = crate::owners::view(state, p, id, &from.actor, current).await?;
+            page.care = care.map(Box::new);
+        }
+        Ok(())
+    })
+}
 async fn page(
     State(state): State<AppState>,
     Path((org, id)): Path<(Uuid, Uuid)>,
@@ -3020,10 +3050,12 @@ async fn page(
             &people,
         ));
     }
+    let mut current = !page.now_blocked();
     if signed {
         let mine = (!sees_all(p)).then_some(p.actor.as_str());
         let on_lists = crate::again::listed(&state, org).await?;
         if let Some(v) = tenant.versions(&[id], mine, &on_lists).await?.remove(&id) {
+            current &= v.current();
             if page.now_blocked() {
                 page.others = v.others;
             } else {
@@ -3034,18 +3066,7 @@ async fn page(
             }
         }
     }
-    // The question a reviewer is asked has its own button.
-    let asked = page.news.as_ref().is_some_and(|n| n.can_stop);
-    page.can_stop = (shown_signed(&listed) || page.waits)
-        && !asked
-        && crate::again::may_stop(
-            &state,
-            &session.principal,
-            listed.intake.project,
-            &listed.intake.principal.actor,
-            listed.intake.principal.credential_owner.as_deref(),
-        )
-        .await?;
+    stop_and_care(&state, p, &listed, current, &mut page).await?;
     if session.principal.allows(Action::Audit) {
         page.downloads = outcome::state(&listed) == "signed";
         page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
@@ -3100,6 +3121,10 @@ fn shown_signed(listed: &Listed) -> bool {
     outcome::state(listed) == "signed" && !listed.blocked_since
 }
 impl PageTemplate {
+    /// Whether the box that asks why to stop it is on the page.
+    fn stops(&self) -> bool {
+        self.can_stop || self.news.as_ref().is_some_and(|n| n.can_stop)
+    }
     /// Whether it still changes without anybody here doing anything.
     fn changes_by_itself(&self) -> bool {
         self.status.busy || self.waiting.is_some()
@@ -3291,6 +3316,7 @@ pub(crate) fn view(
         replaced_by: None,
         others: 0,
         like: None,
+        care: None,
         // Withdrawing your own isn't deciding on somebody's.
         decided: listed.intake.principal.actor != p.actor
             && listed

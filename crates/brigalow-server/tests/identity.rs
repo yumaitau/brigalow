@@ -5517,6 +5517,8 @@ mod managed;
 mod marking;
 #[path = "support/operate.rs"]
 mod operate;
+#[path = "support/owners.rs"]
+mod owners;
 #[path = "support/people.rs"]
 mod people;
 #[path = "support/programs.rs"]
