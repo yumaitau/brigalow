@@ -15,6 +15,8 @@ WORKDIR /work
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY scripts/windows/Send-ForSigning.ps1 ./scripts/windows/
+# A test follows this guide word for word.
+COPY docs/assurance/releases.md ./docs/assurance/
 COPY deploy/dev ./deploy/dev
 COPY examples ./examples
 RUN cargo build --locked -p brig -p brigalow-pkcs11 -p brigalow-server --bin brigalow-ca --bin brigalow-audit --bin brig --lib \
