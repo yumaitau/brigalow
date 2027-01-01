@@ -918,14 +918,22 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
     sqlx::query(
         "INSERT INTO brigalow.people (org_id,actor,name)
          SELECT DISTINCT org_id, principal->>'credential_owner', 'Kim Token-Maker' FROM brigalow.credentials
-         WHERE org_id=$1 AND kind='api' AND principal->>'credential_owner' IS NOT NULL ON CONFLICT DO NOTHING",
+         WHERE org_id=$1 AND kind='api' AND principal->>'credential_owner' IS NOT NULL
+         ON CONFLICT (org_id,actor) DO UPDATE SET name=excluded.name",
     )
     .bind(org)
     .execute(&f.admin)
     .await
     .unwrap();
     let page = text(f, reviewer, &script).await.1;
-    assert!(page.contains("API token made by Kim Token-Maker"), "{page}");
+    let (_, warned) = page
+        .split_once("This came through an API token made by Kim Token-Maker")
+        .unwrap();
+    let (warned, _) = warned.split_once("</strong>").unwrap();
+    assert!(
+        warned.ends_with("so Brigalow doesn\u{2019}t know who sent it or wrote it."),
+        "{warned}"
+    );
     assert!(json_as(f, &decide, reviewer, approve).await.0.is_success());
     settle(f, reviewer, id).await;
     assert_eq!(ask(ours.clone(), "GET", copy(&risky), vec![]).await.0, 200);

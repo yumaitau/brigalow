@@ -296,20 +296,20 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
             .unwrap();
         f.router.clone().oneshot(asked).await.unwrap().status()
     };
-    let kims = kim.rsplit('/').next().unwrap();
-    let kims: String = url::form_urlencoded::parse(format!("x={kims}").as_bytes())
-        .next()
-        .unwrap()
-        .1
-        .into_owned();
+    let kims = "SELECT actor FROM brigalow.people WHERE org_id=$1 AND login='kim@example.test'";
+    let kims: String = sqlx::query_scalar(kims)
+        .bind(org)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap();
     let tenant = f.store.tenant(org);
     let working = "kim Example made an API token that still works.</strong> If they stop being";
     let administrator = [("do", "save"), ("role", "org_admin")];
-    let ordinary = [("do", "save"), ("role", "submitter")];
+    let ordinary = [("do", "save"), ("role", "submitter"), ("type", "psm1")];
     for (roles, works) in [
-        (&ordinary, false),
-        (&administrator, true),
-        (&ordinary, false),
+        (&ordinary[..], false),
+        (&administrator[..], true),
+        (&ordinary[..], false),
     ] {
         assert_eq!(change(&f, &admin, &kim, roles).await, 303);
         assert_eq!(used().await == 200, works);
@@ -336,6 +336,8 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         1
     );
     assert_eq!(used().await, 200);
+    // Each of those changes signed Kim out.
+    let (_, kim_session) = sign_in(&f, "kim", &["strangers"]).await;
     let off = format!("{tokens}/{}", id(0));
     let off = request(
         &f,
