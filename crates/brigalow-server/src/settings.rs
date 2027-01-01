@@ -273,16 +273,18 @@ pub(crate) fn approvals_needed(
     };
     let rule = &a.rule;
     let count = rule.required;
-    let anyone = rule
-        .approvers
-        .iter()
-        .any(|a| a == brigalow_core::approvals::ANY_REVIEWER);
-    match anyone {
-        true => format!("{count}, from {}", people.anyone()),
-        false => {
-            let names: Vec<_> = rule.approvers.iter().map(|a| people.full(a)).collect();
-            format!("{count}, from {}", names.join(" or "))
-        }
+    if rule.any_reviewer() {
+        format!("{count}, from {}", people.anyone())
+    } else {
+        let names: Vec<_> = rule
+            .approvers
+            .iter()
+            .map(|a| match brigalow_core::approvals::group_name(a) {
+                Some(g) => format!("group {g}"),
+                None => people.full(a),
+            })
+            .collect();
+        format!("{count}, from {}", names.join(" or "))
     }
 }
 /// What's different, in plain words, for the audit log.

@@ -485,10 +485,24 @@ impl Whole {
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
+        let Some(Json(policy)) = policy else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let (any_reviewer, named, groups): (bool, Vec<String>, Vec<String>) = match &policy.approval
+        {
+            Some(rule) => (
+                rule.any_reviewer(),
+                rule.named_people().map(str::to_string).collect(),
+                rule.groups().map(str::to_string).collect(),
+            ),
+            None => (true, vec![], vec![]),
+        };
         let decisions = sqlx::query_as(concat!(
-            "SELECT d.actor, d.decision='approve', (",
+            "SELECT d.actor, d.decision='approve', ((",
             crate::approvals::standing!("r.project_id"),
-            ") IS NOT NULL
+            ") IS NOT NULL OR (NOT $3 AND NOT (d.actor = ANY($4::text[]))
+               AND (coalesce(p.groups_left_out,false) OR NOT (coalesce(p.groups,'{}') && $5::text[]))))
              FROM brigalow.approval_decisions d
              JOIN brigalow.sign_requests r ON r.org_id=d.org_id AND r.id=d.request_id
              LEFT JOIN brigalow.people p ON p.org_id=d.org_id AND p.actor=d.actor
@@ -499,10 +513,13 @@ impl Whole {
         ))
         .bind(self.org_id)
         .bind(id)
+        .bind(any_reviewer)
+        .bind(&named)
+        .bind(&groups)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(policy.map(|p| (p.0, decisions)))
+        Ok(Some((policy, decisions)))
     }
 }
 impl Tenant {

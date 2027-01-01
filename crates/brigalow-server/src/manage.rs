@@ -17,7 +17,7 @@ use axum::{
     Form,
 };
 use brigalow_core::{
-    approvals::{Rule as ApprovalRule, ANY_REVIEWER},
+    approvals::{group_entry, group_name, Rule as ApprovalRule, ANY_REVIEWER},
     keys::{binding_allowed, Algorithm, DigestAlgorithm, KeyRecord, KeyState},
     policy::{Policy, Timestamp},
     rbac::{Action, Principal, Role},
@@ -600,6 +600,13 @@ pub(crate) struct Reviewer {
     pub only: String,
 }
 
+/// A directory group already configured to give the Approver role, offered as a quick choice on the policy form.
+pub(crate) struct ApproverGroup {
+    pub id: String,
+    /// The projects where it gives Approver, or empty if for the whole organisation.
+    pub only: String,
+}
+
 pub(crate) struct KeyOption {
     pub id: Uuid,
     pub label: String,
@@ -630,6 +637,7 @@ pub(crate) struct PoliciesTemplate {
     pub attestation_keys: Vec<KeyOption>,
     pub offline_keys: Vec<KeyOption>,
     pub reviewers: Vec<Reviewer>,
+    pub approver_groups: Vec<ApproverGroup>,
     /// Names that uploads are set to use, with no policy that they can use behind them.
     pub missing: Vec<String>,
     /// The same for each project, if people can upload to several.
@@ -1373,6 +1381,29 @@ fn policy_row(
                         "approvers"
                     }
                 )
+            } else if rule.has_groups() {
+                let groups: Vec<_> = rule.groups().collect();
+                let named = rule.named_people().count();
+                let word = if rule.required == 1 {
+                    "approver"
+                } else {
+                    "approvers"
+                };
+                match (groups.as_slice(), named) {
+                    ([only], 0) => format!("{} {word} from group {only}", rule.required),
+                    (_, 0) => format!("{} {word} from {} groups", rule.required, groups.len()),
+                    ([only], n) => format!(
+                        "{} {word} from group {only} or {n} named {}",
+                        rule.required,
+                        if n == 1 { "person" } else { "people" }
+                    ),
+                    (_, n) => format!(
+                        "{} {word} from {} groups or {n} named {}",
+                        rule.required,
+                        groups.len(),
+                        if n == 1 { "person" } else { "people" }
+                    ),
+                }
             } else {
                 match rule.approvers.len() {
                     1 => "1 named person".into(),
@@ -1577,6 +1608,7 @@ pub(crate) fn policies_view(
         missing_in: vec![],
         unusable,
         reviewers,
+        approver_groups: vec![],
         entered,
         entered_window,
         can_manage_projects,
@@ -2805,9 +2837,14 @@ pub(crate) async fn policies_page(
             }
         },
         named: match &proposal.policy.approval {
-            Some(rule) if !rule.any_reviewer() => {
-                rule.approvers.iter().map(|a| people.mention(a)).collect()
-            }
+            Some(rule) if !rule.any_reviewer() => rule
+                .approvers
+                .iter()
+                .map(|a| match group_name(a) {
+                    Some(g) => format!("Group: {g}"),
+                    None => people.mention(a),
+                })
+                .collect(),
             _ => vec![],
         },
         by: match proposal.by == p.actor {
@@ -2834,6 +2871,7 @@ pub(crate) async fn policies_page(
     let waiting: Vec<Waiting> = waiting.collect();
     let mut page = PoliciesTemplate {
         waiting,
+        approver_groups: approver_groups_for(state, org, p, &projects),
         second_person: state.portal.second_person,
         halt: crate::intake::halt(state, p).await?,
         ..page
@@ -2905,6 +2943,54 @@ async fn reviewers_for(tenant: &brigalow_store::Tenant, p: &Principal) -> Result
     .await
 }
 
+/// Directory groups already configured to grant `Approver`, either everywhere or in projects this person manages.
+fn approver_groups_for(
+    state: &AppState,
+    org: Uuid,
+    p: &Principal,
+    projects: &[(Uuid, String)],
+) -> Vec<ApproverGroup> {
+    let mut wide = std::collections::BTreeSet::new();
+    let mut scoped: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
+    for authority in state
+        .identity
+        .iter()
+        .flat_map(|i| &i.config.authorities)
+        .filter(|a| a.org_id == org)
+    {
+        let Some(human) = &authority.human else {
+            continue;
+        };
+        for (group, role) in &human.group_roles {
+            if *role == Role::Approver {
+                wide.insert(group.clone());
+            }
+        }
+        for gp in &human.group_projects {
+            if gp.role == Role::Approver && p.allows_in(Action::ManageProject, gp.project) {
+                scoped.entry(gp.group.clone()).or_default().push(gp.project);
+            }
+        }
+    }
+    let mut all: Vec<ApproverGroup> = wide
+        .iter()
+        .map(|id| ApproverGroup {
+            id: id.clone(),
+            only: String::new(),
+        })
+        .collect();
+    for (id, projs) in scoped {
+        if !wide.contains(&id) {
+            all.push(ApproverGroup {
+                id,
+                only: crate::teams::named(projects, projs),
+            });
+        }
+    }
+    all.sort_by(|a, b| a.id.cmp(&b.id));
+    all
+}
+
 pub async fn create_policy_form(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
@@ -2949,9 +3035,23 @@ pub async fn create_policy_form(
         Ok(c) => c,
         Err(msg) => return render_err(msg.into()).await,
     };
+    let ticked_groups: Vec<String> = entered
+        .0
+        .iter()
+        .filter(|(n, _)| n == "approver_group")
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+    let typed_groups: Vec<String> = one("approver_groups")
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let any_groups_entered = !ticked_groups.is_empty() || !typed_groups.is_empty();
     let approval = match one("review") {
         "none" => None,
-        review @ ("anyone" | "named") => {
+        review @ ("anyone" | "named" | "groups") => {
             let Ok(required) = one("required").parse::<u16>() else {
                 return render_err("Enter how many people must approve.".into()).await;
             };
@@ -2964,8 +3064,14 @@ pub async fn create_policy_form(
                 if !one("approver").is_empty() {
                     return render_err("You ticked people, but chose Anyone with the Approver role. Choose Only the people ticked below, or untick them.".into()).await;
                 }
+                if any_groups_entered {
+                    return render_err("You chose directory groups, but chose Anyone with the Approver role. Choose People in these directory groups, or clear them.".into()).await;
+                }
                 vec![ANY_REVIEWER.to_string()]
-            } else {
+            } else if review == "named" {
+                if any_groups_entered {
+                    return render_err("You chose directory groups, but chose Only the people ticked below. Choose People in these directory groups, or clear them.".into()).await;
+                }
                 let mut chosen: Vec<String> = entered
                     .0
                     .iter()
@@ -2982,6 +3088,31 @@ pub async fn create_policy_form(
                     .await;
                 }
                 chosen
+            } else {
+                if !one("approver").is_empty() {
+                    return render_err("You ticked people, but chose People in these directory groups. Choose Only the people ticked below, or untick them.".into()).await;
+                }
+                let mut groups: Vec<String> =
+                    ticked_groups.into_iter().chain(typed_groups).collect();
+                groups.sort_unstable();
+                groups.dedup();
+                if groups.is_empty() {
+                    return render_err("Enter or tick at least one directory group.".into()).await;
+                }
+                if groups.len() > 32 {
+                    return render_err("Choose no more than 32 directory groups.".into()).await;
+                }
+                if groups
+                    .iter()
+                    .any(|g| g.chars().count() > 512 || g.chars().any(char::is_control))
+                {
+                    return render_err(
+                        "A directory group ID can\u{2019}t be longer than 512 characters or have control characters."
+                            .into(),
+                    )
+                    .await;
+                }
+                groups.into_iter().map(|g| group_entry(&g)).collect()
             };
             let rule = ApprovalRule {
                 required,
@@ -3034,13 +3165,16 @@ pub async fn create_policy_form(
         return render_err("Choose a key.".into()).await;
     };
     if let Some(rule) = approval.as_ref().filter(|rule| !rule.any_reviewer()) {
-        let able = reviewers(&tenant, |project| project == key_record.project).await?;
-        let can = |chosen: &String| able.iter().any(|a| a.actor == *chosen);
-        if !rule.approvers.iter().all(can) {
-            return render_err(
-                "Someone you chose isn\u{2019}t an approver in the project that this key is for. Choose again.".into(),
-            )
-            .await;
+        let named: Vec<&str> = rule.named_people().collect();
+        if !named.is_empty() {
+            let able = reviewers(&tenant, |project| project == key_record.project).await?;
+            let can = |chosen: &&str| able.iter().any(|a| a.actor == **chosen);
+            if !named.iter().all(can) {
+                return render_err(
+                    "Someone you chose isn\u{2019}t an approver in the project that this key is for. Choose again.".into(),
+                )
+                .await;
+            }
         }
     }
     let purpose = key_record.key.purpose;

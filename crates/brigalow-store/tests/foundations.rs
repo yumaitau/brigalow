@@ -518,6 +518,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
                 false,
                 login,
                 (&[], &[]),
+                &[],
                 false,
                 i64::from(i32::MAX),
             )
@@ -607,6 +608,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
             human: true,
             claims: Default::default(),
             in_projects: Default::default(),
+            groups: Default::default(),
         },
         state: brigalow_core::intake::State::Scanning,
         report: None,
@@ -988,6 +990,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     let submitter = principal("sub", vec![Role::Submitter]);
     let submission = |policy: Uuid, request_id: Uuid| Submission {
@@ -2064,6 +2067,7 @@ async fn at_team_07_the_database_keeps_people_to_their_own_projects() {
         human: true,
         claims: Default::default(),
         in_projects: in_projects.iter().map(|(p, r)| (*p, vec![*r])).collect(),
+        groups: Default::default(),
     };
     let lee = person("lee", &[(projects[1], Role::Approver)]);
     assert!(matches!(lee.reach(), Reach::Only { .. }));
@@ -2133,7 +2137,7 @@ async fn at_team_07_the_database_keeps_people_to_their_own_projects() {
     let signs_in = |roles: Vec<(Role, Uuid)>| {
         let all = all.clone();
         async move {
-            all.remember_sign_in("kim", "kim", true, None, (&[], &roles), false, now)
+            all.remember_sign_in("kim", "kim", true, None, (&[], &roles), &[], false, now)
                 .await
                 .unwrap();
             let roles = all.project_roles("kim").await.unwrap();
@@ -2242,6 +2246,7 @@ async fn at_team_08_an_upgrade_fills_in_who_sent_old_requests() {
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     let sees = |actor: &str| {
         let tenant = store.acting_for(&pat(actor));

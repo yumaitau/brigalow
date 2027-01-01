@@ -978,6 +978,7 @@ pub async fn issue_token(
         human: false,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     let id = state
         .store
@@ -1239,6 +1240,7 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
             person.name.is_some(),
             person.login.as_deref(),
             (&groups, &person.group_projects),
+            &person.groups,
             person.groups_left_out,
             person.confirmed,
         )
@@ -1246,6 +1248,7 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
     let access = tenant.access(&actor).await?;
     person.principal.roles = brigalow_store::access::combined(&groups, &access.roles);
     person.principal.in_projects = tenant.in_projects(&actor).await?;
+    person.principal.groups = tenant.person_groups(&actor).await?;
     if access.blocked || !person.principal.has_a_role() {
         tenant.refused(&actor, access.blocked).await?;
         return Err(WebError(StatusCode::FORBIDDEN));

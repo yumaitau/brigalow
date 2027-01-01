@@ -25,6 +25,27 @@ macro_rules! uploaded_by {
     };
 }
 pub(crate) use uploaded_by;
+/// Bounds directory groups saved from the sign-in service. When the provider left groups out
+/// (e.g. Entra ID group overage), store empty so group checks fail closed.
+pub fn clean_groups(groups: &[String], left_out: bool) -> Vec<String> {
+    if left_out {
+        return vec![];
+    }
+    let mut out: Vec<String> = groups
+        .iter()
+        .filter(|g| {
+            !g.is_empty()
+                && g.as_str() == g.trim()
+                && g.chars().count() <= 256
+                && !g.chars().any(char::is_control)
+        })
+        .cloned()
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out.truncate(200);
+    out
+}
 impl Tenant {
     /// Files with a signed copy that has this SHA-256 and that someone has downloaded. Signing changes a file, so whoever finds one
     /// on a computer has this, and not the original's. Only for a whole SHA-256, because it looks through the audit log. Somebody
@@ -61,8 +82,17 @@ impl Tenant {
     ) -> Result<(), Error> {
         // The database never takes a time that's ahead of its own, so this means now.
         let now = i64::from(i32::MAX);
-        self.remember_sign_in(actor, name, true, login, (group_roles, &[]), false, now)
-            .await?;
+        self.remember_sign_in(
+            actor,
+            name,
+            true,
+            login,
+            (group_roles, &[]),
+            &[],
+            false,
+            now,
+        )
+        .await?;
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
@@ -70,7 +100,8 @@ impl Tenant {
     /// `confirmed` is when it said all this. A command-line token can be over an hour old, and if Brigalow has heard
     /// something newer since, that stays. Without `named`, the provider sent no name, and `name` only stands in until
     /// one is known. An address that's left out doesn't replace one either. `in_projects` are the roles that their groups give
-    /// them in single projects. Returns the roles their groups give them for everything, by the newest answer there is.
+    /// them in single projects. `groups` are the directory group IDs/names from the sign-in service.
+    /// Returns the roles their groups give them for everything, by the newest answer there is.
     pub async fn remember_sign_in(
         &self,
         actor: &str,
@@ -78,6 +109,7 @@ impl Tenant {
         named: bool,
         login: Option<&str>,
         (group_roles, in_projects): (&[Role], &[(Role, uuid::Uuid)]),
+        groups: &[String],
         groups_left_out: bool,
         confirmed: i64,
     ) -> Result<Vec<Role>, Error> {
@@ -117,13 +149,14 @@ impl Tenant {
                     .await?;
             }
         }
+        let cleaned_groups = clean_groups(groups, groups_left_out);
         let saved = sqlx::query(
-            "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups_left_out,seen_at)
-             VALUES ($1,$2,$3,$4,$5,$6,least(clock_timestamp(),to_timestamp($7::double precision)))
+            "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups,groups_left_out,seen_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,least(clock_timestamp(),to_timestamp($8::double precision)))
              ON CONFLICT (org_id,actor) DO UPDATE SET
-                 name=CASE WHEN $8 OR people.name=people.login THEN excluded.name ELSE people.name END,
+                 name=CASE WHEN $9 OR people.name=people.login THEN excluded.name ELSE people.name END,
                  login=coalesce(excluded.login,people.login),
-                 group_roles=excluded.group_roles, groups_left_out=excluded.groups_left_out, seen_at=excluded.seen_at
+                 group_roles=excluded.group_roles, groups=excluded.groups, groups_left_out=excluded.groups_left_out, seen_at=excluded.seen_at
              WHERE people.seen_at <= excluded.seen_at",
         )
         .bind(self.org_id)
@@ -136,6 +169,7 @@ impl Tenant {
                 .map(|r| r.as_str().to_string())
                 .collect::<Vec<_>>(),
         )
+        .bind(&cleaned_groups)
         .bind(groups_left_out)
         .bind(confirmed)
         .bind(named)
@@ -155,6 +189,31 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(newest.iter().filter_map(|r| Role::parse(r)).collect())
+    }
+    /// Current directory groups stored for `actor` (empty if unknown or `groups_left_out` is set).
+    pub(crate) async fn groups_now(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        actor: &str,
+    ) -> Result<Vec<String>, Error> {
+        let row: Option<(Vec<String>, bool)> = sqlx::query_as(
+            "SELECT groups, groups_left_out FROM brigalow.people WHERE org_id=$1 AND actor=$2",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_optional(&mut **tx)
+        .await?;
+        Ok(match row {
+            Some((groups, false)) => groups,
+            _ => vec![],
+        })
+    }
+    /// The same, in its own transaction (used right after sign-in).
+    pub async fn person_groups(&self, actor: &str) -> Result<Vec<String>, Error> {
+        let mut tx = self.begin().await?;
+        let groups = self.groups_now(&mut tx, actor).await?;
+        tx.commit().await?;
+        Ok(groups)
     }
     pub async fn people(&self, actors: &[String]) -> Result<HashMap<String, Person>, Error> {
         if actors.is_empty() {
@@ -207,5 +266,38 @@ impl Tenant {
                 )
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_groups;
+
+    #[test]
+    fn clean_groups_bounds_dedups_and_fails_closed_on_overage() {
+        let input: Vec<String> = vec![
+            "b-group".into(),
+            "a-group".into(),
+            "b-group".into(),
+            "".into(),
+            " leading".into(),
+            "trailing ".into(),
+            "bad\nline".into(),
+            "bad\0null".into(),
+            "x".repeat(257),
+            "y".repeat(256),
+        ];
+        assert_eq!(
+            clean_groups(&input, false),
+            vec!["a-group", "b-group", &"y".repeat(256)]
+        );
+        // Entra overage: groups_left_out=true always stores empty.
+        assert!(clean_groups(&input, true).is_empty());
+        // Bounded at 200 entries.
+        let many: Vec<String> = (0..250).map(|i| format!("g-{i:03}")).collect();
+        let kept = clean_groups(&many, false);
+        assert_eq!(kept.len(), 200);
+        assert_eq!(kept.first().map(String::as_str), Some("g-000"));
+        assert_eq!(kept.last().map(String::as_str), Some("g-199"));
     }
 }

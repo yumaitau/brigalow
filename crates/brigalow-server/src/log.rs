@@ -370,6 +370,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
                 match text("reason").as_str() {
                     "blocked" => "had been blocked",
                     "no_role" => "was no longer an approver",
+                    "left_group" => "left the approver group",
                     _ => "hadn\u{2019}t been confirmed by the sign-in service for 12 hours",
                 }
             ),

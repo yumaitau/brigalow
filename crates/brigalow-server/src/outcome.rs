@@ -685,10 +685,14 @@ fn waiting(
         .filter(|d| !d.counts && d.actor != p.actor);
     let gone: Vec<_> = gone.map(|d| people.mention(&d.actor)).collect();
     if !gone.is_empty() {
-        rows.push(("No longer counts", text(format!("The approval from {}. Before signing it, Brigalow checked again, and couldn\u{2019}t tell that they\u{2019}re still an approver. The file hasn\u{2019}t changed. They can approve it again if they are, or someone else can.", all_of(gone)))));
+        let why = match approval.rule.has_groups() && !approval.rule.any_reviewer() {
+            true => "couldn\u{2019}t tell that they\u{2019}re still an approver in the policy\u{2019}s group",
+            false => "couldn\u{2019}t tell that they\u{2019}re still an approver",
+        };
+        rows.push(("No longer counts", text(format!("The approval from {}. Before signing it, Brigalow checked again, and {why}. The file hasn\u{2019}t changed. They can approve it again if they are, or someone else can.", all_of(gone)))));
     }
     if asked_again(progress, p) && approval.may_decide(p, project, now) {
-        rows.push(("Why you again", text("You approved this before. When Brigalow checked again, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver.")));
+        rows.push(("Why you again", text("You approved this before. When Brigalow checked again, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver in the policy\u{2019}s group.")));
     }
     rows.push(("Decide by", Value::Time(When(approval.expires_at))));
     Outcome {
@@ -1125,6 +1129,7 @@ mod tests {
             human: true,
             claims: Default::default(),
             in_projects: Default::default(),
+            groups: Default::default(),
         };
         let approval = Approval::new(
             Rule {

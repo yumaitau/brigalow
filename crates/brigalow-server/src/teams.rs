@@ -474,6 +474,7 @@ mod tests {
             login: None,
             seen_at: 0,
             group_roles: vec![],
+            groups: vec![],
             groups_left_out: false,
             address_moved: false,
             access: Access {

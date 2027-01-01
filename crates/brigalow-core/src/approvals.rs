@@ -44,25 +44,65 @@ pub struct Rule {
 /// Stands for everyone who has the Approver role when they decide, in the request's project or for the whole organisation.
 /// So reviewers can be managed as people come and go. A person's actor is never this value.
 pub const ANY_REVIEWER: &str = "role:approver";
+/// Prefix for an entry in `Rule::approvers` that names a directory group instead of one person.
+pub const GROUP_PREFIX: &str = "group:";
+/// Turns a directory group ID or name into a `Rule::approvers` entry.
+pub fn group_entry(id: &str) -> String {
+    format!("{GROUP_PREFIX}{id}")
+}
+/// The directory group ID or name behind an entry in `Rule::approvers`, if it is one.
+pub fn group_name(entry: &str) -> Option<&str> {
+    entry.strip_prefix(GROUP_PREFIX)
+}
 impl Rule {
     pub fn any_reviewer(&self) -> bool {
         self.approvers.iter().any(|a| a == ANY_REVIEWER)
     }
-    /// Whether this rule lets `actor` decide. They still need the Approver role in the request's project.
+    pub fn has_groups(&self) -> bool {
+        self.approvers.iter().any(|a| group_name(a).is_some())
+    }
+    pub fn groups(&self) -> impl Iterator<Item = &str> {
+        self.approvers.iter().filter_map(|a| group_name(a))
+    }
+    /// Entries in `approvers` that name individual people (neither `ANY_REVIEWER` nor `group:...`).
+    pub fn named_people(&self) -> impl Iterator<Item = &str> {
+        self.approvers
+            .iter()
+            .map(String::as_str)
+            .filter(|a| *a != ANY_REVIEWER && group_name(a).is_none())
+    }
+    /// Whether this rule lets `actor` decide by name alone (ignoring directory groups).
+    /// They still need the Approver role in the request's project.
     pub fn names(&self, actor: &str) -> bool {
-        self.any_reviewer() || self.approvers.iter().any(|a| a == actor)
+        self.any_reviewer() || self.named_people().any(|a| a == actor)
+    }
+    /// Whether this rule lets `p` decide, by `ANY_REVIEWER`, actor name, or directory group membership.
+    /// Callers must still enforce `p.allows_in(Action::Approve, project)` and independence.
+    pub fn permits(&self, p: &Principal) -> bool {
+        self.names(&p.actor) || self.groups().any(|g| p.groups.iter().any(|pg| pg == g))
     }
     pub fn valid(&self) -> bool {
+        let valid_entry = |s: &String| -> bool {
+            if s.is_empty() || s.len() > 2048 {
+                return false;
+            }
+            if let Some(g) = group_name(s) {
+                return !g.is_empty()
+                    && g == g.trim()
+                    && g.chars().count() <= 512
+                    && !g.chars().any(char::is_control);
+            }
+            true
+        };
         self.required > 0
             && self.required <= 32
-            && (self.any_reviewer() || usize::from(self.required) <= self.approvers.len())
+            && (self.any_reviewer()
+                || self.has_groups()
+                || usize::from(self.required) <= self.approvers.len())
             && self.approvers.len() <= 32
             && self.ttl_seconds > 0
             && self.ttl_seconds <= 86400 * 7
-            && self
-                .approvers
-                .iter()
-                .all(|s| !s.is_empty() && s.len() <= 2048)
+            && self.approvers.iter().all(valid_entry)
             && self.approvers.iter().collect::<BTreeSet<_>>().len() == self.approvers.len()
     }
 }
@@ -124,7 +164,7 @@ impl Approval {
         }
         let mut approvals = 0usize;
         for (actor, decision) in &self.decisions {
-            if !self.rule.names(actor) || !self.independent_of(actor) {
+            if !(self.rule.has_groups() || self.rule.names(actor)) || !self.independent_of(actor) {
                 continue;
             }
             match decision {
@@ -157,24 +197,26 @@ impl Approval {
             Some(WhyNot::OwnRequest)
         } else if self.decisions.contains_key(&p.actor) {
             Some(WhyNot::AlreadyDecided)
-        } else if !p.allows_in(Action::Approve, project) || !self.rule.names(&p.actor) {
+        } else if !p.allows_in(Action::Approve, project) || !self.rule.permits(p) {
             Some(WhyNot::NotNamed)
         } else {
             None
         }
     }
-    /// Named approvers whose decision could still count.
+    /// Named people (excluding `ANY_REVIEWER` and `group:...`) whose decision could still count.
     pub fn remaining(&self) -> impl Iterator<Item = &String> {
-        self.rule
-            .approvers
-            .iter()
-            .filter(|a| self.independent_of(a) && !self.decisions.contains_key(*a))
+        self.rule.approvers.iter().filter(|a| {
+            a.as_str() != ANY_REVIEWER
+                && group_name(a).is_none()
+                && self.independent_of(a)
+                && !self.decisions.contains_key(*a)
+        })
     }
     pub fn may_decide(&self, p: &Principal, project: Uuid, now: i64) -> bool {
         self.status(now) == Status::Pending
             && p.allows_in(Action::Approve, project)
             && self.independent_of(&p.actor)
-            && self.rule.names(&p.actor)
+            && self.rule.permits(p)
             && !self.decisions.contains_key(&p.actor)
     }
     /// Whether this person approved it, and can still reject it because it's waiting for somebody else.
@@ -182,7 +224,7 @@ impl Approval {
         self.status(now) == Status::Pending
             && p.allows_in(Action::Approve, project)
             && self.independent_of(&p.actor)
-            && self.rule.names(&p.actor)
+            && self.rule.permits(p)
             && self.decisions.get(&p.actor) == Some(&Decision::Approve)
     }
     pub fn decide(
@@ -194,7 +236,7 @@ impl Approval {
     ) -> Result<Status, Error> {
         if !p.allows_in(Action::Approve, project)
             || !self.independent_of(&p.actor)
-            || !self.rule.names(&p.actor)
+            || !self.rule.permits(p)
         {
             return Err(Error::Forbidden);
         }
@@ -238,7 +280,120 @@ mod tests {
             human: true,
             claims: Default::default(),
             in_projects: Default::default(),
+            groups: Default::default(),
         }
+    }
+    fn pg(actor: &str, roles: Vec<Role>, groups: &[&str]) -> Principal {
+        Principal {
+            groups: groups.iter().map(|g| (*g).into()).collect(),
+            ..p(actor, roles)
+        }
+    }
+    #[test]
+    fn group_rules_validate_and_require_role_membership_and_independence() {
+        assert_eq!(group_entry("sec-approvers"), "group:sec-approvers");
+        assert_eq!(group_name("group:sec-approvers"), Some("sec-approvers"));
+        assert_eq!(group_name("role:approver"), None);
+        assert_eq!(group_name("alice"), None);
+
+        let rule = |approvers: Vec<String>, required| Rule {
+            approvers,
+            required,
+            ttl_seconds: 60,
+        };
+        // One group can satisfy required > 1 (up to 32).
+        assert!(rule(vec![group_entry("sec-approvers")], 1).valid());
+        assert!(rule(vec![group_entry("sec-approvers")], 2).valid());
+        assert!(rule(vec![group_entry("sec-approvers")], 32).valid());
+        assert!(!rule(vec![group_entry("sec-approvers")], 0).valid());
+        assert!(!rule(vec![group_entry("sec-approvers")], 33).valid());
+        // Invalid group entries are rejected.
+        for bad in [
+            "group:".to_string(),
+            "group: ".into(),
+            "group: leading".into(),
+            "group:trailing ".into(),
+            "group:bad\nline".into(),
+            "group:bad\0null".into(),
+            format!("group:{}", "x".repeat(513)),
+        ] {
+            assert!(!rule(vec![bad.clone()], 1).valid(), "{bad:?}");
+        }
+        assert!(rule(vec![format!("group:{}", "x".repeat(512))], 1).valid());
+        // Duplicate groups rejected; >32 groups rejected.
+        assert!(!rule(vec![group_entry("a"), group_entry("a")], 1).valid());
+        let thirty_three: Vec<String> = (0..33).map(|i| group_entry(&format!("g{i}"))).collect();
+        assert!(!rule(thirty_three, 1).valid());
+
+        let r = rule(vec![group_entry("sec-approvers")], 2);
+        assert!(r.has_groups());
+        assert_eq!(r.groups().collect::<Vec<_>>(), ["sec-approvers"]);
+        assert!(r.named_people().next().is_none());
+
+        let payroll = Uuid::from_u128(1);
+        let finance = Uuid::from_u128(2);
+        let mut approval = Approval::new(r, "req".into(), 100).unwrap();
+        assert!(approval.remaining().next().is_none());
+
+        let member_a = pg("a", vec![Role::Approver], &["sec-approvers"]);
+        let member_b = pg("b", vec![Role::Approver], &["sec-approvers", "other"]);
+        let outsider = pg("c", vec![Role::Approver], &["other"]);
+        let submitter_in_group = pg("d", vec![Role::Submitter], &["sec-approvers"]);
+        let custodian_in_group = pg(
+            "e",
+            vec![Role::Approver, Role::KeyCustodian],
+            &["sec-approvers"],
+        );
+        let requester_in_group = pg("req", vec![Role::Approver], &["sec-approvers"]);
+        let mut wrong_project = pg("f", vec![], &["sec-approvers"]);
+        wrong_project
+            .in_projects
+            .insert(finance, vec![Role::Approver]);
+
+        for refused in [
+            &outsider,
+            &submitter_in_group,
+            &custodian_in_group,
+            &requester_in_group,
+            &wrong_project,
+        ] {
+            assert!(!approval.may_decide(refused, payroll, 101));
+            assert_eq!(
+                approval.decide(refused, payroll, Decision::Approve, 101),
+                Err(Error::Forbidden)
+            );
+        }
+        assert_eq!(
+            approval.why_not(&requester_in_group, payroll),
+            Some(WhyNot::OwnRequest)
+        );
+        assert_eq!(approval.why_not(&outsider, payroll), Some(WhyNot::NotNamed));
+        assert_eq!(
+            approval.why_not(&submitter_in_group, payroll),
+            Some(WhyNot::NotNamed)
+        );
+
+        assert!(approval.may_decide(&member_a, payroll, 101));
+        assert_eq!(
+            approval.decide(&member_a, payroll, Decision::Approve, 101),
+            Ok(Status::Pending)
+        );
+        assert!(approval.may_change_mind(&member_a, payroll, 102));
+        // If member_a leaves the group, they can no longer change mind or decide.
+        let left_a = pg("a", vec![Role::Approver], &[]);
+        assert!(!approval.may_change_mind(&left_a, payroll, 102));
+        assert_eq!(
+            approval.decide(&member_a, payroll, Decision::Approve, 102),
+            Err(Error::Duplicate)
+        );
+        assert_eq!(
+            approval.decide(&member_b, payroll, Decision::Approve, 103),
+            Ok(Status::Approved)
+        );
+
+        // Principal::groups is never serialized.
+        let json = serde_json::to_string(&member_a).unwrap();
+        assert!(!json.contains("groups") && !json.contains("sec-approvers"));
     }
     /// Kim approves in Payroll, and only submits in Finance. What the rule says about names still counts.
     #[test]

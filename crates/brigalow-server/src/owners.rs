@@ -373,6 +373,7 @@ mod tests {
             human: true,
             claims: Default::default(),
             in_projects: Default::default(),
+            groups: Default::default(),
         }
     }
     #[test]

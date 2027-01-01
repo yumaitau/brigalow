@@ -448,6 +448,7 @@ async fn facts_cant_be_typed(s: &Site) {
             ("sha".into(), SECOND.into()),
         ]),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     let (secret, csrf) = (auth::random_secret(), auth::random_secret());
     let tenant = s.f.store.whole(org, brigalow_store::Why::Tests);

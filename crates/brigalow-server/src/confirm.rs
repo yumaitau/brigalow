@@ -296,6 +296,7 @@ mod tests {
             human: true,
             claims: Default::default(),
             in_projects: had.in_projects.clone(),
+            groups: Default::default(),
         };
         assert!(lost_since(&had, &now).is_empty());
         now.in_projects.remove(&payroll);

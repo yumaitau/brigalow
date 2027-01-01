@@ -128,9 +128,10 @@ impl Tenant {
             tx.commit().await?;
             return Ok(None);
         };
-        // Never from the session. An older server would refuse it, and a role that's gone has to be gone now.
+        // Never from the session. An older server would refuse it, and a role or group that's gone has to be gone now.
         if kind == "session" {
             principal.in_projects = self.in_projects_now(&mut tx, &principal.actor).await?;
+            principal.groups = self.groups_now(&mut tx, &principal.actor).await?;
         }
         tx.commit().await?;
         Ok(Some(Credential {

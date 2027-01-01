@@ -716,7 +716,9 @@ async fn unchanged(
         };
         let counting: Vec<_> = decisions
             .iter()
-            .filter(|(actor, ..)| rule.names(actor) && asked.independent_of(actor))
+            .filter(|(actor, ..)| {
+                (rule.has_groups() || rule.names(actor)) && asked.independent_of(actor)
+            })
             .collect();
         let required = usize::from(rule.required);
         if counting.len() < required {

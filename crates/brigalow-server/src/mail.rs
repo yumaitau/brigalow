@@ -329,9 +329,11 @@ pub(crate) struct Section {
 }
 /// What an administrator can do when nobody can approve a file.
 fn nobody_can(approval: Option<&brigalow_core::approvals::Approval>) -> &'static str {
-    match approval.is_none_or(|a| a.rule.any_reviewer()) {
-        true => "Open Users, and make somebody an approver who didn\u{2019}t upload it. They have to sign in once first. Then they get an email about what\u{2019}s waiting.",
-        false => "The policy says who may approve it, and none of them can now. Open Policies to see who. Give one of them the Approver role back on Users, or make a policy that names somebody else (SOP 7) and have the file sent again.",
+    match approval {
+        None => "Open Users, and make somebody an approver who didn\u{2019}t upload it. They have to sign in once first. Then they get an email about what\u{2019}s waiting.",
+        Some(a) if a.rule.any_reviewer() => "Open Users, and make somebody an approver who didn\u{2019}t upload it. They have to sign in once first. Then they get an email about what\u{2019}s waiting.",
+        Some(a) if a.rule.has_groups() => "The policy names a directory group whose members may approve it, and nobody in that group with the Approver role can now. Open Policies to see which group. Add someone to the group in your directory and have them sign in, or make another policy (SOP 7) and have the file sent again.",
+        Some(_) => "The policy says who may approve it, and none of them can now. Open Policies to see who. Give one of them the Approver role back on Users, or make a policy that names somebody else (SOP 7) and have the file sent again.",
     }
 }
 /// How many of one kind a message lists. After an outage there can be hundreds, and nobody reads that far.
@@ -363,6 +365,10 @@ pub(crate) fn principal(org: Uuid, user: &User) -> Principal {
         in_projects: match user.access.blocked {
             true => BTreeMap::new(),
             false => user.in_projects(),
+        },
+        groups: match user.access.blocked {
+            true => vec![],
+            false => user.groups.clone(),
         },
     }
 }
@@ -2881,6 +2887,7 @@ mod tests {
             login: Some(format!("{actor}@example.test")),
             seen_at: 0,
             group_roles: roles,
+            groups: vec![],
             groups_left_out: false,
             address_moved: false,
             access: brigalow_store::access::Access {

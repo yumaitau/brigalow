@@ -345,6 +345,28 @@ pub async fn page(
             if a.rule.required == 1 { "" } else { "s" },
             people.anyone(),
         ),
+        Some(a) if a.rule.has_groups() => {
+            let groups: Vec<_> = a.rule.groups().collect();
+            let named_count = a.rule.named_people().count();
+            let from = match (groups.as_slice(), named_count) {
+                ([only], 0) => format!("group {only}"),
+                (_, 0) => format!("{} directory groups", groups.len()),
+                ([only], n) => format!(
+                    "group {only} or {n} named reviewer{}",
+                    if n == 1 { "" } else { "s" }
+                ),
+                (_, n) => format!(
+                    "{} directory groups or {n} named reviewer{}",
+                    groups.len(),
+                    if n == 1 { "" } else { "s" }
+                ),
+            };
+            format!(
+                "Needs {} approval{} from {from}. One rejection stops it.",
+                a.rule.required,
+                if a.rule.required == 1 { "" } else { "s" },
+            )
+        }
         Some(a) => format!(
             "Needs {} of {} named reviewers. One rejection stops it.",
             a.rule.required,
@@ -647,7 +669,10 @@ pub(crate) fn why_not(
     let reason = match approval.why_not(p, project)? {
         WhyNot::OwnRequest => "This is your own request, so you can\u{2019}t approve it.",
         WhyNot::AlreadyDecided => "You\u{2019}ve already decided.",
-        WhyNot::NotNamed => "You aren\u{2019}t one of its named reviewers.",
+        WhyNot::NotNamed => match approval.rule.has_groups() && !approval.rule.any_reviewer() {
+            true => "You aren\u{2019}t an approver in this policy\u{2019}s directory group.",
+            false => "You aren\u{2019}t one of its named reviewers.",
+        },
     };
     Some(match people.whom_to_ask(approval, project) {
         Some(names) => format!("{reason} You can ask: {names}."),

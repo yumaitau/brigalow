@@ -104,7 +104,7 @@ async fn asks_another_team(
     };
     let users = tenant.users().await?;
     Ok(users.iter().any(|u| {
-        rule.approvers.contains(&u.actor)
+        rule.named_people().any(|a| a == u.actor)
             && !u.in_projects().is_empty()
             && !u.roles().contains(&brigalow_core::rbac::Role::Approver)
             && !u.approves_in().any(|project| project == policy.project)

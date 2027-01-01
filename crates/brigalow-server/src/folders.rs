@@ -1599,6 +1599,7 @@ mod tests {
             scope: None,
             credential_owner: None,
             in_projects: Default::default(),
+            groups: Default::default(),
         };
         let author = Principal {
             org_id: org,
@@ -1609,6 +1610,7 @@ mod tests {
             scope: None,
             credential_owner: None,
             in_projects: Default::default(),
+            groups: Default::default(),
         };
         let now = 1_798_156_800;
         let make_file = |n: u128, path: &str, state: &str, blocked_since: bool| {

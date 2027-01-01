@@ -112,6 +112,10 @@ pub struct Principal {
     /// a field they don't know.
     #[serde(skip)]
     pub in_projects: BTreeMap<Uuid, Vec<Role>>,
+    /// Directory groups from the sign-in service, read from the database for each request and never kept with a session or
+    /// a file, or sent to anyone: older versions and `brig` refuse a field they don't know.
+    #[serde(skip)]
+    pub groups: Vec<String>,
 }
 impl Principal {
     /// Whether they may do this in the whole organisation. Somebody who only has roles in projects never may.
@@ -201,6 +205,7 @@ impl Principal {
             sender.roles.push(Role::Submitter);
         }
         sender.in_projects.clear();
+        sender.groups.clear();
         sender
     }
     pub fn permits_scope(&self, project: Uuid, policy: Option<Uuid>) -> bool {
@@ -233,6 +238,7 @@ mod tests {
             in_projects: each
                 .map(|(p, roles)| (Uuid::from_u128(*p), roles.to_vec()))
                 .collect(),
+            groups: Default::default(),
         }
     }
     #[test]
@@ -299,19 +305,23 @@ mod tests {
     #[test]
     fn what_is_kept_about_a_sender_can_be_read_by_an_older_version() {
         let payroll = Uuid::from_u128(1);
-        let kim = person(&[], &[(1, &[Role::Submitter, Role::Approver])]);
+        let mut kim = person(&[], &[(1, &[Role::Submitter, Role::Approver])]);
+        kim.groups = vec!["payroll-approvers".into()];
         let kept = kim.as_sender(payroll);
         assert_eq!(kept.roles, [Role::Submitter]);
-        assert!(kept.in_projects.is_empty() && kept.allows(Action::Submit));
+        assert!(
+            kept.in_projects.is_empty() && kept.groups.is_empty() && kept.allows(Action::Submit)
+        );
         let text = serde_json::to_string(&kim).unwrap();
         assert!(
-            !text.contains("in_projects") && !text.contains("approver"),
+            !text.contains("in_projects")
+                && !text.contains("groups")
+                && !text.contains("payroll-approvers")
+                && !text.contains("approver"),
             "{text}"
         );
-        assert!(serde_json::from_str::<Principal>(&text)
-            .unwrap()
-            .in_projects
-            .is_empty());
+        let decoded = serde_json::from_str::<Principal>(&text).unwrap();
+        assert!(decoded.in_projects.is_empty() && decoded.groups.is_empty());
         // Somebody who can't submit there doesn't get to by being written down.
         assert!(kim.as_sender(Uuid::from_u128(2)).roles.is_empty());
         let staff = person(&[Role::Submitter, Role::Auditor], &[]);
@@ -328,6 +338,7 @@ mod tests {
             human: true,
             claims: Default::default(),
             in_projects: Default::default(),
+            groups: Default::default(),
         };
         assert!(p.allows(Action::ManageIdentity));
         assert!(!p.allows(Action::Submit));
@@ -372,6 +383,7 @@ mod tests {
                     human,
                     claims: Default::default(),
                     in_projects: Default::default(),
+                    groups: Default::default(),
                 };
                 if roles.is_empty() {
                     for action in actions {

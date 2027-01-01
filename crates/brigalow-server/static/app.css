@@ -1344,8 +1344,10 @@ fieldset.choices > legend {
 }
 
 /* Belongs to the choice above it. */
-.choice[data-under] {
+.choice[data-under],
+[data-slot="field"][data-under] {
   margin-inline-start: 1.75rem;
+  min-width: 0;
 }
 
 .panel-header[data-next] {

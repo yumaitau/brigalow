@@ -529,7 +529,7 @@ pub(crate) async fn reviews(
         .policy_named(project, policy)
         .await?;
     let rule = policy.and_then(|policy| policy.approval);
-    Ok(rule.is_some_and(|rule| rule.names(&p.actor)))
+    Ok(rule.is_some_and(|rule| rule.permits(p)))
 }
 /// Whether this person reviews files of any kind in any of these projects.
 pub(crate) async fn reviews_any(

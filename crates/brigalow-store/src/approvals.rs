@@ -333,7 +333,7 @@ impl Tenant {
         if !p.allows_in(brigalow_core::rbac::Action::Approve, request.project)
             || !p.permits_scope(request.project, Some(request.submission.policy))
             || !approval.independent_of(&p.actor)
-            || !approval.rule.names(&p.actor)
+            || !approval.rule.permits(p)
         {
             return Err(Error::Forbidden);
         }
@@ -357,7 +357,10 @@ impl Tenant {
         // This one would be the last that's needed, so everyone who approved it earlier has to be an approver still.
         if approval.clone().decide(p, request.project, decision, now) == Ok(Status::Approved) {
             let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
-            for (actor, why) in self.lapsed(&mut tx, request.project, &earlier).await? {
+            for (actor, why) in self
+                .lapsed(&mut tx, request.project, &approval.rule, &earlier)
+                .await?
+            {
                 approval.decisions.remove(&actor);
                 self.append(
                     &mut tx,
@@ -685,7 +688,9 @@ impl Whole {
             return Ok(None);
         };
         let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
-        let lapsed = self.lapsed(&mut tx, request.project, &earlier).await?;
+        let lapsed = self
+            .lapsed(&mut tx, request.project, &approval.rule, &earlier)
+            .await?;
         for (actor, _) in &lapsed {
             approval.decisions.remove(actor);
         }
@@ -734,15 +739,22 @@ impl Tenant {
         &self,
         tx: &mut Transaction<'_, Postgres>,
         project: Uuid,
+        rule: &brigalow_core::approvals::Rule,
         actors: &[String],
     ) -> Result<Vec<(String, String)>, Error> {
         if actors.is_empty() {
             return Ok(vec![]);
         }
+        let any_reviewer = rule.any_reviewer();
+        let named: Vec<String> = rule.named_people().map(str::to_string).collect();
+        let groups: Vec<String> = rule.groups().map(str::to_string).collect();
         Ok(sqlx::query_as(concat!(
             "SELECT actor, why FROM (SELECT a.actor, coalesce(",
             standing!("$4"),
-            ", CASE WHEN coalesce(p.seen_at,'-infinity') < clock_timestamp() - make_interval(hours=>$3) THEN 'not_confirmed' END) AS why FROM unnest($2::text[]) a(actor)
+            ", CASE WHEN NOT $5 AND NOT (a.actor = ANY($6::text[]))
+                 AND (coalesce(p.groups_left_out,false) OR NOT (coalesce(p.groups,'{}') && $7::text[]))
+                 THEN 'left_group' END
+             , CASE WHEN coalesce(p.seen_at,'-infinity') < clock_timestamp() - make_interval(hours=>$3) THEN 'not_confirmed' END) AS why FROM unnest($2::text[]) a(actor)
                LEFT JOIN brigalow.people p ON p.org_id=$1 AND p.actor=a.actor
                LEFT JOIN brigalow.access x ON x.org_id=$1 AND x.actor=a.actor) s
              WHERE why IS NOT NULL ORDER BY actor"
@@ -751,6 +763,9 @@ impl Tenant {
         .bind(actors)
         .bind(brigalow_core::approvals::COUNTS_FOR_HOURS)
         .bind(project)
+        .bind(any_reviewer)
+        .bind(&named)
+        .bind(&groups)
         .fetch_all(&mut **tx)
         .await?)
     }

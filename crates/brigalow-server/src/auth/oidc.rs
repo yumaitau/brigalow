@@ -317,6 +317,11 @@ impl Identity {
         // Microsoft Entra ID says that it left them out, and where a program could ask. Brigalow has no permission to.
         let groups_left_out = !claims["groups"].is_array()
             && (claims["_claim_names"]["groups"].is_string() || claims["hasgroups"] == true);
+        let raw_groups: Vec<String> = if groups_left_out {
+            vec![]
+        } else {
+            groups.iter().map(|g| (*g).to_string()).collect()
+        };
         let text = |name: &str, max| {
             claims[name]
                 .as_str()
@@ -330,6 +335,7 @@ impl Identity {
             name: text("name", 200),
             login: text("preferred_username", 320).or_else(|| text("email", 320)),
             group_projects,
+            groups: raw_groups,
             groups_left_out,
         })
     }

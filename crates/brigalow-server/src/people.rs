@@ -1,6 +1,6 @@
 //! Turns stored actors into names people recognise. Display only: permissions and approval
 //! exclusions compare actors, because names can change and two people can share one.
-use brigalow_core::approvals::{Approval, ANY_REVIEWER};
+use brigalow_core::approvals::{group_name, Approval, ANY_REVIEWER};
 use brigalow_store::{access::Approvers, people::Person, Error, Tenant};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -83,10 +83,14 @@ impl People {
         actors: impl Iterator<Item = &'a str>,
     ) -> Result<Self, Error> {
         let mut wanted: Vec<String> = actors.map(String::from).collect();
-        let approvers = match wanted.iter().any(|a| a == ANY_REVIEWER) {
+        let needs_approvers = wanted
+            .iter()
+            .any(|a| a == ANY_REVIEWER || group_name(a).is_some());
+        let approvers = match needs_approvers {
             true => tenant.approvers().await?,
             false => Approvers::default(),
         };
+        wanted.retain(|a| a != ANY_REVIEWER && group_name(a).is_none());
         wanted.extend(approvers.everybody().cloned());
         wanted.sort_unstable();
         wanted.dedup();
@@ -139,6 +143,7 @@ impl People {
         match self.known.get(actor) {
             _ if actor == self.viewer => "You".into(),
             _ if actor == ANY_REVIEWER => "another reviewer".into(),
+            _ if group_name(actor).is_some() => format!("group {}", group_name(actor).unwrap()),
             Some(p) if !p.shared && !p.name.eq_ignore_ascii_case("you") => p.name.clone(),
             _ => self.full(actor),
         }
@@ -147,12 +152,16 @@ impl People {
     /// call.
     fn others<'a>(&'a self, approval: &'a Approval, project: Uuid) -> Vec<&'a String> {
         let mut who = vec![];
+        if approval.rule.any_reviewer() || approval.rule.has_groups() {
+            who.extend(
+                self.approvers
+                    .of_for(project, &approval.rule)
+                    .filter(|a| approval.independent_of(a) && !approval.decisions.contains_key(*a)),
+            );
+        }
         for one in approval.remaining() {
-            match one == ANY_REVIEWER {
-                true => who.extend(self.approvers.of(project).filter(|a| {
-                    approval.independent_of(a) && !approval.decisions.contains_key(*a)
-                })),
-                false => who.push(one),
+            if !who.contains(&one) {
+                who.push(one);
             }
         }
         who.retain(|a| **a != self.viewer);
@@ -163,10 +172,17 @@ impl People {
         self.any_of(self.others(approval, project).into_iter())
             .or_else(|| {
                 // It may be somebody who hasn't signed in yet.
-                approval
-                    .rule
-                    .any_reviewer()
-                    .then(|| "another reviewer".into())
+                if approval.rule.any_reviewer() {
+                    Some("another reviewer".into())
+                } else if approval.rule.has_groups() {
+                    let groups: Vec<_> = approval.rule.groups().collect();
+                    Some(match groups.as_slice() {
+                        [only] => format!("someone in group {only}"),
+                        _ => "someone in the approver groups".into(),
+                    })
+                } else {
+                    None
+                }
             })
     }
     /// For the page of the file itself, with how to reach them.
@@ -184,11 +200,21 @@ impl People {
         match names.pop() {
             Some(only) if names.is_empty() => Some(only),
             Some(last) => Some(format!("{} or {last}", names.join(", "))),
-            None if !approval.rule.any_reviewer() => None,
-            None if self.approvers.in_teams() => {
+            None if approval.rule.any_reviewer() && self.approvers.in_teams() => {
                 Some("Someone else who\u{2019}s an approver in this project. Nobody else is one yet, so ask your administrator to add one".into())
             }
-            None => Some("Someone else with the Approver role. Nobody else who has it has signed in yet, so ask your administrator who can".into()),
+            None if approval.rule.any_reviewer() => {
+                Some("Someone else with the Approver role. Nobody else who has it has signed in yet, so ask your administrator who can".into())
+            }
+            None if approval.rule.has_groups() => {
+                let groups: Vec<_> = approval.rule.groups().collect();
+                let where_in = match groups.as_slice() {
+                    [only] => format!("group {only}"),
+                    _ => "the policy\u{2019}s approver groups".into(),
+                };
+                Some(format!("Someone else in {where_in} with the Approver role. Nobody else who has both has signed in yet, so ask your administrator"))
+            }
+            None => None,
         }
     }
     /// Who a policy means by anyone. With teams, an approver in another project isn't one here.
@@ -244,7 +270,7 @@ impl People {
 }
 /// Names at the start of a sentence. Only our own words get a capital: a sign-in ID is shown as it is.
 pub(crate) fn starting(names: &str) -> String {
-    if names == "you" || names.starts_with("another reviewer") {
+    if names == "you" || names.starts_with("another reviewer") || names.starts_with("someone in ") {
         sentence(names)
     } else {
         names.into()

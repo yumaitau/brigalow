@@ -23,6 +23,7 @@ async fn somebody(site: &Site, name: &str, wide: &[Role], inside: &[(Role, Uuid)
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     all.issue_credential(
         &auth::hash(&secret),

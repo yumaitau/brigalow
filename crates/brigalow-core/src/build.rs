@@ -176,6 +176,7 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             in_projects: Default::default(),
+            groups: Default::default(),
         }
     }
     const GITHUB: &str = "https://token.actions.githubusercontent.com";

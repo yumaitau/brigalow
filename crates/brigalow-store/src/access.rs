@@ -49,6 +49,8 @@ pub struct User {
     pub seen_at: i64,
     /// Roles their groups gave them at the last sign-in.
     pub group_roles: Vec<Role>,
+    /// Directory groups from the sign-in service (empty if `groups_left_out` is true).
+    pub groups: Vec<String>,
     /// Their identity provider wouldn't list their groups then, because there were too many.
     pub groups_left_out: bool,
     /// Someone else has signed in with the same address since, through the same provider. Organisations give a leaver's
@@ -124,29 +126,53 @@ fn project_role((role, project, from_group, by, at): RoleRow) -> Option<ProjectR
 /// People who could approve something now, as far as Brigalow knows, whoever signed in last first.
 #[derive(Debug, Clone, Default)]
 pub struct Approvers {
-    /// Each person, and the projects where they can. `None` is everywhere.
-    all: Vec<(String, Option<Vec<Uuid>>)>,
+    /// Each person, the projects where they can (`None` is everywhere), and their directory groups.
+    all: Vec<(String, Option<Vec<Uuid>>, Vec<String>)>,
 }
 impl Approvers {
     pub fn everywhere(actors: Vec<String>) -> Self {
-        let all = actors.into_iter().map(|a| (a, None)).collect();
+        let all = actors.into_iter().map(|a| (a, None, vec![])).collect();
+        Self { all }
+    }
+    pub fn with_groups(all: Vec<(String, Option<Vec<Uuid>>, Vec<String>)>) -> Self {
         Self { all }
     }
     /// The ones who can in this project.
     pub fn of(&self, project: Uuid) -> impl Iterator<Item = &String> {
-        let there = self.all.iter().filter(move |(_, projects)| {
+        let there = self.all.iter().filter(move |(_, projects, _)| {
             projects
                 .as_ref()
                 .is_none_or(|projects| projects.contains(&project))
         });
-        there.map(|(actor, _)| actor)
+        there.map(|(actor, ..)| actor)
+    }
+    /// The ones who can in this project AND are permitted by `rule` (including `group:...` membership).
+    pub fn of_for<'a>(
+        &'a self,
+        project: Uuid,
+        rule: &'a brigalow_core::approvals::Rule,
+    ) -> impl Iterator<Item = &'a String> {
+        self.all
+            .iter()
+            .filter_map(move |(actor, projects, groups)| {
+                let in_project = projects
+                    .as_ref()
+                    .is_none_or(|projects| projects.contains(&project));
+                if !in_project {
+                    return None;
+                }
+                let permitted = rule.any_reviewer()
+                    || rule.named_people().any(|a| a == actor)
+                    || rule.groups().any(|g| groups.iter().any(|pg| pg == g));
+                permitted.then_some(actor)
+            })
     }
     /// Whether somebody can only in some projects. Then "anyone with the Approver role" isn't the whole truth.
     pub fn in_teams(&self) -> bool {
-        self.all.iter().any(|(_, projects)| projects.is_some())
+        self.all.iter().any(|(_, projects, _)| projects.is_some())
     }
     pub fn everybody(&self) -> impl Iterator<Item = &String> {
-        self.all.iter().map(|(actor, _)| actor)
+        self.all.iter().map(|(actor, ..)| actor)
     }
 }
 /// Roles from both places, each once.
@@ -167,6 +193,7 @@ type Row = (
     String,
     Option<String>,
     i64,
+    Vec<String>,
     Vec<String>,
     bool,
     bool,
@@ -415,8 +442,8 @@ impl Tenant {
     pub async fn users(&self) -> Result<Vec<User>, Error> {
         let mut tx = self.begin().await?;
         let rows: Vec<Row> = sqlx::query_as(concat!(
-            "SELECT actor, name, login, seen, group_roles, groups_left_out, address_moved, roles, file_types, blocked, changed_by, changed FROM (
-                 SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint AS seen, p.group_roles, p.groups_left_out,
+            "SELECT actor, name, login, seen, group_roles, groups, groups_left_out, address_moved, roles, file_types, blocked, changed_by, changed FROM (
+                 SELECT p.actor, p.name, p.login, floor(extract(epoch FROM p.seen_at))::bigint AS seen, p.group_roles, p.groups, p.groups_left_out,
                         p.login IS NOT NULL AND row_number() OVER (PARTITION BY lower(p.login), ",
             issuer!("p"),
             " ORDER BY p.seen_at DESC, p.actor)>1 AS address_moved,
@@ -453,6 +480,7 @@ impl Tenant {
                     name,
                     login,
                     seen_at,
+                    group_roles,
                     groups,
                     groups_left_out,
                     address_moved,
@@ -467,7 +495,8 @@ impl Tenant {
                     name,
                     login,
                     seen_at,
-                    group_roles: roles(groups),
+                    group_roles: roles(group_roles),
+                    groups: if groups_left_out { vec![] } else { groups },
                     groups_left_out,
                     address_moved,
                     access: Access {
@@ -804,20 +833,22 @@ impl Tenant {
         // in several teams has a place in each.
         let all = sqlx::query_as(concat!(
             "WITH able AS (
-                 SELECT p.actor, p.seen_at, 'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AS everywhere
+                 SELECT p.actor, p.seen_at,
+                        CASE WHEN p.groups_left_out THEN '{}'::text[] ELSE p.groups END AS groups,
+                        'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AS everywhere
                  FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
                  WHERE p.org_id=$1 AND NOT coalesce(a.blocked,false) AND NOT ",
             address_moved!(),
             "), placed AS (
-                 SELECT actor, seen_at, NULL::uuid AS project, row_number() OVER (ORDER BY seen_at DESC, actor) AS place
+                 SELECT actor, seen_at, groups, NULL::uuid AS project, row_number() OVER (ORDER BY seen_at DESC, actor) AS place
                  FROM able WHERE everywhere
                  UNION ALL
-                 SELECT p.actor, p.seen_at, r.project_id, row_number() OVER (PARTITION BY r.project_id ORDER BY p.seen_at DESC, p.actor)
+                 SELECT p.actor, p.seen_at, p.groups, r.project_id, row_number() OVER (PARTITION BY r.project_id ORDER BY p.seen_at DESC, p.actor)
                  FROM able p JOIN (SELECT DISTINCT actor, project_id FROM brigalow.project_roles WHERE org_id=$1 AND role='approver') r
                      ON r.actor=p.actor
                  WHERE NOT p.everywhere)
-             SELECT actor, array_agg(project ORDER BY project) FILTER (WHERE project IS NOT NULL) FROM placed WHERE place <= 100
-             GROUP BY actor, seen_at ORDER BY seen_at DESC, actor"
+             SELECT actor, array_agg(project ORDER BY project) FILTER (WHERE project IS NOT NULL), groups FROM placed WHERE place <= 100
+             GROUP BY actor, seen_at, groups ORDER BY seen_at DESC, actor"
         ))
         .bind(self.org_id)
         .fetch_all(&mut *tx)

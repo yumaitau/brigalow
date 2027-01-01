@@ -138,6 +138,7 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
         login: Some(format!("{login}@example.gov.au")),
         seen_at: NOW - 5400,
         group_roles: groups.to_vec(),
+        groups: vec![],
         groups_left_out: false,
         address_moved: false,
         access: Access {
@@ -1046,6 +1047,7 @@ fn person(actor: &str) -> Principal {
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     }
 }
 fn people(viewer: &str) -> People {
@@ -4473,11 +4475,17 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
                 ("ref_protected", "true"),
             ],
         ),
+        policy(
+            204,
+            "payroll-reviewed",
+            rule(&["group:payroll-approvers"], 2),
+            &[],
+        ),
     ];
     if off {
         policies.push(upload_policy(203, "uploads-2026", &old));
     }
-    crate::manage::policies_view(
+    let mut view = crate::manage::policies_view(
         administrator("policies"),
         &[(key.project, "Internal scripts".into())],
         (
@@ -4501,7 +4509,18 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
         NOW,
         None,
         None,
-    )
+    );
+    view.approver_groups = vec![
+        crate::manage::ApproverGroup {
+            id: "payroll-approvers".into(),
+            only: "Payroll".into(),
+        },
+        crate::manage::ApproverGroup {
+            id: "3f1c2a90-0000-4000-8000-000000000101".into(),
+            only: String::new(),
+        },
+    ];
+    view
 }
 /// Programs have a policy of their own, with this many approvers.
 fn policies_by_kind(approvers: Option<u16>) -> crate::manage::PoliciesTemplate {
@@ -4546,6 +4565,62 @@ fn policies_by_kind(approvers: Option<u16>) -> crate::manage::PoliciesTemplate {
     )
 }
 /// AT-POL-07: each policy says which files it's for, and a wrong one says which files can't be signed.
+#[test]
+fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
+    let mut page = policies_template(false, "uploads");
+    let group_row = page
+        .policies
+        .iter()
+        .find(|p| p.name == "payroll-reviewed")
+        .unwrap();
+    assert!(
+        group_row
+            .approval
+            .starts_with("2 approvers from group payroll-approvers"),
+        "{}",
+        group_row.approval
+    );
+    page.waiting.push(crate::manage::Waiting {
+        id: Uuid::from_u128(205),
+        row: crate::manage::PolicyRow {
+            name: "finance-reviewed".into(),
+            project: "Finance".into(),
+            purpose: "Uploads",
+            key_id: Uuid::from_u128(103),
+            key_short: "00000000".into(),
+            key_note_tone: "",
+            key_note: String::new(),
+            key_why: "",
+            timestamp: "Required",
+            digest: None,
+            approval: "2 approvers from 2 groups, within 24 hours".into(),
+            uploads: Some("Not in use for uploads"),
+            claims: vec![],
+            gates: "None".into(),
+            attestation: false,
+        },
+        timestamp: "Needed",
+        named: vec!["Group: fin-a".into(), "Group: fin-b".into()],
+        by: "Priya Shah".into(),
+        at: When(NOW - 300),
+        yours: false,
+        can_decide: true,
+        algorithms: vec!["RSA-3072 with SHA-256".into()],
+        attestation_key: None,
+    });
+    let html = page.render().unwrap();
+    for expected in [
+        "2 approvers from group payroll-approvers",
+        "Group: fin-a, Group: fin-b",
+        "People in these directory groups",
+        "name=\"approver_group\" value=\"payroll-approvers\"",
+        "Approver in Payroll",
+        "name=\"approver_groups\"",
+    ] {
+        assert!(html.contains(expected), "missing {expected}");
+    }
+}
+
 #[test]
 fn a_kind_of_file_can_have_a_policy_of_its_own() {
     let page = policies_by_kind(Some(2));
