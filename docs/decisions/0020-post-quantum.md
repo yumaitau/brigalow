@@ -54,7 +54,7 @@ Microsoft's pages, with the date each one has:
 
 ## What stops it in our own code
 
-Line numbers are from commit `d2077fc1`, 1 January 2027. None of these is a setting.
+Line numbers are from commit `449056fd`, 1 January 2027. None of these is a setting.
 
 | What | Where |
 | --- | --- |

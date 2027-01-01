@@ -33,7 +33,7 @@ The database, the key vault and the identity provider can each stop Brigalow too
 
 ### Where that is in the code
 
-Line numbers are from commit `d2077fc1`, 1 January 2027.
+Line numbers are from commit `449056fd`, 1 January 2027.
 
 **Things that stop a second server today**
 
@@ -55,7 +55,7 @@ Line numbers are from commit `d2077fc1`, 1 January 2027.
 | Limits on checks, uploads, downloads and signing | [`intake.rs:122`](../../crates/brigalow-server/src/intake.rs#L122) to 137, and [`signing.rs:186`](../../crates/brigalow-server/src/signing.rs#L186) |
 | Files that a reviewer asked to have read again, and who has a file open | [`intake.rs:142`](../../crates/brigalow-server/src/intake.rs#L142) and 145 |
 | Webhook messages that wait, up to 500 | [`notifications.rs:86`](../../crates/brigalow-server/src/notifications.rs#L86) |
-| The lists of revoked certificates. Each server has its own copy, so one could refuse a certificate a little before the other | [`revocation.rs:103`](../../crates/brigalow-server/src/revocation.rs#L103) |
+| The lists of revoked certificates. Each server has its own copy, so one could refuse a certificate a little before the other | [`revocation.rs:106`](../../crates/brigalow-server/src/revocation.rs#L106) |
 | Settings are files on each server. If the two differ, each start writes the change in the audit log | [`main.rs:200`](../../crates/brigalow-server/src/main.rs#L200), [`access.rs:383`](../../crates/brigalow-store/src/access.rs#L383) |
 
 **Things that should hold with two.** They've only been tried for the moment when an upgrade has two servers running.
