@@ -367,6 +367,21 @@ fn due_before(hours: &[u32], left: i64, allowed: i64) -> Option<u32> {
         })
         .min()
 }
+/// What this person was given in one handover and can still look after.
+async fn given(
+    tenant: &Tenant,
+    handover: Uuid,
+    person: &Principal,
+) -> Result<Option<brigalow_store::owners::Handed>, brigalow_store::Error> {
+    let (any, sent) = (
+        crate::owners::keeps_any(person),
+        crate::owners::can_keep(person, &person.actor),
+    );
+    match any || sent {
+        true => tenant.handed(handover, &person.actor, any).await,
+        false => Ok(None),
+    }
+}
 /// Who looks after each of these files, leaving out anyone who can't open it. They don't hear about it.
 async fn who_owns<'a>(
     tenant: &Tenant,
@@ -1100,7 +1115,25 @@ impl Mailer {
                 let projects = unread.iter().map(|f| f.project);
                 crate::again::reviews_any(state, person, projects).await?
             }
-            _ => true,
+            // They may have lost the role that lets them open the files since.
+            "owner" => {
+                let handover = mail.subject.parse().unwrap_or_default();
+                given(tenant, handover, person).await?.is_some()
+            }
+            // An administrator hears about every file.
+            "blocked" | "unread" => true,
+            // `item` looks up whether the person can still decide on these, asks for the same role, or only says what became of
+            // what they sent themselves.
+            "review" | "remind" | "closing" | "folder" | "folder-done" | "outcome"
+            | "key-active" | "key-revoked" | "needed-soon" | "needed-now" | "test" => true,
+            // Whoever adds another kind has to say here who may get it. Until then, nobody does.
+            kind => {
+                tracing::error!(
+                    kind,
+                    "an email wasn't sent, because nothing says who may get this kind"
+                );
+                false
+            }
         })
     }
     /// What to say about one queued message, or `None` if it isn't needed any more.
@@ -1553,7 +1586,7 @@ impl Mailer {
             }
             "owner" => {
                 let handover = mail.subject.parse().unwrap_or_default();
-                let Some(given) = tenant.handed(handover, &person.actor).await? else {
+                let Some(given) = given(tenant, handover, person).await? else {
                     return Ok(None);
                 };
                 let title = match given.files {
@@ -1581,11 +1614,12 @@ impl Mailer {
                     overdue: mail.kind == "needed-now",
                 };
                 // Some may have been answered, stopped or handed over since.
-                let names = tenant.due_names(&one, &keepers, &listed).await?;
-                if names.is_empty() {
+                let (files, names) = tenant.due_names(&one, &keepers, &listed).await?;
+                if files == 0 {
                     return Ok(None);
                 }
-                let files = match names.len() {
+                let more = files - brigalow_store::owners::NAMED;
+                let files = match files {
                     1 => "1 signed file".to_string(),
                     n => format!("{n} signed files"),
                 };
@@ -1594,10 +1628,9 @@ impl Mailer {
                     true => format!("{files}, due {day}"),
                     false => format!("{files}, due by {day}"),
                 };
-                const SHOWN: usize = 5;
-                let mut which = names[..names.len().min(SHOWN)].join(", ");
-                if names.len() > SHOWN {
-                    which += &format!(" and {} more", names.len() - SHOWN);
+                let mut which = names.join(", ");
+                if more > 0 {
+                    which += &format!(" and {more} more");
                 }
                 let what = match nobody {
                     true => "Nobody can answer for them: a build sent them, or their owner has left or changed jobs. Choose somebody: open the list, then choose Hand files over.",

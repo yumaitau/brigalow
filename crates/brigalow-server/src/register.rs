@@ -103,6 +103,9 @@ pub struct RegisterQuery {
     /// Part of the owner's name or sign-in name, `me`, or `none` for files that nobody can look after.
     #[serde(default)]
     owner: String,
+    /// One person's key, from their page. A name or an address can be part of somebody else's.
+    #[serde(default)]
+    person: String,
     /// Whether an administrator is choosing files to hand over.
     #[serde(default)]
     choose: String,
@@ -166,10 +169,35 @@ impl RegisterQuery {
     fn owner(&self) -> String {
         self.owner.trim().chars().take(200).collect()
     }
+    /// Typing an owner replaces the person.
+    fn person(&self) -> &str {
+        match self.owner().is_empty() {
+            true => self.person.trim(),
+            false => "",
+        }
+    }
+    /// Whom their key belongs to.
+    async fn whose(
+        &self,
+        state: &AppState,
+        p: &Principal,
+    ) -> Result<Option<brigalow_store::access::User>> {
+        if self.person().is_empty() {
+            return Ok(None);
+        }
+        let users = state.store.tenant(p.org_id).users().await?;
+        let mut users = users.into_iter();
+        Ok(users.find(|u| crate::auth::hash(&u.actor) == self.person()))
+    }
     /// The files of the owner they asked for.
     async fn owned(&self, state: &AppState, p: &Principal) -> Result<Option<Vec<Uuid>>> {
         let tenant = state.store.tenant(p.org_id);
         Ok(match self.owner().to_lowercase().as_str() {
+            "" if !self.person().is_empty() => {
+                let user = self.whose(state, p).await?;
+                let user = user.ok_or(WebError(StatusCode::NOT_FOUND))?;
+                Some(tenant.owned(&[user.actor]).await?)
+            }
             "" => None,
             "me" => Some(tenant.owned(std::slice::from_ref(&p.actor)).await?),
             "none" => {
@@ -211,6 +239,9 @@ impl RegisterQuery {
         }
         if !self.owner().is_empty() {
             query.append_pair("owner", &self.owner());
+        }
+        if !self.person().is_empty() {
+            query.append_pair("person", self.person());
         }
         if self.choose == "true" {
             query.append_pair("choose", "true");
@@ -339,6 +370,8 @@ pub(crate) struct RegisterTemplate {
     /// Whose files these are, and the search without that.
     pub owner: String,
     pub any_owner: String,
+    /// The same for one person: their key, and their name.
+    pub person: Option<(String, String)>,
     /// An administrator is choosing files to hand over, and who could have them.
     pub choosing: bool,
     pub heirs: Vec<crate::owners::Heir>,
@@ -391,12 +424,14 @@ impl RegisterTemplate {
             || self.unstamped
             || self.code.is_some()
             || !self.owner.is_empty()
+            || self.person.is_some()
             || !self.from.is_empty()
             || !self.to.is_empty()
     }
     /// How many of the choices behind **Filter** are in use.
     fn filters(&self) -> usize {
-        usize::from(self.dates.is_some()) + usize::from(!self.owner.is_empty())
+        usize::from(self.dates.is_some())
+            + usize::from(!self.owner.is_empty() || self.person.is_some())
     }
     /// Whether they asked for lines that Brigalow can't look for. The list is empty then, and that mustn't look like good news.
     fn not_looked(&self) -> bool {
@@ -474,8 +509,13 @@ pub async fn page(
         read: read.map_or("all", |r| r.1),
         groups: query.read.groups(asks),
         owner: query.owner(),
+        person: query
+            .whose(&state, p)
+            .await?
+            .map(|u| (query.person().to_string(), u.name)),
         any_owner: link(RegisterQuery {
             owner: String::new(),
+            person: String::new(),
             ..query.clone()
         }),
         other_way: link(RegisterQuery {
@@ -691,7 +731,9 @@ pub async fn numbers(
     // What was said before it was turned off still counts.
     if answered > 0 || asks.is_some_and(|r| r.months.is_some()) {
         let listed = crate::again::listed(&state, org).await?;
-        let counts = tenant.due_counts(None, &listed).await?;
+        let counts = tenant
+            .due_counts(brigalow_store::owners::Whose::Everyone, &listed)
+            .await?;
         page.care = Some(Care {
             answered,
             soon: counts.soon,
@@ -1016,6 +1058,7 @@ pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> R
         groups: chosen.groups(true),
         owner: String::new(),
         any_owner: format!("read={read}"),
+        person: None,
         choosing: false,
         heirs: vec![],
         other_way: format!("read={read}&choose=true"),
@@ -1050,6 +1093,7 @@ mod tests {
             code: Some(code),
             lines: "3, 12-14".into(),
             owner: " me ".into(),
+            person: "left out, because an owner was typed".into(),
             choose: String::new(),
             handed: "3".into(),
             after: Some(Uuid::from_u128(3)),

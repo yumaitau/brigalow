@@ -1449,9 +1449,10 @@ pub async fn home(
     let (mut own_due, mut overdue) = Default::default();
     if asks.is_some_and(|r| r.months.is_some()) {
         let listed = crate::again::listed(&state, org).await?;
-        own_due = tenant.due_counts(Some(&p.actor), &listed).await?;
+        own_due = crate::owners::own_due(&tenant, p, &listed).await?;
         if shell.can_audit {
-            overdue = tenant.due_counts(None, &listed).await?.overdue;
+            let all = brigalow_store::owners::Whose::Everyone;
+            overdue = tenant.due_counts(all, &listed).await?.overdue;
         }
     }
     Ok(Html(

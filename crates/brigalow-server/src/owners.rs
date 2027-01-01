@@ -17,8 +17,8 @@ use axum::{
 use brigalow_core::rbac::{Action, Principal, Role};
 use brigalow_store::{
     access::User,
-    owners::{Keepers, AHEAD_DAYS},
-    within, Error,
+    owners::{Counts, Keepers, Whose, AHEAD_DAYS},
+    within, Error, Tenant,
 };
 use serde::Deserialize;
 use std::time::Duration;
@@ -26,13 +26,26 @@ use uuid::Uuid;
 
 /// Whether somebody can look after any file. They have to be able to open it. An auditor can, but changes nothing, and would be
 /// checking their own answers.
-fn keeps_any(p: &Principal) -> bool {
+pub(crate) fn keeps_any(p: &Principal) -> bool {
     let changes = |r: &Role| matches!(r, Role::OrgAdmin | Role::ProjectAdmin | Role::Approver);
     p.human && p.roles.iter().any(changes)
 }
 /// Whether somebody can look after a file that `sent` uploaded.
 pub(crate) fn can_keep(p: &Principal, sent: &str) -> bool {
     keeps_any(p) || (p.human && p.actor == sent && p.roles.iter().any(|r| *r != Role::Auditor))
+}
+/// How many files are due that this person can answer for. Somebody who has lost a role may still own files that they can't open.
+pub(crate) async fn own_due(
+    tenant: &Tenant,
+    p: &Principal,
+    listed: &[Uuid],
+) -> std::result::Result<Counts, Error> {
+    let whose = match keeps_any(p) {
+        true => Whose::All(&p.actor),
+        false if can_keep(p, &p.actor) => Whose::Sent(&p.actor),
+        false => return Ok(Counts::default()),
+    };
+    tenant.due_counts(whose, listed).await
 }
 /// Whether this person may open a file that `sent` uploaded. Nobody else hears about it.
 pub(crate) fn may_open(p: &Principal, sent: &str) -> bool {
@@ -167,7 +180,7 @@ pub(crate) async fn view(
         more: match ask {
             true => {
                 let listed = crate::again::listed(state, p.org_id).await?;
-                let counts = tenant.due_counts(Some(&p.actor), &listed).await?;
+                let counts = own_due(&tenant, p, &listed).await?;
                 (counts.soon + counts.overdue - 1).max(0)
             }
             false => 0,

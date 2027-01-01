@@ -258,7 +258,9 @@ async fn load(state: &AppState, org: Uuid, session: &Credential) -> Result<Reten
         let actors = std::iter::once(r.changed_by.as_str());
         let people = crate::people::People::load(&tenant, &p.actor, actors).await?;
         let listed = crate::again::listed(state, org).await?;
-        let counts = tenant.due_counts(None, &listed).await?;
+        let counts = tenant
+            .due_counts(brigalow_store::owners::Whose::Everyone, &listed)
+            .await?;
         page.review = Review {
             months: r.months.map(|m| m.to_string()).unwrap_or_default(),
             chosen: r.months,

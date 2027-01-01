@@ -2408,7 +2408,9 @@ fn pages() -> Vec<(&'static str, String)> {
             (page.choosing, page.heirs) = (true, heirs());
             page.carry = "choose=true".into();
             (page.total, page.older) = (3, None);
+            page.person = Some((crate::auth::hash("sam"), "Sam Riley".into()));
             let html = render(page.render());
+            assert!(html.contains("Files that Sam Riley looks after"));
             assert!(html.contains("name=\"file\"") && html.contains("Overdue") && html.contains("Stop choosing"));
             html
         }),

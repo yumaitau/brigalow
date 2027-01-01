@@ -4,7 +4,10 @@ use super::alerts::{sending, Outside};
 use super::intake::fetch;
 use super::operate::change;
 use super::*;
-use brigalow_store::{owners::Counts, Tenant};
+use brigalow_store::{
+    owners::{Counts, Whose},
+    Tenant,
+};
 use sha2::{Digest, Sha256};
 
 type Who = (String, String);
@@ -203,7 +206,8 @@ impl World {
         self.tenant.care(id).await.unwrap().unwrap().owner
     }
     async fn counts(&self, owner: Option<&str>) -> (i64, i64) {
-        let Counts { soon, overdue } = self.tenant.due_counts(owner, &[]).await.unwrap();
+        let whose = owner.map_or(Whose::Everyone, Whose::All);
+        let Counts { soon, overdue } = self.tenant.due_counts(whose, &[]).await.unwrap();
         (soon, overdue)
     }
     async fn entries(&self, action: &str) -> Vec<brigalow_core::audit::Entry> {
@@ -408,7 +412,7 @@ async fn at_own_03_an_owner_is_asked_when_a_period_is_set_and_never_before() {
     );
     // An upgrade, with files that are years old.
     let old = w.signed("sam", "Get-Old.ps1", "old", 900).await;
-    let lees = w.signed("lee", "Get-Lee.ps1", "lee", 400).await;
+    let lees = w.signed("lee", "Get-Lee.ps1", "lee", 900).await;
     w.hourly().await;
     w.later(200).await;
     w.hourly().await;
@@ -458,19 +462,19 @@ async fn at_own_03_an_owner_is_asked_when_a_period_is_set_and_never_before() {
     assert!(page.contains("Owners are asked about each signed file every 6 months"));
     assert!(!page.contains("name=\"months\""));
 
-    // Old files count from today, so nothing is due, and the author sees when it will be.
+    // They were signed 1,100 days ago. So they're due 42 months after that, and the author sees when it will be.
     assert_eq!(w.counts(None).await, (0, 0));
     let due = w.tenant.care(old).await.unwrap().unwrap().due.unwrap();
     let days = (due - auth::now()) / 86_400;
-    assert!((180..=185).contains(&days), "{days}");
+    assert!((174..=182).contains(&days), "{days}");
     let (_, page) = w.see(&sam, &format!("scripts/{old}")).await;
     assert!(page.contains("Look at it again by") && !page.contains("Still needed"));
 
-    // Two weeks before, the owner is asked. Not two days earlier.
-    w.later(165).await;
+    // Two weeks before, the owner is asked. Not before that.
+    w.later(160).await;
     w.hourly().await;
     assert_eq!(w.counts(None).await, (0, 0));
-    w.later(6).await;
+    w.later(10).await;
     w.hourly().await;
     assert_eq!(w.counts(None).await, (2, 0));
     assert_eq!(w.counts(Some("sam")).await, (1, 0));
@@ -632,6 +636,17 @@ async fn at_own_04_only_the_newest_usable_copy_is_due() {
         !row.unwrap()["Look at it again by (UTC)"].is_empty()
     };
     assert_eq!([v1, v2, once, again].map(dated), [false, true, false, true]);
+
+    // Signing needs the audit log's lock. With nothing to change, the hourly job finishes even if somebody else has it all along.
+    let mut busy = w.f.admin.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(w.org.to_string())
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let done = tokio::time::timeout(std::time::Duration::from_secs(20), w.hourly()).await;
+    assert!(done.is_ok(), "the hourly job waited for the audit log");
+    busy.rollback().await.unwrap();
 
     // Stopping one counts straight away, without waiting for the hour. So does turning a key off.
     w.tenant
@@ -866,4 +881,181 @@ async fn at_own_06_owners_get_one_email_about_what_needs_them() {
         .iter()
         .all(|id| *id != named));
     assert!(w.mail(&mailer, &outside).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_own_08_old_files_are_spread_over_the_first_period() {
+    let w = World::new(None).await;
+    // One every ten days for three years, and another from one of those days.
+    let mut files = vec![];
+    for n in 0..110 {
+        let (name, days) = (format!("Old-{n}.ps1"), n * 10 + 3);
+        files.push((w.signed("sam", &name, &name, days).await, days));
+    }
+    let twin = w.signed("lee", "Twin.ps1", "twin", 503).await;
+    w.period(Some(12)).await;
+    assert_eq!(w.counts(None).await, (0, 0));
+    let due = |id: Uuid| {
+        let w = &w;
+        async move {
+            let at = w.tenant.care(id).await.unwrap().unwrap().due.unwrap();
+            (at - auth::now()).div_euclid(86_400)
+        }
+    };
+    let mut months = [0; 13];
+    for (id, days) in &files {
+        let left = due(*id).await;
+        // Never in the first two weeks, and never later than a period after those.
+        assert!((14..=381).contains(&left), "{days}: {left}");
+        // A whole number of years after it was signed.
+        let past = (left + i64::from(*days)) % 365;
+        assert!(past <= 4 || past >= 363, "{days}: {left}");
+        months[usize::try_from((left - 14) / 30).unwrap()] += 1;
+    }
+    assert!(
+        months[..12].iter().all(|n| (6..=12).contains(n)),
+        "{months:?}"
+    );
+    assert_eq!(files[50].1, 503);
+    assert_eq!(due(files[50].0).await, due(twin).await);
+    // One that's signed from now on has its whole period.
+    let new = w.signed("sam", "New.ps1", "new", 0).await;
+    assert!((363..=367).contains(&due(new).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_own_09_a_lost_role_and_a_handover_that_stops_half_way() {
+    let outside = Outside::start();
+    let mut w = World::new(None).await;
+    let mailer = tokio::task::block_in_place(|| outside.mailer(w.org));
+    let intake = w.state.intake.clone();
+    w.state = sending(&w.f, &mailer);
+    w.state.intake = intake;
+    w.f.router = application(w.state.clone());
+    let role = |roles: &'static [Role]| {
+        let t = w.tenant.clone();
+        async move {
+            let login = Some("kim@example.test");
+            let done = t.remember_person("kim", "kim Example", login, roles);
+            done.await.unwrap();
+        }
+    };
+    let to = |sent: &[(String, String)], who: &str| -> String {
+        let theirs = sent.iter().filter(|(to, _)| to == who);
+        theirs.map(|(_, page)| page.clone()).collect()
+    };
+    // Kim is given two files while email is away, one of them Kim's own upload, and then loses the role.
+    let secret = w.signed("sam", "Secret-Name.ps1", "secret", 1).await;
+    let own = w.signed("kim", "Own-Name.ps1", "own", 1).await;
+    w.tenant
+        .hand_over("priya", None, "lee", &[own], false)
+        .await
+        .unwrap();
+    w.tenant
+        .hand_over("priya", None, "kim", &[secret], true)
+        .await
+        .unwrap();
+    role(&[Role::Submitter]).await;
+    let sent = w.mail(&mailer, &outside).await;
+    assert!(to(&sent, "kim").is_empty(), "{sent:?}");
+    // What Kim uploaded, Kim can still open.
+    w.tenant
+        .hand_over("priya", None, "kim", &[own], true)
+        .await
+        .unwrap();
+    let sent = to(&w.mail(&mailer, &outside).await, "kim");
+    assert!(sent.contains("Own-Name.ps1") && !sent.contains("Secret-Name.ps1"));
+    // An auditor can open everything, and looks after nothing.
+    w.tenant
+        .hand_over("priya", None, "sam", &[own], false)
+        .await
+        .unwrap();
+    w.tenant
+        .hand_over("priya", None, "kim", &[own], true)
+        .await
+        .unwrap();
+    role(&[Role::Auditor]).await;
+    assert!(to(&w.mail(&mailer, &outside).await, "kim").is_empty());
+
+    // The Overview only counts what somebody can answer for, and agrees with the list it links to.
+    w.period(Some(1)).await;
+    w.later(40).await;
+    w.hourly().await;
+    role(&[Role::Submitter]).await;
+    let kim = role_session(&w.f, "kim", vec![Role::Submitter]).await;
+    let (_, page) = w.see(&kim, "").await;
+    assert!(page.contains("1 signed file you look after is overdue"));
+    let (_, page) = w.see(&kim, "signed?read=overdue&owner=me").await;
+    assert!(page.contains("1 file") && page.contains("Own-Name.ps1"));
+    w.tenant
+        .hand_over("priya", None, "lee", &[own], false)
+        .await
+        .unwrap();
+    let (_, page) = w.see(&kim, "").await;
+    assert!(!page.contains("you look after"));
+    // Handing over counts at once for the new owner, without waiting for the hour.
+    assert_eq!(w.counts(Some("lee")).await, (0, 1));
+
+    // The link on a person's page finds their files, and not those of somebody whose address ends the same.
+    let login = Some("joann@example.test");
+    let joann = w
+        .tenant
+        .remember_person("joann", "Joann", login, &[Role::Submitter]);
+    joann.await.unwrap();
+    let login = Some("ann@example.test");
+    let ann = w
+        .tenant
+        .remember_person("ann", "Ann", login, &[Role::Submitter]);
+    ann.await.unwrap();
+    w.signed("joann", "Joanns.ps1", "joanns", 1).await;
+    w.signed("ann", "Anns.ps1", "anns", 1).await;
+    let priya = w.who("priya", &[Role::OrgAdmin]).await;
+    let (_, page) = w.see(&priya, &format!("users/{}", key_of("ann"))).await;
+    let link = format!("signed?person={}", key_of("ann"));
+    assert!(page.contains(&link));
+    for more in ["", "&choose=true", "&read=no"] {
+        let (status, page) = w.see(&priya, &format!("{link}{more}")).await;
+        assert!(status == 200 && page.contains("Files that Ann looks after"));
+        assert!(page.contains("Anns.ps1") && !page.contains("Joanns.ps1"));
+    }
+    assert_eq!(w.see(&priya, "signed?person=nobody").await.0, 404);
+
+    // The database goes away in the second part. The first 200 have moved, and Lee hears about those.
+    w.mail(&mailer, &outside).await;
+    let mut many = vec![];
+    for n in 0..203 {
+        let name = format!("Many-{n}.ps1");
+        many.push(w.signed("sam", &name, &name, 1).await);
+    }
+    many.sort();
+    let when = format!("NEW.intake_id = '{}'", many[201]);
+    super::alerts::no_answer(&w.f.admin, w.org, "file_owners", "INSERT", &when, 1).await;
+    let broken = w
+        .tenant
+        .hand_over("priya", Some("sam"), "lee", &many, true)
+        .await;
+    assert!(broken.is_err());
+    assert_eq!(
+        w.entries("script.owner_changed")
+            .await
+            .iter()
+            .filter(|e| e.details["was"] == "sam" && e.details["owner"] == "lee")
+            .count(),
+        200
+    );
+    // It waits a minute, in case there's more to come.
+    assert!(to(&w.mail(&mailer, &outside).await, "lee").is_empty());
+    sqlx::query("UPDATE brigalow.outbox SET next_try=next_try-interval '1 minute' WHERE org_id=$1")
+        .bind(w.org)
+        .execute(&w.f.admin)
+        .await
+        .unwrap();
+    assert!(to(&w.mail(&mailer, &outside).await, "lee").contains("200 signed files"));
+    // Doing it again does the rest, and says so straight away.
+    let rest = w
+        .tenant
+        .hand_over("priya", Some("sam"), "lee", &many, true)
+        .await;
+    assert_eq!(rest.unwrap(), 3);
+    assert!(to(&w.mail(&mailer, &outside).await, "lee").contains("3 signed files"));
 }
