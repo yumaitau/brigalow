@@ -2238,25 +2238,32 @@ async fn at_team_08_an_upgrade_fills_in_who_sent_old_requests() {
     admin.close().await;
 }
 
-/// An upgrade while the old server is still answering. A page that holds one table and asks for another gets it, and so does the
-/// upgrade afterwards.
-#[tokio::test]
-async fn at_team_09_an_upgrade_and_a_page_dont_stop_each_other() {
-    use sqlx::SqlSafeStr;
-    let _guard = DB_SERIAL.lock().await;
-    let login = || options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
-    let admin = PgPool::connect_with(login()).await.unwrap();
-    // The roles of the database's users are the whole server's, so they have to be there already, and can't be made again.
-    MIGRATOR.run(&admin).await.unwrap();
-    let name = format!("upgrade_{}", Uuid::new_v4().simple());
-    let make = format!("CREATE DATABASE {name}");
-    sqlx::raw_sql(sqlx::AssertSqlSafe(make))
-        .execute(&admin)
-        .await
-        .unwrap();
-    let old = PgPool::connect_with(login().database(&name)).await.unwrap();
-    let steps = |last: i64| {
-        let all = MIGRATOR.iter().filter(|step| step.version <= last).cloned();
+/// A database as the version before teams left it, to upgrade while something else goes on.
+struct Before {
+    admin: PgPool,
+    /// As its owner.
+    old: PgPool,
+    name: String,
+}
+impl Before {
+    async fn new() -> Self {
+        let login = || options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
+        let admin = PgPool::connect_with(login()).await.unwrap();
+        // The database's roles are the whole server's, so they have to be there already, and can't be made again.
+        MIGRATOR.run(&admin).await.unwrap();
+        website_login(&admin).await;
+        let name = format!("upgrade_{}", Uuid::new_v4().simple());
+        run(&admin, format!("CREATE DATABASE {name}")).await;
+        let old = PgPool::connect_with(login().database(&name)).await.unwrap();
+        Self::steps(42).run(&old).await.unwrap();
+        Self { admin, old, name }
+    }
+    fn steps(last: i64) -> sqlx::migrate::Migrator {
+        use sqlx::SqlSafeStr;
+        let all = MIGRATOR
+            .iter()
+            .filter(move |step| step.version <= last)
+            .cloned();
         let all = all.map(|mut step| {
             let lines = step.sql.as_str().lines();
             let kept: Vec<&str> = lines.filter(|l| !l.starts_with("CREATE ROLE ")).collect();
@@ -2264,45 +2271,234 @@ async fn at_team_09_an_upgrade_and_a_page_dont_stop_each_other() {
             step
         });
         sqlx::migrate::Migrator::with_migrations(all.collect())
-    };
-    steps(42).run(&old).await.unwrap();
+    }
+    fn upgrade(&self) -> tokio::task::JoinHandle<Result<(), sqlx::migrate::MigrateError>> {
+        let pool = self.old.clone();
+        tokio::spawn(async move { Self::steps(43).run(&pool).await })
+    }
+    /// The old server's own login.
+    async fn server(&self) -> PgPool {
+        let login = options("brigalow_runtime", "BRIGALOW_TEST_APP_PASSWORD_FILE");
+        PgPool::connect_with(login.database(&self.name))
+            .await
+            .unwrap()
+    }
+    async fn is(&self, question: &str) -> bool {
+        let sql = sqlx::AssertSqlSafe(question.to_string());
+        sqlx::query_scalar(sql).fetch_one(&self.old).await.unwrap()
+    }
+    /// Until the upgrade waits for somebody.
+    async fn waits(
+        &self,
+        upgrade: &tokio::task::JoinHandle<Result<(), sqlx::migrate::MigrateError>>,
+    ) {
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')";
+        while !self.is(waits).await {
+            assert!(!upgrade.is_finished(), "it didn't wait for anybody");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    async fn close(self) {
+        self.old.close().await;
+        run(
+            &self.admin,
+            format!("DROP DATABASE {} WITH (FORCE)", self.name),
+        )
+        .await;
+        self.admin.close().await;
+    }
+}
+/// Something that isn't allowed inside a transaction, or several statements.
+async fn run(pool: &PgPool, sql: String) {
+    let done = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await;
+    done.unwrap();
+}
 
-    let mut page = old.begin().await.unwrap();
+/// An upgrade while the old server is still answering. A page that holds one table and asks for another gets it, and so does the
+/// upgrade afterwards.
+#[tokio::test]
+async fn at_team_09_an_upgrade_and_a_page_dont_stop_each_other() {
+    let _guard = DB_SERIAL.lock().await;
+    let db = Before::new().await;
+    let mut page = db.old.begin().await.unwrap();
     let count = |table: &str| {
         sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM brigalow.{table}"
         )))
     };
     count("outbox").fetch_one(&mut *page).await.unwrap();
-    let (upgrade, pool) = (steps(43), old.clone());
-    let upgrade = tokio::spawn(async move { upgrade.run(&pool).await });
-    let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock')";
-    while !sqlx::query_scalar::<_, bool>(waits)
-        .fetch_one(&old)
-        .await
-        .unwrap()
-    {
-        assert!(!upgrade.is_finished(), "it didn't wait for the page");
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    let upgrade = db.upgrade();
+    db.waits(&upgrade).await;
     for table in ["rechecks", "sign_requests", "script_intakes"] {
         count(table).fetch_one(&mut *page).await.unwrap();
     }
     page.commit().await.unwrap();
     upgrade.await.unwrap().unwrap();
-    let rules: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_policies WHERE schemaname='brigalow' AND policyname='reach'",
-    )
-    .fetch_one(&old)
-    .await
-    .unwrap();
-    assert_eq!(rules, 19);
-    old.close().await;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "DROP DATABASE {name} WITH (FORCE)"
-    )))
-    .execute(&admin)
-    .await
-    .unwrap();
-    admin.close().await;
+    let rules =
+        "SELECT count(*)=19 FROM pg_policies WHERE schemaname='brigalow' AND policyname='reach'";
+    assert!(db.is(rules).await);
+    db.close().await;
+}
+
+/// Somebody stops a file in Payroll on the old server, before the upgrade, while it waits, and after it. Finance has the same file.
+/// What they said is always written down as said about Payroll's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_team_14_a_stop_during_an_upgrade_stays_with_its_file() {
+    let _guard = DB_SERIAL.lock().await;
+    let db = Before::new().await;
+    let org = Uuid::new_v4();
+    let (payroll, finance, key, policy) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    run(&db.old, format!(
+        "INSERT INTO brigalow.organisations VALUES ('{org}','old');
+         INSERT INTO brigalow.projects VALUES ('{org}','{payroll}','Payroll'), ('{org}','{finance}','Finance');
+         INSERT INTO brigalow.signing_keys (org_id,id,project_id) VALUES ('{org}','{key}','{payroll}');
+         INSERT INTO brigalow.policies (org_id,id,project_id,key_id) VALUES ('{org}','{policy}','{payroll}','{key}');"
+    )).await;
+    let mut pairs = vec![];
+    for n in 1..4 {
+        let (theirs, ours) = (Uuid::new_v4(), Uuid::new_v4());
+        for (id, project) in [(theirs, payroll), (ours, finance)] {
+            run(&db.old, format!(
+                "INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,state,record,content)
+                     VALUES ('{org}','{id}','{project}','pat','submitted','{{\"name\":\"x.ps1\"}}','x');
+                 INSERT INTO brigalow.fingerprints (org_id,intake_id,value) VALUES ('{org}','{id}',decode(repeat('0{n}',32),'hex'));"
+            )).await;
+        }
+        pairs.push((theirs, ours));
+    }
+    let server = db.server().await;
+    // Exactly what version 1.121 writes: the file, its copy, and a line in the log about each.
+    let stops = |(theirs, ours): (Uuid, Uuid), hold: Duration| {
+        let server = server.clone();
+        async move {
+            let mut tx = server.begin().await.unwrap();
+            let all = format!("SELECT set_config('brigalow.org_id','{org}',true)");
+            sqlx::query(sqlx::AssertSqlSafe(all))
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            for (id, details) in [(theirs, "{}"), (ours, "{\"same_file\":true}")] {
+                let row = format!(
+                    "INSERT INTO brigalow.rechecks (org_id,intake_id,found,found_at,read_by,read_at,stopped_reason)
+                     VALUES ('{org}','{id}','{{}}',now(),'kim',now(),'Wipes the payroll server')"
+                );
+                sqlx::query(sqlx::AssertSqlSafe(row))
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                let log = format!(
+                    "INSERT INTO brigalow.audit_entries (org_id,seq,entry)
+                     SELECT '{org}', n, jsonb_build_object('org_id','{org}','seq',n,'action','script.stopped','subject','{id}','details','{details}'::jsonb)
+                     FROM (SELECT coalesce(max(seq),0)+1 AS n FROM brigalow.audit_entries WHERE org_id='{org}') s"
+                );
+                sqlx::query(sqlx::AssertSqlSafe(log))
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            tokio::time::sleep(hold).await;
+            tx.commit().await.unwrap();
+        }
+    };
+    stops(pairs[0], Duration::ZERO).await;
+    let saving = tokio::spawn(stops(pairs[1], Duration::from_secs(2)));
+    let half = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation='brigalow.rechecks'::regclass AND mode='RowExclusiveLock')";
+    while !db.is(half).await {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let upgrade = db.upgrade();
+    db.waits(&upgrade).await;
+    assert!(
+        !saving.is_finished(),
+        "the stop was saved before the upgrade came to it"
+    );
+    saving.await.unwrap();
+    upgrade.await.unwrap().unwrap();
+    stops(pairs[2], Duration::ZERO).await;
+    for (when, (theirs, ours)) in ["before", "during", "after"].into_iter().zip(pairs) {
+        let about: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT intake_id, copied_from FROM brigalow.rechecks WHERE intake_id=ANY($1) ORDER BY copied_from NULLS FIRST",
+        )
+        .bind([theirs, ours])
+        .fetch_all(&db.old)
+        .await
+        .unwrap();
+        assert_eq!(about, [(theirs, None), (ours, Some(theirs))], "{when}");
+    }
+    server.close().await;
+    db.close().await;
+}
+
+/// Postgres cleans up a big table by itself, slowly, while the old server answers. The upgrade gets its turn all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn at_team_15_an_upgrade_gets_past_an_automatic_vacuum() {
+    let _guard = DB_SERIAL.lock().await;
+    let db = Before::new().await;
+    let org = Uuid::new_v4();
+    // Hours of work for it: a table that changed a lot, and hardly any speed.
+    run(&db.old, format!(
+        "INSERT INTO brigalow.organisations VALUES ('{org}','old');
+         INSERT INTO brigalow.audit_entries (org_id,seq,entry)
+             SELECT '{org}', n, jsonb_build_object('org_id','{org}','seq',n,'x',repeat(md5(n::text),20)) FROM generate_series(1,20000) n;
+         ALTER TABLE brigalow.audit_entries SET (autovacuum_vacuum_threshold=1, autovacuum_vacuum_scale_factor=0,
+             autovacuum_analyze_threshold=1000000, autovacuum_vacuum_cost_delay=100, autovacuum_vacuum_cost_limit=1);
+         DELETE FROM brigalow.audit_entries WHERE seq%3=0;"
+    )).await;
+    run(&db.admin, "ALTER SYSTEM SET autovacuum_naptime='1s'".into()).await;
+    run(&db.admin, "SELECT pg_reload_conf()".into()).await;
+    let cleans = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+        AND backend_type='autovacuum worker' AND query LIKE '%audit_entries%')";
+    let mut started = false;
+    for _ in 0..600 {
+        started = db.is(cleans).await;
+        if started {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    run(&db.admin, "ALTER SYSTEM RESET autovacuum_naptime".into()).await;
+    run(&db.admin, "SELECT pg_reload_conf()".into()).await;
+    assert!(started, "Postgres didn't start to clean it up");
+    // Pages of the old server, which hold one table while they ask for the next.
+    let (server, done) = (db.server().await, Arc::new(AtomicBool::new(false)));
+    let pages = (0..4).map(|_| {
+        let (server, done) = (server.clone(), done.clone());
+        tokio::spawn(async move {
+            let mut longest = Duration::ZERO;
+            while !done.load(SeqCst) {
+                let from = std::time::Instant::now();
+                let mut tx = server.begin().await.unwrap();
+                for table in ["outbox", "script_intakes", "rechecks", "audit_entries"] {
+                    let read =
+                        format!("SELECT count(*) FROM (SELECT 1 FROM brigalow.{table} LIMIT 50) s");
+                    sqlx::query(sqlx::AssertSqlSafe(read))
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tx.commit().await.unwrap();
+                longest = longest.max(from.elapsed());
+            }
+            longest
+        })
+    });
+    let pages: Vec<_> = pages.collect();
+    let from = std::time::Instant::now();
+    let upgraded = db.upgrade().await.unwrap();
+    let took = from.elapsed();
+    done.store(true, SeqCst);
+    for page in pages {
+        let longest = page.await.expect("a page of the old server failed");
+        assert!(longest < Duration::from_secs(5), "a page took {longest:?}");
+    }
+    upgraded.unwrap();
+    assert!(took < Duration::from_secs(20), "it took {took:?}");
+    server.close().await;
+    db.close().await;
 }

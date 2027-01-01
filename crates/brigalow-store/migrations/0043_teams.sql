@@ -7,40 +7,62 @@
 -- Each rule reads a setting once, as (SELECT current_setting(...)), and not again for every row. That's over 50 times faster on
 -- a long list. A test checks it.
 
--- Files that were stopped only because they're the same as one that somebody had stopped. The log says so, and reading it can take a
--- moment, so it comes before anything that others wait for.
+-- Files that were stopped only because they're the same as one that somebody had stopped. The log says so. Reading all of it can take
+-- a moment, so most of that comes before anything that others wait for. What's added meanwhile is read again below.
+CREATE TEMP TABLE read_so_far ON COMMIT DROP AS SELECT org_id, max(seq) AS seq FROM brigalow.audit_entries GROUP BY org_id;
 CREATE TEMP TABLE stopped_copies ON COMMIT DROP AS
-SELECT DISTINCT org_id, (entry->>'subject')::uuid AS id FROM brigalow.audit_entries
+SELECT org_id, (entry->>'subject')::uuid AS id FROM brigalow.audit_entries
 WHERE entry->>'action' = 'script.stopped' AND entry->'details'->>'same_file' = 'true';
 
 -- This changes nearly every table, and the old server can still be answering. A page that reads one of them and then needs another
--- would wait for this, while this waits for the page. So this takes all of them first. If it can't have them all within a moment, it
--- lets go of every one, so that pages can finish, and tries again. After about 30 seconds it gives up. Nothing is changed then, and
--- it's safe to run again.
+-- would wait for this, while this waits for the page. So it takes all of them first, and it lets go of every one if it can't have them
+-- all within 0.3 seconds. Then it waits for the one it couldn't have, without holding any other, and tries again.
+-- It waits for that one a little longer than `deadlock_timeout`: Postgres only stops an automatic clean-up of a table for somebody who
+-- has waited that long. After 60 seconds this gives up. Nothing is changed then, and it's safe to run again.
 DO $$
 DECLARE
-    tries int := 0;
+    -- The busiest first.
+    tables text[] := ARRAY['audit_entries', 'script_intakes', 'sign_requests', 'rechecks', 'folders', 'folder_files', 'fingerprints',
+        'file_owners', 'still_needed', 'files_due', 'file_holds', 'script_readings', 'script_observables', 'late_matches',
+        'approval_decisions', 'changed_minds', 'audit_checkpoints', 'outbox', 'webhook_outbox', 'projects'];
+    patience int := extract(epoch FROM current_setting('deadlock_timeout')::interval) * 1000 + 300;
+    gives_up timestamptz := clock_timestamp() + interval '60 seconds';
+    this_try timestamptz;
+    t text;
 BEGIN
-    -- Well under the second after which Postgres stops one of two that wait for each other.
-    PERFORM set_config('lock_timeout', '200ms', true);
     LOOP
+        this_try := clock_timestamp() + interval '300 milliseconds';
         BEGIN
-            LOCK TABLE brigalow.script_intakes, brigalow.sign_requests, brigalow.folders, brigalow.rechecks, brigalow.fingerprints,
-                brigalow.file_owners, brigalow.still_needed, brigalow.files_due, brigalow.file_holds, brigalow.script_readings,
-                brigalow.script_observables, brigalow.late_matches, brigalow.approval_decisions, brigalow.changed_minds,
-                brigalow.folder_files, brigalow.audit_entries, brigalow.audit_checkpoints, brigalow.outbox, brigalow.webhook_outbox,
-                brigalow.projects IN ACCESS EXCLUSIVE MODE;
+            FOREACH t IN ARRAY tables LOOP
+                PERFORM set_config('lock_timeout',
+                    greatest(1, ceil(extract(epoch FROM this_try - clock_timestamp()) * 1000))::int || 'ms', true);
+                EXECUTE format('LOCK TABLE brigalow.%I IN ACCESS EXCLUSIVE MODE', t);
+            END LOOP;
             EXIT;
         EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
-            tries := tries + 1;
-            IF tries >= 100 THEN
-                RAISE;
+            IF clock_timestamp() > gives_up THEN
+                RAISE EXCEPTION 'something has used the table % for a minute', t
+                    USING HINT = 'Nothing was changed. Run this again, or stop the old server first.', ERRCODE = 'lock_not_available';
             END IF;
-            PERFORM pg_sleep(0.1);
         END;
+        -- An error is the only way to let go of a lock before the end.
+        BEGIN
+            PERFORM set_config('lock_timeout', patience || 'ms', true);
+            EXECUTE format('LOCK TABLE brigalow.%I IN ACCESS EXCLUSIVE MODE', t);
+            RAISE EXCEPTION USING ERRCODE = 'lock_not_available';
+        EXCEPTION WHEN lock_not_available THEN
+            NULL;
+        END;
+        -- For pages that waited behind this one.
+        PERFORM pg_sleep(0.05);
     END LOOP;
 END $$;
 SET LOCAL lock_timeout = '10s';
+
+INSERT INTO stopped_copies
+SELECT o.org_id, (e.entry->>'subject')::uuid FROM brigalow.organisations o LEFT JOIN read_so_far r ON r.org_id = o.org_id
+JOIN brigalow.audit_entries e ON e.org_id = o.org_id AND e.seq > coalesce(r.seq, -1)
+WHERE e.entry->>'action' = 'script.stopped' AND e.entry->'details'->>'same_file' = 'true';
 
 -- These roles are kept apart from the ones for the whole organisation, so that an older version can't take one for the other.
 CREATE TABLE brigalow.project_roles (
@@ -78,6 +100,20 @@ UPDATE brigalow.rechecks c SET copied_from = coalesce((
       AND NOT EXISTS (SELECT 1 FROM stopped_copies o WHERE o.org_id = s.org_id AND o.id = s.intake_id)
     ORDER BY s.read_at LIMIT 1), '00000000-0000-0000-0000-000000000000')
 FROM stopped_copies o WHERE o.org_id = c.org_id AND o.id = c.intake_id AND c.stopped_reason IS NOT NULL;
+-- An old server that's still running stops copies without saying so. It always writes down the same words, after the file that they
+-- were about, so the database fills it in. If two people really typed the same words about the same file, nobody is told too much.
+CREATE FUNCTION brigalow.copied_from() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    SELECT coalesce(s.copied_from, s.intake_id) INTO NEW.copied_from
+    FROM brigalow.fingerprints a
+    JOIN brigalow.fingerprints b ON b.org_id = a.org_id AND b.value = a.value AND b.intake_id <> a.intake_id
+    JOIN brigalow.rechecks s ON s.org_id = b.org_id AND s.intake_id = b.intake_id AND s.stopped_reason = NEW.stopped_reason
+    WHERE a.org_id = NEW.org_id AND a.intake_id = NEW.intake_id
+    ORDER BY s.copied_from IS NULL DESC, s.read_at DESC LIMIT 1;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER copied_from BEFORE INSERT OR UPDATE OF stopped_reason ON brigalow.rechecks
+    FOR EACH ROW WHEN (NEW.stopped_reason IS NOT NULL AND NEW.copied_from IS NULL) EXECUTE FUNCTION brigalow.copied_from();
 
 -- Who sent a request, so that a rule doesn't have to unpack its whole record. Working it out for every request here would keep
 -- signing waiting for half a minute on a large site. So it starts empty, and `brigalow-admin migrate` fills it in afterwards, a few
