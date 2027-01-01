@@ -220,5 +220,53 @@ fn at_key_03_and_cert_01_02_softhsm() {
         assert_eq!(backend.protections(&key).unwrap(), (true, false));
         backend.disable(&key).unwrap();
     }
+    each_hash_through_an_hsm(&backend);
     exercise(&backend, &[Algorithm::Rsa3072, Algorithm::P256]);
+}
+/// AT-POL-05: the longer hashes through PKCS #11, checked by OpenSSL. Only RSA keys take them.
+#[cfg(feature = "pkcs11-tests")]
+fn each_hash_through_an_hsm(backend: &dyn KeyBackend) {
+    use brigalow_crypto::DigestAlgorithm;
+    use sha2::Digest;
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let file = b"a file that somebody wants signed";
+    std::fs::write(d.join("file"), file).unwrap();
+    let key = backend
+        .generate(Algorithm::Rsa3072, Purpose::Intake)
+        .unwrap();
+    std::fs::write(d.join("key.der"), backend.public_key(&key).unwrap()).unwrap();
+    let curve = backend.generate(Algorithm::P256, Purpose::Test).unwrap();
+    for (hash, name, digest) in [
+        (
+            DigestAlgorithm::Sha256,
+            "-sha256",
+            sha2::Sha256::digest(file).to_vec(),
+        ),
+        (
+            DigestAlgorithm::Sha384,
+            "-sha384",
+            sha2::Sha384::digest(file).to_vec(),
+        ),
+        (
+            DigestAlgorithm::Sha512,
+            "-sha512",
+            sha2::Sha512::digest(file).to_vec(),
+        ),
+    ] {
+        let signature = backend.sign_digest(&key, hash, &digest).unwrap();
+        std::fs::write(d.join("signature"), signature).unwrap();
+        let checked = std::process::Command::new("openssl")
+            .current_dir(d)
+            .args(["dgst", name, "-keyform", "DER", "-verify", "key.der"])
+            .args(["-signature", "signature", "file"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&checked.stderr);
+        assert!(checked.status.success(), "{name}: {said}");
+        let fits = hash == DigestAlgorithm::Sha256;
+        assert_eq!(backend.sign_digest(&curve, hash, &digest).is_ok(), fits);
+        // A hash of another length never reaches the HSM.
+        assert!(backend.sign_digest(&key, hash, &digest[1..]).is_err());
+    }
 }
