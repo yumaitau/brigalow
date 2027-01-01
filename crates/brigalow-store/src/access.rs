@@ -131,6 +131,10 @@ impl Approvers {
         });
         there.map(|(actor, _)| actor)
     }
+    /// Whether somebody can only in some projects. Then "anyone with the Approver role" isn't the whole truth.
+    pub fn in_teams(&self) -> bool {
+        self.all.iter().any(|(_, projects)| projects.is_some())
+    }
     pub fn everybody(&self) -> impl Iterator<Item = &String> {
         self.all.iter().map(|(actor, _)| actor)
     }
@@ -173,6 +177,8 @@ pub struct RoleChange {
     pub has: bool,
     /// It's because they were blocked, or no longer are.
     pub block: bool,
+    /// Whether they're blocked now. That's for every project, and only a change for the whole organisation says so.
+    pub blocked: bool,
     /// The project it's about. Nothing for the whole organisation.
     pub project: Option<Uuid>,
 }
@@ -271,12 +277,23 @@ impl Tenant {
         actor: &str,
         wanted: &[(Role, Uuid)],
     ) -> Result<(), Error> {
-        // Nobody changes their own access, here either.
+        let mut tx = self.may_change(by, actor).await?;
+        if let Some(change) = self.give_in_projects(&mut tx, by, actor, wanted).await? {
+            let ended = self.end_sessions(&mut tx, actor, false).await?;
+            self.say_projects(&mut tx, by, actor, change, Some(ended))
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Starts a change to somebody's access. Nobody changes their own, so one account can't give itself a second role.
+    async fn may_change(
+        &self,
+        by: &str,
+        actor: &str,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, Error> {
         if by == actor {
             return Err(Error::Forbidden);
-        }
-        if wanted.iter().any(|(role, _)| !role.fits_a_project()) {
-            return Err(Error::Invalid);
         }
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
@@ -287,16 +304,31 @@ impl Tenant {
         .bind(actor)
         .fetch_one(&mut *tx)
         .await?;
+        match known {
+            true => Ok(tx),
+            false => Err(Error::NotFound),
+        }
+    }
+    /// What changed, for the log. Nothing, if they had exactly these.
+    async fn give_in_projects(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        by: &str,
+        actor: &str,
+        wanted: &[(Role, Uuid)],
+    ) -> Result<Option<serde_json::Value>, Error> {
+        if wanted.iter().any(|(role, _)| !role.fits_a_project()) {
+            return Err(Error::Invalid);
+        }
         let names: Vec<(Uuid, String)> =
             sqlx::query_as("SELECT id, name FROM brigalow.projects WHERE org_id=$1")
                 .bind(self.org_id)
-                .fetch_all(&mut *tx)
+                .fetch_all(&mut **tx)
                 .await?;
         let names: HashMap<Uuid, String> = names.into_iter().collect();
-        if !known
-            || wanted
-                .iter()
-                .any(|(_, project)| !names.contains_key(project))
+        if wanted
+            .iter()
+            .any(|(_, project)| !names.contains_key(project))
         {
             return Err(Error::NotFound);
         }
@@ -304,7 +336,10 @@ impl Tenant {
             let given = all.into_iter().filter(|r| !r.from_group);
             given.map(|r| (r.role, r.project)).collect()
         };
-        let was = given(self.roles_by_project(&mut tx, actor).await?);
+        let was = given(self.roles_by_project(tx, actor).await?);
+        if was.iter().all(|r| wanted.contains(r)) && wanted.iter().all(|r| was.contains(r)) {
+            return Ok(None);
+        }
         for (role, project) in was.iter().filter(|r| !wanted.contains(r)) {
             sqlx::query(
                 "DELETE FROM brigalow.project_roles WHERE org_id=$1 AND actor=$2 AND role=$3 AND project_id=$4 AND source='given'",
@@ -313,7 +348,7 @@ impl Tenant {
             .bind(actor)
             .bind(role.as_str())
             .bind(project)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
         for (role, project) in wanted.iter().filter(|r| !was.contains(r)) {
@@ -326,26 +361,45 @@ impl Tenant {
             .bind(role.as_str())
             .bind(project)
             .bind(by)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
-        let now = given(self.roles_by_project(&mut tx, actor).await?);
-        let ended = self.end_sessions(&mut tx, actor, false).await?;
+        let now = given(self.roles_by_project(tx, actor).await?);
         let said = |roles: &[(Role, Uuid)]| -> Vec<serde_json::Value> {
             // With the project's name, so that the log can be read by itself.
             let one = |(role, project): &(Role, Uuid)| serde_json::json!({"role":role,"project":project,"name":names.get(project)});
             roles.iter().map(one).collect()
         };
-        self.append(
-            &mut tx,
-            by,
-            "access.projects_changed",
-            actor,
-            serde_json::json!({"roles":said(&now),"was":{"roles":said(&was)},"sessions_ended":ended}),
+        Ok(Some(
+            serde_json::json!({"roles":said(&now),"was":{"roles":said(&was)}}),
+        ))
+    }
+    async fn say_projects(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        by: &str,
+        actor: &str,
+        mut change: serde_json::Value,
+        ended: Option<i64>,
+    ) -> Result<(), Error> {
+        if let Some(ended) = ended {
+            change["sessions_ended"] = ended.into();
+        }
+        self.append(tx, by, "access.projects_changed", actor, change)
+            .await?;
+        Ok(())
+    }
+    /// Whether anybody has a role in a single project. Until then, nothing on a page says that there is such a thing.
+    pub async fn uses_teams(&self) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let any = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.project_roles WHERE org_id=$1)",
         )
+        .bind(self.org_id)
+        .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(any)
     }
     /// Everyone who has signed in, by name.
     pub async fn users(&self) -> Result<Vec<User>, Error> {
@@ -419,10 +473,17 @@ impl Tenant {
     }
     /// Replaces what an administrator gave `actor`, and signs them out so it applies at once.
     pub async fn set_access(&self, by: &str, actor: &str, access: &Access) -> Result<(), Error> {
-        // Nobody changes their own access, so one account can't give itself a second role.
-        if by == actor {
-            return Err(Error::Forbidden);
-        }
+        self.set_everything(by, actor, access, None).await
+    }
+    /// The same, with their roles in single projects, if somebody chose those too. It's all or nothing: somebody who's moving to a
+    /// team never has neither kind of role, or both, because the second half failed.
+    pub async fn set_everything(
+        &self,
+        by: &str,
+        actor: &str,
+        access: &Access,
+        in_projects: Option<&[(Role, Uuid)]>,
+    ) -> Result<(), Error> {
         if access.roles.iter().any(|r| !r.can_be_given()) {
             return Err(Error::Invalid);
         }
@@ -448,8 +509,7 @@ impl Tenant {
             }
             None => None,
         };
-        let mut tx = self.begin().await?;
-        self.lock_audit(&mut tx).await?;
+        let mut tx = self.may_change(by, actor).await?;
         let was: Option<(Vec<String>, Option<Vec<String>>, bool)> = sqlx::query_as(
             "SELECT roles, file_types, blocked FROM brigalow.access WHERE org_id=$1 AND actor=$2",
         )
@@ -458,16 +518,6 @@ impl Tenant {
         .fetch_optional(&mut *tx)
         .await?;
         let (old_roles, old_types, was_blocked) = was.unwrap_or_default();
-        let known: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM brigalow.people WHERE org_id=$1 AND actor=$2)",
-        )
-        .bind(self.org_id)
-        .bind(actor)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !known {
-            return Err(Error::NotFound);
-        }
         let role_names = names(&roles);
         sqlx::query(
             "INSERT INTO brigalow.access (org_id,actor,roles,file_types,blocked,changed_by) VALUES ($1,$2,$3,$4,$5,$6)
@@ -495,6 +545,12 @@ impl Tenant {
             }),
         )
         .await?;
+        if let Some(wanted) = in_projects {
+            if let Some(change) = self.give_in_projects(&mut tx, by, actor, wanted).await? {
+                // The entry above says how many sessions ended.
+                self.say_projects(&mut tx, by, actor, change, None).await?;
+            }
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -632,6 +688,7 @@ impl Whole {
                     had: approver(&d["was"]),
                     has: approver(&d),
                     block: (d["was"]["blocked"] == true) != (d["blocked"] == true),
+                    blocked: d["blocked"] == true,
                     project: None,
                 });
                 continue;
@@ -646,6 +703,7 @@ impl Whole {
                 had: was.contains(&project),
                 has: now.contains(&project),
                 block: false,
+                blocked: false,
                 project: Some(project),
             }));
         }

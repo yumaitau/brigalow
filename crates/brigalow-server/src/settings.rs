@@ -27,11 +27,17 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
         }
     }
     let (mut groups, mut sign_in, mut pipelines) = (Map::new(), Map::new(), vec![]);
+    let mut team_groups = Map::new();
     let authorities = state.identity.iter().flat_map(|i| &i.config.authorities);
     for a in authorities.filter(|a| a.org_id == org) {
         let mut how = json!({"issuer":a.issuer,"keys":a.jwks_url});
         if let Some(human) = &a.human {
             groups.insert(a.name.clone(), json!(human.group_roles));
+            if !human.group_projects.is_empty() {
+                let mut all: Vec<Value> = human.group_projects.iter().map(|g| json!(g)).collect();
+                all.sort_by_cached_key(Value::to_string);
+                team_groups.insert(a.name.clone(), json!(all));
+            }
             how["app"] = json!(human.client_id);
             how["scope"] = json!(human.scope);
             how["person"] = json!(human.subject_claim);
@@ -59,6 +65,9 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
     let mut all = json!({"uploads":uploads,"groups":groups,"sign_in":sign_in,"pipelines":pipelines,"checks":checks,
            "timestamps":state.tsa.as_ref().map(|t| t.names()),"test_only":state.mode == crate::config::Mode::Lab});
     // Left out when they aren't used, so an upgrade by itself doesn't look like a change.
+    if !team_groups.is_empty() {
+        all["group_projects"] = json!(team_groups);
+    }
     if let Some(seconds) = state.portal.lock {
         all["lock_after_minutes"] = json!(seconds / 60);
     }
@@ -150,6 +159,39 @@ pub(crate) fn without_a_person(
         _ => None,
     }
 }
+/// When one person could approve in a project and when not, from every change to their access. A role for the whole organisation counts
+/// there too. So somebody who moves from that to a role in this project hasn't lost anything here, and being blocked counts in each.
+fn could_approve(project: Uuid, who: &str, changes: &[RoleChange]) -> Vec<RoleChange> {
+    let theirs = changes.iter().filter(|c| c.actor == who);
+    let theirs: Vec<_> = theirs
+        .filter(|c| c.project.is_none_or(|p| p == project))
+        .collect();
+    let first = |inside: bool| theirs.iter().find(|c| c.project.is_some() == inside);
+    let mut everywhere = first(false).is_some_and(|c| c.had);
+    let mut here = first(true).is_some_and(|c| c.had);
+    let mut blocked = first(false).is_some_and(|c| c.blocked != c.block);
+    let mut out: Vec<RoleChange> = vec![];
+    for change in theirs {
+        let had = everywhere || (here && !blocked);
+        match change.project {
+            Some(_) => here = change.has,
+            None => (everywhere, blocked) = (change.has, change.blocked),
+        }
+        let has = everywhere || (here && !blocked);
+        // One save takes the wider role away and gives the other, and the log has an entry for each.
+        let moved = |last: &mut RoleChange| {
+            last.had && !last.has && has && last.by == change.by && change.at - last.at <= 5
+        };
+        if out.pop_if(moved).is_none() && had != has {
+            out.push(RoleChange {
+                had,
+                has,
+                ..change.clone()
+            });
+        }
+    }
+    out
+}
 /// Who approved something with a role they'd only just been given, or that was soon taken away again. An administrator can make a
 /// friend an approver for ten minutes, and otherwise nothing about the file would say so. A role in another project has nothing to do
 /// with it. It's a fact and not a verdict: new approvers have a first week too.
@@ -161,17 +203,13 @@ pub(crate) fn short_lived(
 ) -> Vec<String> {
     const WEEK: i64 = 7 * 86_400;
     let one = |(who, approved): &(&str, i64)| {
-        let theirs: Vec<_> = changes
-            .iter()
-            .filter(|c| c.actor == **who && c.had != c.has)
-            .filter(|c| c.project.is_none_or(|p| p == project))
-            .collect();
+        let theirs = could_approve(project, who, changes);
         // Times are whole seconds, so one in the same second as the approval counts for whichever side makes sense.
         let from = theirs.iter().rposition(|c| c.has && c.at <= *approved);
         let after = from.map_or(0, |n| n + 1);
         let taken = theirs[after..].iter().find(|c| c.had);
         let had_it = taken.is_none_or(|c| c.at >= *approved);
-        let given = from.map(|n| theirs[n]).filter(|_| had_it);
+        let given = from.map(|n| &theirs[n]).filter(|_| had_it);
         let given = given.filter(|c| approved - c.at < WEEK);
         let taken = taken.filter(|c| had_it && c.at - approved < WEEK);
         let name = people.full(who);
@@ -239,7 +277,7 @@ pub(crate) fn approvals_needed(
         .iter()
         .any(|a| a == brigalow_core::approvals::ANY_REVIEWER);
     match anyone {
-        true => format!("{count}, from anyone with the Approver role"),
+        true => format!("{count}, from {}", people.anyone()),
         false => {
             let names: Vec<_> = rule.approvers.iter().map(|a| people.full(a)).collect();
             format!("{count}, from {}", names.join(" or "))
@@ -294,6 +332,10 @@ pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
     }
     for (key, name) in [
         ("groups", "Which groups give people roles"),
+        (
+            "group_projects",
+            "Which groups give people roles in one project",
+        ),
         ("sign_in", "How people and pipelines sign in"),
         ("pipelines", "Which build pipelines are trusted"),
         ("checks", "The checks before signing"),
@@ -363,6 +405,7 @@ mod tests {
             had,
             has,
             block: false,
+            blocked: false,
             project: None,
         };
         let day = 86_400;
@@ -404,6 +447,7 @@ mod tests {
         // Being blocked isn't losing a role.
         let block = |at: i64, had: bool, has: bool| RoleChange {
             block: true,
+            blocked: had,
             ..change("vic", at, had, has)
         };
         let blocked = [block(t - 60, false, true), block(t + 60, true, false)];
@@ -432,6 +476,34 @@ mod tests {
         let there = std::slice::from_ref(&there);
         assert_eq!(short_lived(payroll, there, &[("zoe", t)], &people).len(), 1);
         assert!(short_lived(finance, there, &[("zoe", t)], &people).is_empty());
+        // Moving from the whole organisation to one project takes nothing away there, in one save or in two. Anywhere else, it does.
+        let inside = |project, at, had, has| RoleChange {
+            project: Some(project),
+            ..change("mia", at, had, has)
+        };
+        let wide = change("mia", t + 600, true, false);
+        for moved in [
+            [wide.clone(), inside(payroll, t + 600, false, true)],
+            [inside(payroll, t + 60, false, true), wide],
+        ] {
+            assert!(short_lived(payroll, &moved, &[("mia", t)], &people).is_empty());
+            let gone = short_lived(finance, &moved, &[("mia", t)], &people);
+            assert!(gone[0].contains("lost the Approver role in Brigalow 10 minutes after"));
+        }
+        // Being blocked counts for somebody who only ever had the role in a project, too.
+        let blocked = [
+            inside(payroll, 3 * day, false, true),
+            RoleChange {
+                block: true,
+                blocked: true,
+                ..change("mia", t + 60, false, false)
+            },
+        ];
+        let said = short_lived(payroll, &blocked, &[("mia", t)], &people);
+        assert!(
+            said[0].contains("was blocked 1 minute after approving"),
+            "{said:?}"
+        );
     }
     #[test]
     fn each_rule_that_changed_is_named() {

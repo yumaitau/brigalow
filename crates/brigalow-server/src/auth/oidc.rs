@@ -299,14 +299,21 @@ impl Identity {
     ) -> Result<SignedIn, AuthError> {
         // No groups, or too many for the provider to list, means no roles from them. The caller
         // decides whether the person has any other way in.
+        let groups = claims["groups"].as_array().into_iter().flatten();
+        let groups: std::collections::BTreeSet<&str> =
+            groups.filter_map(serde_json::Value::as_str).collect();
         let mut roles = Vec::new();
-        for group in claims["groups"].as_array().into_iter().flatten() {
-            if let Some(role) = group.as_str().and_then(|g| h.group_roles.get(g)) {
-                if !roles.contains(role) {
-                    roles.push(*role);
-                }
+        for role in groups.iter().filter_map(|g| h.group_roles.get(*g)) {
+            if !roles.contains(role) {
+                roles.push(*role);
             }
         }
+        // Never among the ones above, which are for the whole organisation. The store leaves out a project that it doesn't have.
+        let inside = h
+            .group_projects
+            .iter()
+            .filter(|one| groups.contains(one.group.as_str()));
+        let group_projects = inside.map(|one| (one.role, one.project)).collect();
         // Microsoft Entra ID says that it left them out, and where a program could ask. Brigalow has no permission to.
         let groups_left_out = !claims["groups"].is_array()
             && (claims["_claim_names"]["groups"].is_string() || claims["hasgroups"] == true);
@@ -322,7 +329,7 @@ impl Identity {
             confirmed: claims["iat"].as_i64().ok_or(AuthError)?.min(now()),
             name: text("name", 200),
             login: text("preferred_username", 320).or_else(|| text("email", 320)),
-            group_projects: vec![],
+            group_projects,
             groups_left_out,
         })
     }

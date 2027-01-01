@@ -32,6 +32,10 @@ pub struct HumanConfig {
     pub logout_url: Option<String>,
     #[serde(default)]
     pub group_roles: BTreeMap<String, Role>,
+    /// Groups that give a role in one project only. They have a list of their own, because an older version would take anything in
+    /// `group_roles` to be for the whole organisation. It doesn't know this one, and won't start with it.
+    #[serde(default)]
+    pub group_projects: Vec<GroupProject>,
     /// The claim that identifies a person. Entra's `sub` can differ between applications, so
     /// `oid` (which needs the `profile` scope) is required before command-line sign-in.
     #[serde(default = "default_subject_claim")]
@@ -39,6 +43,44 @@ pub struct HumanConfig {
     /// None unless the operator lets people sign in with another tool's access token.
     #[serde(default)]
     pub cli: Option<CliConfig>,
+}
+/// Everybody in `group` has `role` in `project`, and nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupProject {
+    pub group: String,
+    pub role: Role,
+    pub project: Uuid,
+}
+/// More than any organisation needs: 500 projects with four groups each.
+const MOST_GROUP_PROJECTS: usize = 2000;
+impl HumanConfig {
+    /// What's wrong with the groups, if anything. It never repeats a group's name or ID.
+    fn wrong_groups(&self) -> Option<String> {
+        let all = &self.group_projects;
+        if all.len() > MOST_GROUP_PROJECTS {
+            return Some(format!(
+                "human.group_projects can have at most {MOST_GROUP_PROJECTS} entries"
+            ));
+        }
+        for (n, one) in (1..).zip(all) {
+            let why = if one.group.trim().is_empty() || one.group.chars().any(char::is_control) {
+                "has no group, or one with a character it can't have"
+            } else if one.project.is_nil() {
+                "has a project that's all zeros"
+            } else if !one.role.fits_a_project() {
+                "has a role that can't be for one project. It can be submitter, approver, auditor or project_admin"
+            } else if self.group_roles.contains_key(&one.group) {
+                "has a group that's in human.group_roles too. That gives everybody in it the role for the whole organisation, so they'd see every project. Keep the group in one of the two"
+            } else if all[..n - 1].contains(one) {
+                "is the same as one before it"
+            } else {
+                continue;
+            };
+            return Some(format!("entry {n} in human.group_projects {why}"));
+        }
+        None
+    }
 }
 pub fn default_subject_claim() -> String {
     "sub".into()
@@ -76,7 +118,7 @@ pub struct SignedIn {
     pub confirmed: i64,
     pub name: Option<String>,
     pub login: Option<String>,
-    /// Roles in single projects that their groups give them. No setting does that yet.
+    /// Roles in single projects that their groups give them.
     pub group_projects: Vec<(Role, Uuid)>,
     /// The provider wouldn't list this person's groups, because there are too many. They have no roles from them.
     pub groups_left_out: bool,
@@ -180,6 +222,9 @@ impl Identity {
                     || !h.scope.split(' ').any(|s| s == "openid")
                 {
                     return no("human.scope has to include openid, with a space between each one");
+                }
+                if let Some(why) = h.wrong_groups() {
+                    return no(&why);
                 }
                 if !["sub", "oid"].contains(&h.subject_claim.as_str()) {
                     return no("human.subject_claim has to be sub or oid");
@@ -502,5 +547,73 @@ impl Identity {
                 .collect(),
             in_projects: Default::default(),
         })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn human(
+        groups: serde_json::Value,
+        projects: serde_json::Value,
+    ) -> Result<HumanConfig, String> {
+        let all = serde_json::json!({"client_id":"a","authorization_url":"https://a.test","token_url":"https://a.test",
+            "group_roles":groups,"group_projects":projects});
+        serde_json::from_value(all).map_err(|e| e.to_string())
+    }
+    /// AT-TEAM-11: a mistake in the list stops the server, because the wider role would win without anybody noticing.
+    #[test]
+    fn a_group_gives_a_role_for_everything_or_for_projects_and_not_both() {
+        let project = Uuid::from_u128(1);
+        let one = |group: &str, role: &str| serde_json::json!({"group":group,"role":role,"project":project});
+        let wrong = |projects: serde_json::Value| {
+            human(
+                serde_json::json!({"admins":"org_admin","secret-name":"approver"}),
+                projects,
+            )
+            .unwrap()
+            .wrong_groups()
+        };
+        assert_eq!(wrong(serde_json::json!([])), None);
+        let fine = [
+            one("pay", "approver"),
+            one("pay", "submitter"),
+            one("fin", "approver"),
+        ];
+        assert_eq!(wrong(fine.clone().into()), None);
+        for (entry, why) in [
+            (one("secret-name", "approver"), "in human.group_roles too"),
+            (one("secret-name", "submitter"), "in human.group_roles too"),
+            (one("x", "org_admin"), "can't be for one project"),
+            (one("x", "key_custodian"), "can't be for one project"),
+            (one(" ", "approver"), "has no group"),
+            (one("pay", "approver"), "the same as one before it"),
+            (
+                serde_json::json!({"group":"x","role":"approver","project":Uuid::nil()}),
+                "all zeros",
+            ),
+        ] {
+            let mut all = fine.to_vec();
+            all.push(entry);
+            let said = wrong(all.into()).unwrap();
+            assert!(
+                said.starts_with("entry 4 in human.group_projects") && said.contains(why),
+                "{said}"
+            );
+            assert!(!said.contains("secret-name"), "{said}");
+        }
+        assert!(
+            wrong(vec![one("x", "approver"); MOST_GROUP_PROJECTS + 1].into())
+                .unwrap()
+                .contains("at most")
+        );
+        // A role that nobody knows, and something else in an entry.
+        assert!(human(
+            serde_json::json!({}),
+            serde_json::json!([one("x", "owner")])
+        )
+        .is_err());
+        let more =
+            serde_json::json!([{"group":"x","role":"approver","project":project,"name":"Payroll"}]);
+        assert!(human(serde_json::json!({}), more).is_err());
     }
 }
