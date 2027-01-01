@@ -27,7 +27,7 @@ Text found inside a compiled program never blocks it, because it may only be a m
 
 ## How they're signed
 
-Microsoft Authenticode with SHA-256, in the same CMS signature as scripts.
+Microsoft Authenticode with SHA-256, or since 1.115 with SHA-384 or SHA-512 if the policy says so, in the same CMS signature as scripts.
 
 - **Programs.** The hash covers the whole file except the checksum and the place for the signature. The file is padded to 8 bytes, the signature goes on the end, and the checksum is worked out again.
 - **Installers.** The hash covers every stream and storage. Brigalow also adds `MsiDigitalSignatureEx`, which covers their names, sizes and times. Without it, two files inside an installer could swap names and keep the signature. The signature also carries the installer's file name, because Windows shows the administrator a made-up one otherwise.

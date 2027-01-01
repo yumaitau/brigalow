@@ -31,7 +31,7 @@ It makes only Microsoft’s newest macro signature, called V3. The older two are
 
 ## 6.3 How a program or installer is signed
 
-1.  Brigalow works out the fingerprint Windows expects, which is Microsoft Authenticode with SHA-256.
+1.  Brigalow works out the fingerprint Windows expects, which is Microsoft Authenticode with SHA-256. The policy can ask for SHA-384 or SHA-512 instead.
     - **Programs and libraries (PE files).** It covers the whole file except the checksum and the place for the signature.
     - **Installers (MSI files).** It covers everything stored in the file, along with the names, sizes and times.
 2.  The HSM signs it, with the same key, policies and timestamp service as scripts.

@@ -1,6 +1,6 @@
 # 0020: Sign with ML-DSA
 
-Date: 1 January 2027. Status: **proposed. None of this is built.** Brigalow signs with RSA 3072 or ECDSA P-256, and SHA-256.
+Date: 1 January 2027. Status: **proposed. None of this is built.** Brigalow signs with RSA 3072 or ECDSA P-256. SHA-384 and SHA-512, the first step below, came with 1.115.
 
 ## Why
 
@@ -29,7 +29,7 @@ A signature is only useful if every computer that runs the file can check it. We
 
 ### Now: SHA-384 and SHA-512
 
-They're on the ISM's list, and today's keys can use them. Brigalow's code has SHA-256 fixed in about a dozen places. Making the hash a property of each signature is useful by itself, and the larger change needs it. It has to be tried in real Windows, Office and App Control first.
+**Done in 1.115, for scripts, programs and installers.** They're on the ISM's list, and today's RSA keys can use them. Each policy has its hash, and each request keeps the one it was signed with, which the larger change needs too. Windows and PowerShell accept such files. Macros keep SHA-256, because we haven't tried Office with another hash. App Control still has to be tried.
 
 ### Next: a list of algorithms that can grow
 

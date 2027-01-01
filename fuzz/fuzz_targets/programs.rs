@@ -1,6 +1,7 @@
 #![no_main]
 //! Damages a good program and a good installer in every way the fuzzer can think of. Nothing may crash Brigalow,
 //! and whatever it still accepts has to give the same hash twice.
+use brigalow_core::keys::DigestAlgorithm;
 use brigalow_core::programs;
 use brigalow_crypto::program::{
     digest, inspect,
@@ -74,7 +75,14 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             .iter()
             .all(|f| f.line.unwrap_or(1) as usize <= lines.max(1)));
     }
-    if let Ok(first) = digest(name, &file) {
-        assert_eq!(first, digest(name, &file).unwrap());
+    for hash in [
+        DigestAlgorithm::Sha256,
+        DigestAlgorithm::Sha384,
+        DigestAlgorithm::Sha512,
+    ] {
+        if let Ok(first) = digest(name, &file, hash) {
+            assert_eq!(first.len(), hash.length());
+            assert_eq!(first, digest(name, &file, hash).unwrap());
+        }
     }
 });

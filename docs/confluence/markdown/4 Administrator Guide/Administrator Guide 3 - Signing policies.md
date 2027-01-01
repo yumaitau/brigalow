@@ -61,6 +61,7 @@ Your Azure operator changes this with SOP 22. **Agree it with your security team
 | Setting | Our advice |
 |----|----|
 | **Timestamp** | Required, once you’ve set up a timestamp service. Without one, signatures stop working when the certificate ends |
+| **Hash in signatures** | SHA-256, unless your security team asks for another. See below |
 | **Who approves requests** | Anyone with the Approver role, so you manage reviewers on the **Users** page. If you name people instead, they need the Approver role too |
 | **How many must approve** | 1 to start. Use 2 if what you sign reaches important systems. The same number applies to scripts, Office files and programs |
 | **Hours they have to decide** | 168, which is a week and the longest allowed |
@@ -68,6 +69,16 @@ Your Azure operator changes this with SOP 22. **Agree it with your security team
 
 One rejection always stops a request, however many people must approve.
 
-## 3.3 Policies can’t be edited
+## 3.3 Choose another hash
+
+A signature covers a fingerprint of the file, and the hash is how that fingerprint is worked out. **SHA-256 is approved today and works everywhere we’ve tried, so keep it unless your security team asks for another.** The ISM prefers SHA-384 or SHA-512, and its guidelines say that SHA-256 won’t be approved beyond 2030.
+
+- **What gets it:** scripts, formatting files, programs and installers. Office macros always get SHA-256, even under a policy with another hash, and the **Policies** page says so.
+- **What it needs:** an RSA key in your own vault or HSM. An ECDSA key and Azure Artifact Signing only sign with SHA-256.
+- **What we tried:** Windows, its `signtool` and both versions of PowerShell accept files with each of the three. **We haven’t tried App Control or older versions of Windows,** so sign one of each kind of file and try it on your own computers first.
+- **How to switch:** make a new automatic and a new review policy with the same hash, then have whoever runs the server switch to them (SOP 7). Files that are signed already keep the signature they have, and it stays good.
+- **You can’t easily go back to a version before 1.115 after that.** SOP 14 says what it takes.
+
+## 3.4 Policies can’t be edited
 
 This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name and switch to it.

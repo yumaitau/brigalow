@@ -1,6 +1,6 @@
 # Known limits
 
-What Brigalow 1.114 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.115 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 
@@ -28,7 +28,8 @@ What Brigalow 1.114 doesn't do, and what that means for you. None of these has a
 
 ## Cryptography and releases
 
-- **No post-quantum algorithms, and no SHA-384 or SHA-512 signatures.** There's [a plan](../decisions/0020-post-quantum.md) that depends on Microsoft, the HSM makers and certificate authorities.
+- **Some things only use SHA-256.** Those are Office macros, timestamps, the audit log, the fingerprints of files, and anything signed with an ECDSA key or Azure Artifact Signing. A policy can use SHA-384 or SHA-512 for the rest. We haven't tried App Control with files signed that way.
+- **No post-quantum algorithms.** There's [a plan](../decisions/0020-post-quantum.md) that depends on Microsoft, the HSM makers and certificate authorities.
 - TLS 1.2 is still accepted.
 - **It doesn't check whether a certificate was revoked.** Windows can, if your computers are set to. If your authority revokes the signing certificate, turn the key off (SOP 9).
 - **Releases aren't signed.** You build from source, compare Git's code and one of ours by another route, and check every file against a list.

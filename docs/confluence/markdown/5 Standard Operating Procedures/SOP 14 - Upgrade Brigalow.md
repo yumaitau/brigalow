@@ -99,6 +99,7 @@
 3.  Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you’re going back to.
 
     - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That’s all.
+    - **If you made a policy with SHA-384 or SHA-512** and you’re going back to 1.114 or earlier, treat it as a Yes, even if nobody has used that policy. Those versions can’t read it, and pages such as **Policies** would stop working.
     - **If one says Yes,** the old version can’t start on this database, so don’t try. Go back to a copy of the database from before the upgrade. Restore it to the time you noted before you upgraded and move to it, as in SOP 15. Before 1.83, Brigalow can’t mark the move in its own audit log, so write it in your change record. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.
 
 > **Good:** We did both on Azure on 29 December 2026. The upgrade took 3 minutes, and the site answered every check while it ran. Going back to the earlier version, on another copy of the database, took 6.

@@ -5403,6 +5403,8 @@ mod confirm;
 mod csc;
 #[path = "support/folders.rs"]
 mod folders;
+#[path = "support/hashes.rs"]
+mod hashes;
 #[path = "support/intake.rs"]
 mod intake;
 #[path = "support/macros.rs"]
