@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks every page of Brigalow's website against WCAG 2.2 A and AA with axe-core: on a wide screen and a narrow one, in
-light colours and dark ones. It also looks for anything cut off on those, when zoomed in, and with more space in the text.
+light colours and dark ones. It also looks for anything cut off on those, when zoomed in, and with more space in the text,
+and for a page whose own scripts stop with an error.
 
     BRIGALOW_UI_DIR=/tmp/pages cargo test -p brigalow-server --lib
     python3 scripts/accessibility.py /tmp/pages
@@ -43,6 +44,8 @@ LOOKS = (
     tuple({"name": f"{width} with more space in the text", "width": width, "spaced": True} for width in (320, 800, 1280)),
 )
 KINDS = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}
+# Every page gets this before its own scripts. One that stops leaves out whatever came after it, and nobody sees that.
+LISTENER = b"""<script>window.stopped = []; addEventListener('error', e => e instanceof ErrorEvent && stopped.push(`${e.message} (${e.filename.split('/').pop()}, line ${e.lineno})`)); addEventListener('unhandledrejection', e => stopped.push(String(e.reason)));</script>"""
 # Opens each page in a frame of the right width, runs axe-core inside it, and sends back what it says.
 RUNNER = """<!doctype html><title>Checking</title><style>body{margin:0}iframe{border:0;height:900px}</style><body><script>
 // Brigalow's pages never scroll sideways, so anything too wide is cut off. Something that scrolls by itself is fine, and so
@@ -122,10 +125,18 @@ const SPACING = '*{line-height:1.5!important;letter-spacing:.12em!important;word
       // axe-core skips what nobody can see, so open everything that starts closed.
       for (const e of inside.querySelectorAll('details')) e.open = true;
       await look(inside);
-      for (const box of inside.querySelectorAll('[popover]:not([data-lock-warning])')) { box.showPopover(); await look(box); box.hidePopover(); }
+      for (const box of inside.querySelectorAll('[popover]:not([data-lock-warning], [data-news])')) { box.showPopover(); await look(box); box.hidePopover(); }
+      const news = inside.querySelector('[data-news]');
+      for (const words of news ? inside.querySelectorAll('template:is([data-news-words], [data-news-signed-out], [data-news-stopped])') : []) {
+        news.replaceChildren(words.content.cloneNode(true));
+        news.showPopover();
+        await look(news);
+        news.hidePopover();
+      }
       const warning = inside.querySelector('[data-lock-warning]');
       if (inside.querySelector('[data-lock]') && !warning) throw 'It locks without a warning';
       if (warning) { warning.replaceChildren(inside.querySelector('[data-lock-words]').content.cloneNode(true)); warning.showPopover(); await look(warning); }
+      for (const error of frame.contentWindow.stopped) found.push({ page, look: name, rule: 'script-error', help: 'A script on this page stopped', html: error });
       checked += 1;
     } catch (error) { found.push({ page, look: name, rule: 'could-not-check', help: String(error), html: '' }); }
     frame.remove();
@@ -182,7 +193,9 @@ def main():
             if path == "/axe.js":
                 return self.reply(axe, KINDS[".js"])
             if path.startswith("/pages/"):
-                return self.reply((folder / f"{name}.html").read_bytes())
+                page = (folder / f"{name}.html").read_bytes()
+                # An email has no scripts.
+                return self.reply(page.replace(b"<head>", b"<head>" + LISTENER, 1))
             files = {"/static/ui-sdk.css": next(STATIC.glob("vendor/ui-sdk-core-*.css")), "/static/htmx.js": next(STATIC.glob("vendor/htmx-*.js"))}
             file = files.get(path) or (STATIC / "vendor/fonts" / name if "/fonts/" in path else STATIC / name)
             if path == "/static/times.js":

@@ -4729,6 +4729,26 @@ fn at_fld_10_a_folder_warns_about_signed_files_that_need_others() {
         assert!(!page_named(name).contains("unmet-heading"), "{name}");
     }
 }
+/// A browser runs a page's scripts together. Two that declared the same name would stop the second one, and nobody would see
+/// that. `scripts/accessibility.py` also fails for a page whose scripts stop, in a real browser.
+#[test]
+fn every_script_keeps_its_names_to_itself() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("static");
+    let files = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|f| f.unwrap().path());
+    let scripts: Vec<_> = files
+        .filter(|f| f.extension().is_some_and(|e| e == "js"))
+        .collect();
+    assert!(scripts.len() >= 7, "{scripts:?}");
+    for file in scripts {
+        let text = std::fs::read_to_string(&file).unwrap();
+        // Everything has to be inside one function: only comments, its first line and its last line start at the edge.
+        let edge = |l: &&str| !l.is_empty() && !l.starts_with([' ', '/']);
+        let outside: Vec<_> = text.lines().filter(edge).collect();
+        assert_eq!(outside, ["(() => {", "})();"], "{}", file.display());
+    }
+}
 #[test]
 fn folders_say_what_happened_and_never_decide() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
