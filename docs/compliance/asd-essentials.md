@@ -33,7 +33,7 @@ Scripts, macros and programs mostly come under **Trustworthy software (PRO-07)**
 ## Where it doesn't help
 
 - **Office's macro settings** (PRO-04). Turning macros off, blocking the ones from the internet and stopping people changing the settings all happen on your computers.
-- **Watching what runs** (DET-04). Turn on PowerShell logging and use your endpoint protection.
+- **Watching what runs on computers.** Turn on PowerShell logging and use your endpoint protection.
 - **Setting up computers** (PRO-04). Brigalow signs files, but your team manages the settings that trust them. [Our test](../proof/app-control/README.md) shows the rules we used.
 - **Everything else in ASD Essentials,** including patching, backups, sign-in, governance and incident response.
 

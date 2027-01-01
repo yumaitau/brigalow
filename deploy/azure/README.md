@@ -18,7 +18,7 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 | | Key Vault HSM key (default) | Azure Artifact Signing (optional) |
 | --- | --- | --- |
 | Where it signs | Australia | Overseas. No Australian region offers it; Japan East is the closest |
-| What leaves Australia | Nothing, unless you add a timestamp service | The digest being signed, never the file |
+| What signing sends outside Australia | Nothing, unless you add a timestamp service | The digest being signed, never the file |
 | Certificate | From your own CA. You renew it | From Microsoft, replaced about once a day |
 | Works with PowerShell `AllSigned` | Yes | [Not practically](../../docs/script-portal.md#artifact-signing-and-allsigned) |
 | Trusted by | Computers where you install your CA | Private profile: computers where you install its root. Public profile: Windows, once Microsoft has validated your organisation |

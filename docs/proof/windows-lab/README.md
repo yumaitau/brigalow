@@ -1,6 +1,6 @@
-# Windows test with five computers and five people
+# Windows test with five computers and five test accounts
 
-On 24 December 2026 we built a small Windows network in Azure and used Brigalow the way a department would. Five people with their own accounts uploaded, reviewed, signed, shared and ran real files. Everything was signed by the Azure test site with its HSM key. The network and accounts have since been deleted.
+On 24 December 2026 we built a small Windows network in Azure and used Brigalow the way a department would. Five made-up people had their own accounts. We ran those accounts ourselves, with scripts, to upload, review, sign, share and run real files. The computers and the results are real. **This isn't evidence of how real people get on with it.** Everything was signed by the Azure test site with its HSM key. The network and accounts have since been deleted.
 
 **It worked from start to finish.** Signed files ran. With the right Windows settings, unsigned and altered ones didn't. `results.json` has every result.
 

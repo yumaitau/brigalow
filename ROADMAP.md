@@ -22,7 +22,7 @@ Two rules for everything here: security controls ship with the feature they prot
 | 5. Gates and provenance | Signed outside checks, an example rebuild check, in-toto and SLSA provenance | AT-GATE-01 and 02, AT-ATT-01 | Done |
 | 6. Client integrations | PKCS#11 module, GitHub Action, tested recipes for `osslsigncode`, `jsign`, `cosign`, GPG and OpenSSL | AT-INT-01 | Done, on Linux |
 | 7. Private CA | Optional internal CA, 72-hour certificates, revocation by day | AT-CA-01 and 02 | Done |
-| 8. Hardening and operations | Rate limits, signed audit checkpoints, fuzzing, restore drill, Helm chart, release bundle with a software bill of materials, review checklist | AT-AUD-02, AT-OPS-02 to 05 | Done, apart from an outside security review |
+| 8. Hardening and operations | Rate limits, signed audit checkpoints, fuzzing, restore drill, Helm chart, lab release bundle with a software bill of materials, review checklist | AT-AUD-02, AT-OPS-02 to 05 | Done, apart from an outside security review and releases you can download and check |
 | 9. Outside signing services | A mock of the Cloud Signature Consortium API, a guide to HSM key attestation, an evaluation of Azure Artifact Signing | AT-PUB-01 | Done with a mock only. Artifact Signing was then built for real |
 
 ## Built since then
@@ -34,7 +34,7 @@ None of this was in the original phases.
 | **Script portal:** upload, malware scan, code rules, sandbox, automatic signing of harmless scripts, reviews with reasons, search, and use from a pipeline | AT-SCR-01 to 09 | [Azure](docs/proof/azure-australia-east/README.md) and [Windows](docs/proof/windows-lab/README.md) |
 | **Azure:** Key Vault HSM keys, deployment templates, and every password in a closed vault | Unit tests | [Azure](docs/proof/operations/README.md#passwords-and-the-vault) |
 | **Azure Artifact Signing** | AT-AZS-01 | [Azure and Windows](docs/proof/azure-artifact-signing/README.md) |
-| **Users page,** names, in-app help, and command-line sign-in | AT-USR-01, AT-HELP-01, AT-ID-04 and 05 | [Five people](docs/proof/windows-lab/README.md#in-brigalow) |
+| **Users page,** names, in-app help, and command-line sign-in | AT-USR-01, AT-HELP-01, AT-ID-04 and 05 | [Five test accounts](docs/proof/windows-lab/README.md#in-brigalow) |
 | **Audit log page** and evidence download | AT-LOG-01 | [Azure](docs/proof/operations/README.md) |
 | **SIEM:** Splunk, Microsoft Sentinel, syslog and HTTPS | AT-SIEM-01 | Sentinel only. The rest were tested against a local stand-in |
 | **Email** and reminders through Microsoft Graph | AT-MAIL-01 and 02 | [One mailbox](docs/proof/operations/README.md#email-from-another-tenant) |

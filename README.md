@@ -4,7 +4,7 @@ Brigalow checks files, asks a person when it matters, and signs them with a key 
 
 [![A train carries a signed PowerShell script past a railway signal. Watch Brigalow in 50 seconds.](docs/film/cover.png)](https://films.middler.io/brigalow)
 
-**[Watch the film](https://films.middler.io/brigalow)** (50 seconds, with music). A script passed yesterday. Would it pass today? [See what changed and how the film was made](docs/film/README.md).
+**[Watch the film](https://films.middler.io/brigalow)** (50 seconds, with music). One script can change every computer. Who approved it? [See what the film shows and how it was made](docs/film/README.md).
 
 | What it signs | How | Default |
 | --- | --- | --- |
@@ -13,13 +13,13 @@ Brigalow checks files, asks a person when it matters, and signs them with a key 
 | **Programs and installers** (`.exe`, `.dll`, `.msi`) | The same way. A person approves every one | Off |
 | **Anything from a build system** | The build sends only a fingerprint, and the file stays where it is. Brigalow checks who's asking and what your policy allows | On |
 
-Signing keys stay in a hardware security module (HSM), and every step goes into a log that shows if anyone has changed it.
+Signing keys stay in a hardware security module (HSM), and every step goes into a log. Entries are linked, so a change shows when you compare it with a saved checkpoint or the copy in your SIEM.
 
 **It's for** organisations that want only approved scripts, macros and programs to run, and for teams who want signing keys off laptops and build servers.
 
 ![The Brigalow overview: a request that needs a decision, and a table of recent uploads with what happened to each](docs/documents/images/overview.png)
 
-**Where it's up to.** It runs in Azure, and five people have used it from start to finish [on real Windows computers](#proof). No outside company has tested its security yet, so arrange that before you rely on it. The [roadmap](ROADMAP.md) says what's done and what isn't.
+**Where it's up to.** It runs in Azure. We tested it from start to finish [on real Windows computers](#proof), with made-up accounts that we ran ourselves. No outside company has tested its security yet, so arrange that before you rely on it. The [roadmap](ROADMAP.md) says what's done and what isn't.
 
 ## Get started
 
@@ -181,7 +181,7 @@ Windows marks anything you download, and the mark goes with the file when you co
 | Role | What they can do |
 | --- | --- |
 | Submitter | Upload files and download the signed copies. You can limit them to certain file types |
-| Approver | Read anything the checks can't clear, then approve or reject it. Never their own |
+| Approver | Read anything the checks can't clear, then approve or reject it. Never one they sent themselves |
 | Auditor | Read everything, including the audit log. Change nothing |
 | Project administrator | Create projects and signing policies |
 | Administrator | Manage users and projects, and read the audit log |
@@ -251,7 +251,7 @@ To undo steps 2 and 3 on a test computer, run `Set-ExecutionPolicy RemoteSigned 
 
 ### On real Windows computers
 
-On 24 December 2026 we built a small Windows network with five computers and gave five people their own accounts. They uploaded, reviewed, signed, shared and ran files through the test site, which signs with an HSM key. [Everything that happened, with pictures](docs/proof/windows-lab/README.md)
+On 24 December 2026 we built a small Windows network with five computers and five made-up accounts. With scripts of our own, we used those accounts to upload, review, sign, share and run files through the test site, which signs with an HSM key. Nobody outside the project took part. [Everything that happened, with pictures](docs/proof/windows-lab/README.md)
 
 | | Signed | Unsigned or altered |
 | --- | --- | --- |
@@ -296,7 +296,7 @@ We did the things people do with signed files on Windows 11, and [this is what h
 | The first daily check of 304 signed files. It found the one script that now needs a reviewer | [Checking signed files again](docs/proof/checking-again/README.md) |
 | The audit log reaching Microsoft Sentinel with no gaps, a changed copy being refused, restoring the database, the closed password vault, and email | [Running it day to day](docs/proof/operations/README.md) |
 
-There are also more than 300 automated tests. GitHub's computers run them before every release, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
+There are also more than 300 automated tests. GitHub's computers run them before a change reaches `main`, against a real database and local stand-ins for the HSM and sign-in service. The [acceptance tests](docs/acceptance-tests.md) say what each one proves.
 
 ### What this doesn't show
 
@@ -308,7 +308,7 @@ There are also more than 300 automated tests. GitHub's computers run them before
 
 ## Why
 
-Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be an HSM-first option you can run yourself, including air-gapped.
+Signing keys still end up on build agents and laptops. Commercial signing platforms fix that, but the only open-source signing server with a long history (SignServer Community Edition) dropped HSM support in 7.7.1 and is labelled non-production. Brigalow aims to be an HSM-first option you can run yourself. Installing it without internet access isn't ready yet.
 
 ## Capabilities
 

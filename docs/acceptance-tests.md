@@ -245,7 +245,7 @@ These need real Windows, Office or Azure, so no automated test covers them. Repe
 
 | What | Last done | Results |
 | --- | --- | --- |
-| Five people using the site from start to finish, and Windows running or refusing signed, unsigned and altered scripts, programs, installers and a workbook | 24 December 2026 | [Windows test](proof/windows-lab/README.md) |
+| Five test accounts using the site from start to finish, and Windows running or refusing signed, unsigned and altered scripts, programs, installers and a workbook | 24 December 2026 | [Windows test](proof/windows-lab/README.md) |
 | Signed macros in Excel, Word and PowerPoint 2024, for all eight file types | 24 December 2026 | [Office macros](proof/office-macros/README.md) |
 | Macros in Microsoft 365 Apps on Windows 11: Excel files, and Excel and PowerPoint add-ins. The rest needs a licence | 24 December 2026 | [Microsoft 365 Apps](proof/microsoft-365-apps/README.md) |
 | Windows 11, with Windows PowerShell and PowerShell 7 | 24 December 2026 | [Windows 11](proof/windows-11/README.md) |
