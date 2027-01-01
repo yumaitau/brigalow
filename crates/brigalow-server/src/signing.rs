@@ -352,7 +352,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
         Ok(Still::Good) => match may_use_key(state, &tenant, &request).await {
             Err(why) => Err(why),
             Ok(()) => match still_away(state, &request, &mut stamped).await {
-                false => produce(state, &request, &mut stamped).await,
+                false => produce(state, &tenant, &request, &mut stamped).await,
                 true => Err(Unsigned::Timestamp(Crypto::Backend)),
             },
         },
@@ -776,8 +776,28 @@ async fn attestor(
     }
     Ok(record)
 }
+/// Whether this signing request needs a signed build record.
+/// For digest policies, every request under an attestation policy needs one.
+/// For upload policies, only verified build systems get one; humans and API tokens do not.
+fn wants_attestation(request: &SignRequest) -> bool {
+    let Some(policy) = request.policy.as_ref() else {
+        return false;
+    };
+    if !policy.attestation {
+        return false;
+    }
+    if policy.purpose != Purpose::Intake {
+        return true;
+    }
+    request
+        .principal
+        .as_ref()
+        .and_then(brigalow_core::build::Build::of)
+        .is_some()
+}
 async fn produce(
     state: &AppState,
+    tenant: &brigalow_store::Whole,
     request: &SignRequest,
     stamped: &mut Stamped,
 ) -> std::result::Result<Produced, Unsigned> {
@@ -811,7 +831,8 @@ async fn produce(
             return Err(Error::Certificate.into());
         }
     }
-    if policy.attestation {
+    let attests = wants_attestation(request);
+    if attests {
         // Before the file is signed, so a wrong setting doesn't leave a signature that can't be attested.
         attestor(state, request).await?;
     }
@@ -875,12 +896,57 @@ async fn produce(
             output = cms::attach_timestamp(&output, token)?;
         }
     }
-    let attestation = if policy.attestation {
+    let attestation = if attests {
         // Looked at again: the timestamp may have taken a while, and someone may have turned this key off meanwhile.
         let attestor = attestor(state, request).await?;
         let backend = service.backend.clone();
         let request = request.clone();
-        Some(
+        let envelope = if policy.purpose == Purpose::Intake {
+            let (listed, content) = persist(
+                || tenant.intake(request.submission.request_id),
+                &SAVE_AGAIN[..5],
+            )
+            .await
+            .0
+            .map_err(|_| Error::Unavailable)?
+            .ok_or(Error::Unavailable)?;
+            let content = content.ok_or(Error::Unavailable)?;
+            let name = listed.intake.name;
+            let expected_unsigned = listed.intake.sha256;
+            let embed_chain = chain.as_deref().unwrap_or(&record.chain).to_vec();
+            let output_bytes = output.clone();
+            let ts = token.clone();
+            let hash = request.submission.digest_alg;
+            tokio::task::spawn_blocking(move || {
+                use sha2::{Digest, Sha256};
+                if backend.public_key(&attestor.key)? != attestor.public_key {
+                    return Err(Error::Unavailable);
+                }
+                let unsigned_sha256 = format!("{:x}", Sha256::digest(&content));
+                if unsigned_sha256 != expected_unsigned {
+                    return Err(Error::Unavailable);
+                }
+                let signed_bytes = brigalow_crypto::artifact::embed(
+                    &name,
+                    &content,
+                    &embed_chain,
+                    &output_bytes,
+                    ts.as_deref(),
+                    hash,
+                )?;
+                let signed_sha256 = format!("{:x}", Sha256::digest(&signed_bytes));
+                brigalow_crypto::attestation::provenance_for_file(
+                    backend.as_ref(),
+                    &attestor.key,
+                    &request,
+                    &name,
+                    &signed_sha256,
+                    &unsigned_sha256,
+                )
+            })
+            .await
+            .map_err(|_| Error::Backend)??
+        } else {
             tokio::task::spawn_blocking(move || {
                 if backend.public_key(&attestor.key)? != attestor.public_key {
                     return Err(Error::Unavailable);
@@ -888,8 +954,9 @@ async fn produce(
                 brigalow_crypto::attestation::provenance(backend.as_ref(), &attestor.key, &request)
             })
             .await
-            .map_err(|_| Error::Backend)??,
-        )
+            .map_err(|_| Error::Backend)??
+        };
+        Some(envelope)
     } else {
         None
     };
