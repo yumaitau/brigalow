@@ -53,7 +53,18 @@ async fn issue_and_activate(
     let body = json!({"algorithm":"rsa3072","purpose":"intake","offline":false});
     let key = json_as(f, &keys, custodian, body).await.2;
     let key: KeyRecord = serde_json::from_str(&key).unwrap();
-    let path = format!("/v1/orgs/{org}/keys/{}", key.key.id);
+    let done = load_and_activate(f, org, key.key.id, custodian, secrets, serial).await;
+    (key.key.id, done)
+}
+async fn load_and_activate(
+    f: &Fixture,
+    org: Uuid,
+    key: Uuid,
+    custodian: &(String, String),
+    secrets: &Path,
+    serial: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let path = format!("/v1/orgs/{org}/keys/{key}");
     let body = json!({"subject":"CN=Script test"});
     let csr = json_as(f, &format!("{path}/csr"), custodian, body).await.2;
     let csr: Value = serde_json::from_str(&csr).unwrap();
@@ -74,8 +85,7 @@ async fn issue_and_activate(
     let chain = json!({"chain":[std::fs::read(d.join("leaf")).unwrap()]});
     let loaded = json_as(f, &format!("{path}/certificate"), custodian, chain).await;
     assert_eq!(loaded.0, 200, "{}", loaded.2);
-    let done = json_as(f, &format!("{path}/activate"), custodian, json!({})).await;
-    (key.key.id, done)
+    json_as(f, &format!("{path}/activate"), custodian, json!({})).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -216,9 +226,12 @@ async fn at_cert_04_a_revoked_certificate_signs_nothing() {
     *published.lock().unwrap() = Some(list(&secrets, &["4D", "51"]));
     let revoked = server();
     f.router = application(revoked.clone());
-    let (_, refused) = issue_and_activate(&f, org, project, &custodian, &secrets, "0x51").await;
+    let (key, refused) = issue_and_activate(&f, org, project, &custodian, &secrets, "0x51").await;
     assert_eq!(refused.0, 409);
     assert!(refused.2.contains("has revoked this certificate"));
+    // That was about the certificate. Another one for the same key is fine, without a restart.
+    let other = load_and_activate(&f, org, key, &custodian, &secrets, "0x52").await;
+    assert_eq!(other.0, 200, "{}", other.2);
 
     // The key in use is on it too. Nothing more is signed, and people see that before they upload.
     let script = b"Write-Output 'too late'\r\n";

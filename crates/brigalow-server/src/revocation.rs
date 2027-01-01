@@ -104,7 +104,8 @@ pub struct Lists {
     sources: Vec<Source>,
     http: reqwest::Client,
     held: tokio::sync::Mutex<Held>,
-    said: std::sync::Mutex<HashMap<Uuid, Standing>>,
+    /// By key, with the fingerprint of the certificate that the answer is about. Somebody can load another one.
+    said: std::sync::Mutex<HashMap<Uuid, (String, Standing)>>,
 }
 impl Lists {
     /// `None` if there aren't any.
@@ -165,15 +166,20 @@ impl Lists {
         self.refresh(&mut held).await;
         look(&held, key, anchors).await
     }
-    fn remember(&self, key: Uuid, said: Standing) {
+    fn remember(&self, key: &KeyRecord, said: Standing) {
         let mut all = self.said.lock().unwrap_or_else(|e| e.into_inner());
-        all.insert(key, said);
+        all.insert(key.key.id, (fingerprint(key), said));
     }
     /// What they said last time. Pages use this, so that opening one never waits for another server.
-    pub fn last(&self, key: Uuid) -> Option<Standing> {
+    pub fn last(&self, key: &KeyRecord) -> Option<Standing> {
         let all = self.said.lock().unwrap_or_else(|e| e.into_inner());
-        all.get(&key).copied()
+        let (about, said) = all.get(&key.key.id)?;
+        (*about == fingerprint(key)).then_some(*said)
     }
+}
+fn fingerprint(key: &KeyRecord) -> String {
+    let print = crate::manage::certificate_details(&key.chain)["sha256"].clone();
+    print.as_str().unwrap_or_default().to_string()
 }
 async fn look(held: &Held, key: &KeyRecord, anchors: &[Vec<u8>]) -> Standing {
     let lists: Vec<_> = held.lists.iter().flatten().cloned().collect();
@@ -203,8 +209,8 @@ pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) ->
     }
     let id = key.key.id;
     let certificate = crate::manage::certificate_details(&key.chain);
-    // That means reading the log, so it's only done once after a start.
-    let known = match lists.last(id) {
+    // That means reading the log, so it's only done once for each certificate after a start.
+    let known = match lists.last(key) {
         Some(said) => said == Standing::Revoked,
         None => match tenant.key_events(id).await {
             Ok(events) => events.iter().any(|e| names(e, &certificate)),
@@ -219,7 +225,7 @@ pub(crate) async fn about(state: &AppState, tenant: &Tenant, key: &KeyRecord) ->
             lists.about(key, &anchors).await
         }
     };
-    lists.remember(id, said);
+    lists.remember(key, said);
     if said == Standing::Revoked {
         if let Err(why) = stop(service, tenant, id, certificate, known).await {
             // It still isn't used, and this is tried again the next time somebody asks.
@@ -305,12 +311,10 @@ pub(crate) async fn said(
     for key in keys.iter().filter(|k| !k.chain.is_empty()) {
         let id = key.key.id;
         if key.state != KeyState::Active {
-            let print = crate::manage::certificate_details(&key.chain)["sha256"].clone();
-            let print = print.as_str().unwrap_or_default().to_string();
-            others.push(((org, id, print), key.state));
+            others.push(((org, id, fingerprint(key)), key.state));
             continue;
         }
-        match lists.and_then(|l| l.last(id)) {
+        match lists.and_then(|l| l.last(key)) {
             Some(Standing::Revoked) => said.revoked.insert(id),
             Some(Standing::Unknown) if !crate::manage::has_ended(key, crate::auth::now()) => {
                 said.unknown.insert(id)
@@ -375,7 +379,7 @@ pub(crate) async fn on_page(
     }
     let lists = state.portal.revocation.as_ref();
     let lists = lists.filter(|_| key.state == KeyState::Active);
-    Ok(lists.and_then(|l| crate::manage::Revoked::of(l.last(key.key.id), &l.names())))
+    Ok(lists.and_then(|l| crate::manage::Revoked::of(l.last(key), &l.names())))
 }
 /// Why a key can't be activated, if its certificate was revoked or nobody can say.
 pub(crate) async fn refusal(
