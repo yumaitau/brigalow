@@ -2432,6 +2432,11 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-like-a-stopped-one", render(like_a_stopped_one().render())),
         ("script-from-a-build", render(from_a_build().render())),
+        ("script-from-a-token", {
+            let mut page = from_a_build();
+            page.token_by = Some("an API token made by Kim Walker".into());
+            render(page.render())
+        }),
         ("script-hidden-text", render(hidden_text().render())),
         ("script-approved-once", render(approved_once("alex").render())),
         ("script-waiting-service", render({
@@ -3233,7 +3238,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ("key-disabled", {
             let mut page = key_page(&signing_key(103, KeyState::Disabled, Purpose::Intake), false);
             page.notice = Some(("Key disabled".into(), "Brigalow won\u{2019}t sign anything with it from now on.".into()));
-            page.stays_on = Some("Brigalow stopped using this key, but isn\u{2019}t allowed to turn it off in Azure Key Vault. It\u{2019}s still on there, as script-signing, version 4f1c8a7e2b9d4c60a1e35d7b9c02f684. Don\u{2019}t turn that off yet: Brigalow can\u{2019}t start while it\u{2019}s connected to a key that\u{2019}s off. First switch to a new key and disconnect this one. SOP 9 has the steps.".into());
+            page.stays_on = Some("Brigalow stopped using this key, but isn\u{2019}t allowed to turn it off in Azure Key Vault. It\u{2019}s still on there, as script-signing, version 4f1c8a7e2b9d4c60a1e35d7b9c02f684. Don\u{2019}t turn that off yet: Brigalow can\u{2019}t start while it\u{2019}s connected to a key that\u{2019}s off. First switch to a new key and disconnect this one. SOP 9 in the Standard Operating Procedures has the steps.".into());
             render(page.render())
         }),
         ("key-artifact-signing", {

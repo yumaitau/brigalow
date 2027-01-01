@@ -366,7 +366,7 @@ impl KeyBackend for KeyVault {
     fn stays_on(&self, key: &Key) -> Option<String> {
         let b = &self.records.get(&key.id)?.binding;
         Some(format!(
-            "Brigalow stopped using this key, but isn\u{2019}t allowed to turn it off in Azure Key Vault. It\u{2019}s still on there, as {}, version {}. Don\u{2019}t turn that off yet: Brigalow can\u{2019}t start while it\u{2019}s connected to a key that\u{2019}s off. First switch to a new key and disconnect this one. SOP 9 has the steps.",
+            "Brigalow stopped using this key, but isn\u{2019}t allowed to turn it off in Azure Key Vault. It\u{2019}s still on there, as {}, version {}. Don\u{2019}t turn that off yet: Brigalow can\u{2019}t start while it\u{2019}s connected to a key that\u{2019}s off. First switch to a new key and disconnect this one. SOP 9 in the Standard Operating Procedures has the steps.",
             b.key_name, b.key_version
         ))
     }

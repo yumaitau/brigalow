@@ -490,7 +490,9 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
    - **A build sent this** means Brigalow doesn't know who wrote it. If you wrote it, or changed it last, ask somebody else to decide.
 
      ![When a build sent the script](images/from-a-build.png){.part}
-   - **API token made by** someone means a script or a build system sent it, using a token that person made. They can't approve it. Brigalow can't tell who used the token, so the reviewer sees a warning about that.
+   - **API token made by** someone means a script or a build system sent it, using a token that person made. They can't approve it. Brigalow can't tell who used the token. If you did, or you wrote or changed the file, ask somebody else to decide.
+
+     ![When it came through an API token](images/from-a-token.png){.part}
 
 ![The Approvals page](images/approvals.png)
 
