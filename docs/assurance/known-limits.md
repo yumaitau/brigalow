@@ -40,6 +40,12 @@ What Brigalow 1.120 doesn't do, and what that means for you. None of these has a
 - **It only checks whether its signing certificate was revoked if you give it your authority's list.** It can't ask an authority that only answers questions about one certificate at a time (OCSP), use an `ldap` address, or read a list that only has the latest changes or is signed with SHA-1. It doesn't check whether a timestamp service's certificate was revoked, or Azure Artifact Signing's. **It can't call back copies that people already have.** Windows can refuse those, if your computers check.
 - **Releases aren't signed.** The steps to sign one and to check it are tested with a throwaway key, and nobody has a real one yet ([how](releases.md#where-a-signature-would-come-from)). You build from source, compare Git's code and one of ours by another route, and check every file against a list.
 
+## Reading macros
+
+- **The list of what a macro can do is a help, and not a check.** Fixed rules read the code and never run it. They can't see code that's put together while it runs, what a library, add-in or other program does, code in other files, anything that depends on what's in the cells, or what happens when somebody presses a button. "Saw no sign of" means the rules didn't recognise it. Somebody has to read all of the code ([decision 0006](../decisions/0006-office-macros.md#what-the-code-can-do-in-plain-words)).
+- The rules know Office's usual commands and the Windows parts that macros use most. Anything else is listed as something they don't know.
+- Files with old Excel 4.0 macro sheets are refused, so there's no list for them.
+
 ## Handling information
 
 - **No protective marking on emails, the API's answers, the SIEM feed, the audit log as `.jsonl`, or what the PowerShell tools save.** You can choose one for pages and spreadsheets. It's the same everywhere, and Brigalow can't mark one file higher than another.

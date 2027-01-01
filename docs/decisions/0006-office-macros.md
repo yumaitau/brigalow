@@ -44,6 +44,22 @@ Removing the compiled copy from those four files didn't change the source hash. 
 
 The same file and signature always give the same bytes. A [fuzz target](../../fuzz/fuzz_targets/office.rs) damages good files and checks that anything still accepted reads the same after it's rewritten.
 
+## What the code can do, in plain words
+
+Added after version 1.120. The person who approves a workbook is often the one who owns it, and may not read VBA. So the page starts with a short list: what the code can do, what the rules can't tell, what they looked for and saw no sign of, and what they can't see.
+
+- **Fixed rules make it, and never a language model.** They're in `crates/brigalow-core/src/macros/summary.rs`, and read the code with the same reader as the findings.
+- **It describes and doesn't judge.** There's no score, no colour and no "safe". A test fails if the page has words like that.
+- **It decides nothing.** What's blocked, what needs a person and what the findings say are the same as before. It isn't kept in the record either. Brigalow works it out from the code each time, so it goes when the file is deleted.
+- **It needs more proof than a finding.** A finding points at a word wherever it is. "It can" needs the word to be used as a call, so a comment or a message doesn't count. Anything a finding points at that this can't confirm is under "The rules can't tell", and never under "saw no sign of". A test checks that for every rule.
+- **"Saw no sign of" comes from the table of rules,** so the page can't claim to look for something that no rule looks for.
+- **If the code hides what it does, that's said first.** Examples are a program's name that's worked out as it runs, code that's kept as text, and a call into Windows or another library.
+- **If the file has its own macro with the name of one of VBA's commands,** such as `Kill`, the list says that it can't tell which one is used.
+
+The API's answer about a file has the same lines in `macros`. Emails and webhooks don't.
+
+Brigalow looks at signed files again when its rules for Office files change. Adding this touched the same source file, so the first start after the upgrade does that once.
+
 ## What we proved in Office
 
 On 24 December 2026, in Office LTSC 2024 on Windows. [The full results](../proof/office-macros/README.md) include the controls.
