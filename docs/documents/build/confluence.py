@@ -32,7 +32,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 OUT = source.REPO / "docs/confluence"
 PLAIN = OUT / "markdown"
 PICTURE = r"\]\(((?:images|diagrams|\.\./proof)/[^)]+)\)"
-# Atlassian allows 30 files at once, 10 MB each and 50 MB together.
+# Atlassian allows 30 files at once, 10 MB each and 50 MB together. A folder with more is imported in two goes, and then the README
+# has to name it.
 MOST_FILES, MOST_EACH, MOST_TOGETHER = 30, 5_000_000, 50_000_000
 LARGEST = (900, 1200)
 SHADES = {"note": "E8F3FB", "warning": "FFF4D6", "danger": "FBE6E6", "say": "F2F4F7", "good": "E5F5EA", "code": "F2F4F7"}
@@ -242,7 +243,9 @@ def main():
             folder.mkdir(parents=True)
             shutil.rmtree(PLAIN / folder.name, ignore_errors=True)
             pages = split(source.body(name))
-            assert len(pages) < MOST_FILES, f"{name} has too many pages to import at once"
+            if len(pages) >= MOST_FILES:
+                told = (OUT / "README.md").read_text()
+                assert len(pages) < 2 * MOST_FILES and f"`{folder.name}` has more than {MOST_FILES} files" in told, f"{name} has too many pages to import at once"
             jobs.append((name, 0, f"{doc['title']} - Start here", start(doc, pages), folder, work, art))
             jobs += [(name, i, h, t, folder, work, art) for i, (h, t) in enumerate(pages, 1)]
         for m in {m for j in jobs for m in re.findall(PICTURE, j[3])}:

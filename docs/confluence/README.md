@@ -23,7 +23,9 @@ You don't need all of them. Most teams start with folders 3, 4 and 5. For proof 
 
 ## Import into Confluence Cloud
 
-Do this once for each folder. Every folder is within Atlassian's limits of 30 files and 50 MB at a time.
+Do this once for each folder. Atlassian takes up to 30 files and 50 MB at a time.
+
+`5 Standard Operating Procedures` has more than 30 files, so import it in two goes: everything up to SOP 15 first, then the rest. Drag the second part under the same page in step 7.
 
 1. In Confluence, open the space you want and choose **Create**, then a page.
 2. Beside **Share**, open **More actions** (the three dots) and choose **Templates and import**.
