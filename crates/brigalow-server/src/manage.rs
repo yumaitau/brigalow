@@ -2348,7 +2348,10 @@ pub(crate) async fn policies_page(
             }
             _ => vec![],
         },
-        by: crate::people::starting(&people.mention(&proposal.by)),
+        by: match proposal.by == p.actor {
+            true => "You".into(),
+            false => people.mention(&proposal.by),
+        },
         at: When(proposal.at),
         yours: proposal.by == p.actor,
         algorithms: proposal

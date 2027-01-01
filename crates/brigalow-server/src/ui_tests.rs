@@ -3274,7 +3274,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 } else {
                     vec!["Alex Nguyen".into(), "Jo Campbell".into(), "Sam Riley".into()]
                 },
-                by: crate::people::starting(if yours { "you" } else { "Priya Shah" }),
+                by: if yours { "You" } else { "Priya Shah" }.into(),
                 algorithms: vec!["RSA-3072"],
                 attestation_key: None,
                 at: When(NOW - 3600),
