@@ -239,9 +239,12 @@ The answer to an upload always has a list called `warnings`. It’s usually empt
   "id": "0b0f7c1e-5d0a-4c57-9f0e-2f6a4c1d8e11",
   "warnings": [
     { "code": "unix-line-endings", "message": "This script has Mac or Linux line endings. ..." }
-  ]
+  ],
+  "build": null
 }
 ```
+
+`build` is what the build system said about this build, such as its `repository`, `ref`, `commit` and `run`. It’s also in the answer about a file’s status. It’s always `null` for a person and for an API token, even if they typed a commit somewhere.
 
 | `code` | What it means |
 |----|----|
@@ -264,7 +267,8 @@ Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after it
 
 - **From the build:** its log has a link to its folder.
 - **From Brigalow:** open **Folders** and choose it. The page lists every file, with what happened to each.
-- **From a file:** open **Signed files** and search for the file’s name or fingerprint, or for the build. Each file says which build it came from, and so does the column **Folder or build** in the spreadsheet.
+- **From a file:** open its page and look at **Where it came from**. It has the repository, the branch, the commit and the run.
+- **From the list:** open **Signed files** and search for the file’s name or fingerprint, or for the build. Each file says which build it came from, and so does the column **Folder or build** in the spreadsheet.
 
 **Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder’s page says which pipeline it was.
 

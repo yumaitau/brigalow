@@ -134,7 +134,7 @@ The template doesn’t make the firewall, or connect the networks. Your network 
 | Your registry’s address, from `output registryServer`, and `*.blob.core.windows.net` | The website’s image | Unless you use `--private-registry` |
 | `*.ingest.monitor.azure.com` | The audit log | With `--sentinel`, unless you use `--private-monitor` |
 | `graph.microsoft.com` | Email | With `--email-from` |
-| Your timestamp service | Timestamps | With `--tsa` |
+| Each of your timestamp services | Timestamps | With `--tsa` |
 | Your certificate authority’s web server. **Often port 80** | Its list of revoked certificates | With `--revocation-list` |
 | The address in your Artifact Signing file | Signing | With `--artifact-signing` |
 | Your threat lists, your webhook, and your build system’s public keys | Each of those | If you use them |

@@ -60,6 +60,15 @@ Without timestamps, every signature stops working when the certificate expires.
 
 4.  Create two new policies with `"timestamp": "required"`, and add `--policies` with their names.
 
+**Name a second service as well.** If the only one is away, files wait, and what builds send fails.
+
+1.  Choose another provider. Two addresses of one provider are often away together.
+2.  Make a second folder with the same three files, and add `--tsa` again, after the first: `--tsa "$W/<folder>" --tsa "$W/<second folder>"`. Run `app-command`.
+3.  If a firewall limits what Brigalow can reach, have the new address allowed. Otherwise you only find out when the first one is away.
+4.  Make sure your computers trust the second service’s root certificate too.
+
+Brigalow asks the first one, and the next one when it doesn’t answer. The **Audit log** says which service each timestamp came from. `docs/guides/timestamps.md` in the repository says how to try the second one, and what to do if a service answers wrongly.
+
 ## 10.3 Send the audit log to Microsoft Sentinel
 
 ![How audit entries reach Microsoft Sentinel](images/azure-logging.png)

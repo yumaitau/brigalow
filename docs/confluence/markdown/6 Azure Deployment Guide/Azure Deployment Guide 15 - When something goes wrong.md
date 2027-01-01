@@ -4,7 +4,7 @@
 |----|----|
 | “Nobody is an administrator here yet”, or `403` in section 9 | Run the commands under this table. They compare the groups in Entra ID with the ones Brigalow was given, and say whether you’re in them |
 | “Brigalow can’t find the signing policy that uploads need” | Open **Policies**. It names the policy that’s missing. Either it was never created (section 9), or its name is different from the one in `--policies`. Names have to match exactly, including capitals |
-| **Waiting to sign**, or “The timestamp service isn’t available”, on every file | The address in the `url` file you gave `--tsa` is wrong, or Brigalow can’t reach it. The log in the *Azure Deployment Guide*, section 13, names the server it tried |
+| **Waiting to sign**, or “The timestamp service isn’t available”, on every file | The address in the `url` file you gave `--tsa` is wrong, or Brigalow can’t reach it. The log in the *Azure Deployment Guide*, section 13, names the server it tried. With more than one, none of them answers |
 | The page doesn’t load, or says access is denied | Your address isn’t in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn’t match | Compare the app registration’s redirect address with `$B/auth/$ORG/entra/callback` |
 | “You’re in so many groups that your organisation’s sign-in didn’t list them” | Give them a role on the **Users** page. To fix it for everyone, see *If people are in many groups* in the *Azure Deployment Guide*, section 6 |
@@ -47,6 +47,6 @@ More problems that come up during an install:
 | Loading the certificate returns 422 | The certificate isn’t for this key, isn’t for code signing, or has expired. Load the signing certificate first in the list. If the reply says what Brigalow can’t check in the certificate, it can’t use that authority (section 9) |
 | Activating the key returns 409 | The certificates don’t lead to `root.pem`. Load them again with every issuing certificate. If `root.pem` was wrong, replace it and run `app-command` first |
 | Every script says **Couldn’t finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them. If it’s empty, run `az provider register --subscription "$S" -n Microsoft.ContainerInstance --wait` |
-| **Waiting to sign**, or “The timestamp service isn’t available”, on every file | The log names the server Brigalow tried. Use the query in section 13, and look for `host`. Then correct the `url` file you gave `--tsa`, and run `app-command` again |
+| **Waiting to sign**, or “The timestamp service isn’t available”, on every file | The log names each server Brigalow tried. Use the query in section 13, and look for `host`. Then correct the `url` file you gave `--tsa`, and run `app-command` again |
 | Every script waits for review | The checks are being careful. Try one that only prints text |
 | Every Office file, program and installer waits for review | Nothing. A person always decides on those |

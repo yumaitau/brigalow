@@ -9,7 +9,7 @@
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
 | Microsoft Graph (optional) | Email | Managed identity. For a mailbox in another tenant, an app that trusts it | Names, file names, reasons and links | Emails wait, and are sent later if they still matter |
 | TAXII 2.1 feeds (optional) | Threat lists | A password or token, kept in Key Vault | Nothing about uploads | The last copy is used, and each file’s page says so |
-| Timestamp service | Proof of when | None | A fingerprint of the signature | Files that need one can’t be signed |
+| Timestamp services, up to four | Proof of when | None | A fingerprint of the signature | The next one is asked. If none answers, files that need one can’t be signed |
 | Azure Artifact Signing (optional) | Another way to sign | Managed identity | A fingerprint | Requests that use it fail |
 | Your own checks, called gates (optional) | Extra rules before signing | A shared secret | IDs, the requester’s verified details and the fingerprint | The request is refused |
 

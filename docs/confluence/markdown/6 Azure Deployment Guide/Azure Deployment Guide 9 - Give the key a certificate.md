@@ -91,4 +91,4 @@ done < "$W/policies.txt"
 
 To need two approvals, set `required` to 2. Policies can’t be edited: create new ones with new names, then add `--policies new-auto,new-review` to `$W/app-command` and run it.
 
-Without timestamps, signatures stop working when the certificate expires. Add a timestamp service, then use `"timestamp": "required"`.
+Without timestamps, signatures stop working when the certificate expires. Add a timestamp service, then use `"timestamp": "required"`. Name a second one as well, so that signing goes on when the first is away.

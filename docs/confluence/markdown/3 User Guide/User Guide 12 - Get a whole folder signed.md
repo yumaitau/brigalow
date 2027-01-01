@@ -66,9 +66,9 @@ Once everything is sent, you can close the page. If your organisation has turned
 | **In progress** | It’s being checked, or waiting its turn | Nothing |
 | **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
 | **Not signed** | It was blocked or rejected, nobody decided in time, or the checks couldn’t finish | Open it to see why. Fix the original, or stop using it |
-| **Left out** | Brigalow didn’t check it. It may be already signed, too big, or a kind Brigalow can’t sign, such as `.bat`, `.vbs` or `.xls` | Read the reason beside it |
+| **Left out** | Brigalow didn’t check it. It may be already signed, too big, or a kind Brigalow doesn’t sign, such as `.bat`, `.vbs` or `.xls` files, Access databases and Python | Read the reason beside it. It says what to do about that kind |
 
-> **Warning:** **Left out doesn’t mean safe.** Brigalow hasn’t looked inside those files. Files of other kinds, such as documents and pictures, aren’t listed at all.
+> **Warning:** **Left out doesn’t mean safe.** Brigalow hasn’t looked inside those files. It lists an Access, Outlook, Visio or Project file because it may have macros, not because it does. Files of other kinds, such as ordinary documents and pictures, aren’t listed at all.
 
 If two files have the same name and are exactly the same inside, Brigalow checks and signs them once, and gives you both back.
 

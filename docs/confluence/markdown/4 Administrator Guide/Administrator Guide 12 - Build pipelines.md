@@ -13,7 +13,7 @@ There are two ways for a pipeline to sign in:
 
 **Use a short-lived identity if you can.** There’s nothing to steal, renew or forget about.
 
-**A developer who’s also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build that was, not who wrote what’s in it. The page reminds them, but doesn’t stop them. So protect the branch first, as below, or name reviewers in the policy who can’t change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
+**A developer who’s also an approver could approve a script they wrote themselves,** if a build sent it. Brigalow knows which build and commit that was, not who wrote what’s in it. The page shows the commit and reminds them, but doesn’t stop them. So protect the branch first, as below, or name reviewers in the policy who can’t change the repository. `docs/guides/pipelines.md` says more, and covers going back to an earlier release.
 
 ## 12.1 Before you trust any pipeline: protect its branch
 

@@ -60,7 +60,7 @@ Data files (`.psd1`) are parsed and scanned but not run. Nor are formatting file
 
 ## 5.4 Office files with macros
 
-This is off unless you set `macros = true` for a project. Then the portal also accepts `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm` and `.ppam`. They use the same page, malware scan, threat lists, approvals and audit log as scripts. This is what differs:
+This is off unless you set `macros = true` for a project. Then the portal also accepts `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm`, `.ppam` and `.ppsm`. They use the same page, malware scan, threat lists, approvals and audit log as scripts. This is what differs:
 
 | Step | What happens |
 |----|----|

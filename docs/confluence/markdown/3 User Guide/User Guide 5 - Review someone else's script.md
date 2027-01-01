@@ -34,6 +34,31 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 
 *Figure 4. The Approvals page*
 
+## 5.3 If a build sent the file
+
+The file’s page has **Where it came from**: the repository, the branch or tag, the commit, the environment, the workflow or pipeline, and the run. The build system vouches for these, and Brigalow checked its signature, so the sender can’t make them up. The commit and the run are also beside the buttons, except on a phone.
+
+![Where a file from a build came from](images/build-origin.png)
+
+*Figure 5. Where a file from a build came from*
+
+1.  Check that the repository, the branch and the environment are the ones you expect.
+2.  Choose the commit to see who changed what, and who approved it there. You need your own access to that repository. There’s a link for GitHub.com, for GitLab, and for code kept in Azure DevOps. For anything else, search for the commit yourself.
+3.  Read the file here too. **These facts are about the build, not about what’s in the file.** A build can change a file, or make one that isn’t in the commit.
+
+| If you see | What it means |
+|----|----|
+| **Not known** | The build system didn’t say, or Brigalow didn’t keep it yet when the file came. Azure DevOps never says which environment it was. Ask the team if it matters |
+| *Brigalow doesn’t know which one* | A build sent it, and nothing was kept about which. Treat it like a file from somebody you have to ask |
+| *not protected* after the branch | People may be able to change that branch without anybody’s approval. Ask your administrator if it should be trusted |
+| No **Where it came from** at all | A person or an API token sent it. A repository or commit in a ticket number or a description is only what somebody typed |
+
+- **The names of the workflow and the environment** are whatever the team called them. An environment called *production* doesn’t prove that anybody approved it.
+- **If the same file comes from two builds,** each has its own page with its own commit. Once it’s signed, later builds of the same pipeline collect that copy and send nothing, so the page goes on naming the build that sent it.
+- **For a folder,** the page also says if every file in it came from the same build. Then you only have to check the commit once. If it doesn’t say so, check each file’s.
+
+## 5.4 If a build sent only a fingerprint
+
 Some requests come from a build system that sends only a file’s fingerprint. Brigalow doesn’t have the file, so you can’t see inside it, and the checks haven’t looked at it.
 
 1.  Look at **Where it came from**. Check that the repository, branch and environment are the ones you expect. Brigalow checked these, so the sender can’t make them up.
@@ -42,13 +67,13 @@ Some requests come from a build system that sends only a file’s fingerprint. B
 
 ![A file from a build system. It shows where the file came from, and what nobody has checked](images/build-request.png)
 
-*Figure 5. A file from a build system. It shows where the file came from, and what nobody has checked*
+*Figure 6. A file from a build system. It shows where the file came from, and what nobody has checked*
 
-## 5.3 Read the script
+## 5.5 Read the script
 
 ![A script waiting for a decision](images/review.png)
 
-*Figure 6. A script waiting for a decision*
+*Figure 7. A script waiting for a decision*
 
 1.  Look at **What the checks found**. Choose a line number to jump to that line.
 2.  If there’s **What it ran on Windows**, look at that too. It lists each command with what it was really given, which helps when a script hides something. It can’t show everything, and a script can add made-up lines to it, so don’t stop there.
@@ -64,13 +89,13 @@ Then ask yourself:
 
 If the answer to any of these is no, reject it or talk to the author first.
 
-## 5.4 If an earlier version was signed
+## 5.6 If an earlier version was signed
 
 Brigalow compares the new script with the last version that was signed. The two need to have the same name. If both came in folders, they also need to have been in the same place.
 
 ![What changed, and which finding is new](images/review-changes.png)
 
-*Figure 7. What changed, and which finding is new*
+*Figure 8. What changed, and which finding is new*
 
 - **What changed since it was last signed** shows every line that was added or removed. The part of a line that’s different is underlined, even if it’s only a space or a letter that looks the same.
 - **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
@@ -83,17 +108,17 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 ![A file that’s exactly the same as one approved before](images/review-same.png)
 
-*Figure 8. A file that’s exactly the same as one approved before*
+*Figure 9. A file that’s exactly the same as one approved before*
 
 ![An earlier version was rejected, and why](images/review-refused.png)
 
-*Figure 9. An earlier version was rejected, and why*
+*Figure 10. An earlier version was rejected, and why*
 
 > **Warning:** **A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.
 
 For an Office file, only the code and forms are compared. Cells, text and pictures aren’t.
 
-## 5.5 What to look for
+## 5.7 What to look for
 
 | Look for | Why it matters | Ask |
 |----|----|----|
@@ -107,7 +132,7 @@ For an Office file, only the code and forms are compared. Cells, text and pictur
 | A name with a look-alike letter, or a character nobody can see | Two names can look the same and be different things | Why isn’t this an ordinary letter? |
 | Something the ticket doesn’t mention | It may have been slipped in | Why is this here? |
 
-## 5.6 If it uses another script or module
+## 5.8 If it uses another script or module
 
 A script can be harmless in every line you see, and still do what another file says. `Remove-Item (Get-OldFolder)` deletes whatever `Get-OldFolder` names, and that function may be in a module beside it. A module that only names a folder has nothing risky in it, so Brigalow signs it with nobody reading it.
 
@@ -115,13 +140,13 @@ A script can be harmless in every line you see, and still do what another file s
 
 ![Two files that this script uses, and nobody has read](images/never-read.png)
 
-*Figure 10. Two files that this script uses, and nobody has read*
+*Figure 11. Two files that this script uses, and nobody has read*
 
 **When one of those files changes later,** it comes to a reviewer, even if nothing in it is risky. The box **Scripts that need approval use a file with this name** links to them. Ask what each one does with the new version, not only whether the file looks harmless.
 
 ![A script that was approved uses a file with this name](images/loaded-by.png)
 
-*Figure 11. A script that was approved uses a file with this name*
+*Figure 12. A script that was approved uses a file with this name*
 
 - **You’re asked once for each version.** After you approve one, exactly the same file doesn’t come back to you.
 - **It looks for the file’s name in the approved scripts of the same project,** and follows a module’s manifest. So another team’s `Common.ps1` can come to you as well, and so can a file that’s only mentioned in a comment. Names that say what they’re for, such as `Payroll-Common.ps1`, avoid most of that.
@@ -129,7 +154,7 @@ A script can be harmless in every line you see, and still do what another file s
 - **Once Brigalow has deleted its copy of an approved script,** it only goes by what the checks noted. That has the scripts and modules it loads, but not settings files (`.psd1`) that it reads. For a module that only a manifest names, it needs its copy of the manifest too.
 - **A signature doesn’t cover a file’s name.** Someone who can change files where the script runs could rename another signed file, or put back an older one. So limit who can change that folder. For a script that deletes or overwrites, ask for the other file’s code to go in the script itself.
 
-## 5.7 If it’s an older version, or like one that was stopped
+## 5.9 If it’s an older version, or like one that was stopped
 
 The checks tell you about these, because the code alone doesn’t look wrong.
 
@@ -140,11 +165,11 @@ You’re asked about each exact file once. After you approve one, sending the sa
 
 ![A file with all the code of one that was stopped](images/like-stopped.png)
 
-*Figure 12. A file with all the code of one that was stopped*
+*Figure 13. A file with all the code of one that was stopped*
 
 These only look for the same code. **Someone who rewrites a harmful line won’t set them off,** so read the script as usual.
 
-## 5.8 If a name has a look-alike letter
+## 5.10 If a name has a look-alike letter
 
 Some letters from other alphabets look exactly like ours. A script can use one to have two variables that both look like `$path`, and use the one you don’t expect. **What the checks found** says:
 
@@ -171,11 +196,11 @@ Some languages need these characters. Persian and several Indian languages use a
 
 ![The last line looks empty in most editors. Here, each hidden character is shown](images/hidden-text.png)
 
-*Figure 13. The last line looks empty in most editors. Here, each hidden character is shown*
+*Figure 14. The last line looks empty in most editors. Here, each hidden character is shown*
 
 Most emoji aren’t marked. One that’s made by joining others, such as a family, is, because the joiner can’t be seen. Text in quotes and comments can be in any language, so only invisible characters are pointed out there. **Source** always shows code in the order PowerShell reads it, so Hebrew and Arabic run from left to right on this page.
 
-## 5.9 Approve a script
+## 5.11 Approve a script
 
 1.  Choose **Approve this script** at the bottom of the screen.
 2.  It’s signed in a few seconds, unless your organisation needs a second approval.
@@ -188,25 +213,25 @@ Most emoji aren’t marked. One that’s made by joining others, such as a famil
 
 ![You can reject a file you’ve already approved, until it’s signed](images/changed-mind.png)
 
-*Figure 14. You can reject a file you’ve already approved, until it’s signed*
+*Figure 15. You can reject a file you’ve already approved, until it’s signed*
 
 **If somebody else may be reading it,** the page says who opened it and when. Where one approval is enough, that saves you both from reading the same file. **Review the next file** skips files that another reviewer opened in the last half hour, in a folder and on **Approvals**. The list on **Approvals** says who has a file open. It’s only a hint: you can still decide, and Brigalow forgets it when it restarts.
 
 ![Another reviewer has this file open](images/opened-by.png)
 
-*Figure 15. Another reviewer has this file open*
+*Figure 16. Another reviewer has this file open*
 
 **If somebody else has sent the same file,** the page says so, and whether theirs has been signed since. That happens when a colleague steps in for somebody. Nothing in it is different, but each request needs its own decision. Approve this one if its author still needs a signed copy. If not, reject it and say that it isn’t needed any more. If a build sent it and still needs it, approve it: a file that a reviewer rejected stays rejected for that build.
 
 ![The same file has been signed since, for a colleague](images/same-file.png)
 
-*Figure 16. The same file has been signed since, for a colleague*
+*Figure 17. The same file has been signed since, for a colleague*
 
 **If you’ve been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what’s left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
 **If the list says *They’ve sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it. **If the list says that it’s signed already,** ask whether anybody still needs the older one. Signing that now would bring it back.
 
-## 5.10 Reject a script
+## 5.12 Reject a script
 
 1.  Choose **Reject this script**.
 2.  Type your **Reason**. Say what’s wrong and what would fix it.
@@ -227,13 +252,13 @@ One rejection stops the request, even if someone else has approved it.
 
 **If someone decides before you do,** a box in the corner says **There’s news about this file** within a minute or two. Nothing else changes until you choose **Show what’s new**. If you choose a button before that, it says **This was already decided**, who decided and what they said. Your choice isn’t used. If they approved something you’d have rejected, open the file and choose **Stop this file**.
 
-## 5.11 If a signed file needs a reviewer
+## 5.13 If a signed file needs a reviewer
 
 Brigalow checks signed files again each day. When its rules change, a script it signed by itself may be one that would now go to a person. It asks you to read those.
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 17. A signed script that needs a reviewer*
+*Figure 18. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.
@@ -243,13 +268,13 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 Nobody can download a file you’ve stopped, and you can’t undo it. Brigalow won’t sign the same file again either, so check that you have the right one.
 
-## 5.12 If you find something wrong later
+## 5.14 If you find something wrong later
 
 You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 
-## 5.13 If you can’t see the buttons
+## 5.15 If you can’t see the buttons
 
 - It’s your own script. The page says who can decide.
 - The page says it **can’t be signed**, because your organisation has turned off the key or its certificate has expired. It comes off your list by itself within a few minutes. Whoever sent it can send it again once there’s a new key. **Don’t reject it to clear your list,** because a build that sent it would take that as a no to the file itself.
@@ -257,7 +282,7 @@ Copies already on computers still run, so tell your IT security team as well.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
 
-## 5.14 If you make a mistake
+## 5.16 If you make a mistake
 
 - **You approved it, and it’s still waiting for someone else.** Open it again and reject it.
 
@@ -265,7 +290,7 @@ Copies already on computers still run, so tell your IT security team as well.
 
   ![What you see on a script you rejected](images/mistake.png)
 
-  *Figure 18. What you see on a script you rejected*
+  *Figure 19. What you see on a script you rejected*
 
 - **You approved the wrong script, and it’s signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it’s been saved.
 

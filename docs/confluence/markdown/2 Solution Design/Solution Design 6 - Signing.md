@@ -9,7 +9,7 @@
 1.  Brigalow reads the script in the encoding it was saved in, and works out Microsoft’s standard fingerprint for PowerShell.
 2.  It creates a signing request that names the policy, key and requester. The decision and its audit entry are saved together before the HSM is contacted.
 3.  The HSM signs, and Brigalow checks the answer against the public key.
-4.  If the policy asks for a timestamp, Brigalow gets one and checks it. If it can’t, the request fails.
+4.  If the policy asks for a timestamp, Brigalow gets one and checks it. If one service doesn’t answer, it asks the next, if you’ve named more. If it can’t get one, the request fails.
 5.  When someone downloads the script, Brigalow rebuilds the signed copy from the stored script and signature, and checks both again.
 
 If the connection drops after the HSM was asked, Brigalow doesn’t try again by itself. It marks the request as failed, and nobody gets a signature. The vault may still have made one, so its log can show a signature that Brigalow doesn’t have.

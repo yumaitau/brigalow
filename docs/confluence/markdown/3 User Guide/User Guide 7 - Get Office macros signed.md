@@ -24,11 +24,13 @@ Your organisation has to turn this on first. If the **Scripts** page doesn’t m
 
 - **Save it as a type that allows macros:**
 
-  | Program    | Files   | Templates | Add-ins |
-  |------------|---------|-----------|---------|
-  | Word       | `.docm` | `.dotm`   |         |
-  | Excel      | `.xlsm` | `.xltm`   | `.xlam` |
-  | PowerPoint | `.pptm` | `.potm`   | `.ppam` |
+  | Program    | Files                                | Templates | Add-ins |
+  |------------|--------------------------------------|-----------|---------|
+  | Word       | `.docm`                              | `.dotm`   |         |
+  | Excel      | `.xlsm`                              | `.xltm`   | `.xlam` |
+  | PowerPoint | `.pptm`, or `.ppsm` for a slide show | `.potm`   | `.ppam` |
+
+  Brigalow reads and signs a `.ppsm` file exactly like a `.pptm` file. We haven’t opened a signed one in PowerPoint yet, so try yours before you share it.
 
 - **Take off any password for opening the file.** Brigalow can’t read it otherwise.
 

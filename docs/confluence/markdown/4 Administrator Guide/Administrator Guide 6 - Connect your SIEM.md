@@ -43,6 +43,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 |----|----|----|
 | A file matched malware, or was blocked | `script.scanned`, with `Details.route` equal to `block` | Someone may have an infected file, or be testing the limits |
 | Someone uploaded a program or installer | `script.uploaded`, where `Details.origin` isn’t empty | Someone wants new software trusted. `Details.origin` is where they say it came from |
+| A build sent a file from a branch you don’t expect | `script.uploaded`, with `Details.build.ref` and `Details.build.repository` | `Details.build` is what the build system vouches for, and it has the commit too. It’s missing for a person or an API token |
 | Someone’s access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
 | Someone signed in with a new name or address | `person.renamed` | Usually a marriage or a new address. Look closely if the new name is like an approver’s or an administrator’s. `Details.was` has the old one |
 | Someone joined a Brigalow group | In Entra ID’s own audit log, not Brigalow’s | It gives them the same power, and Brigalow can’t see it happen |
@@ -53,6 +54,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who’s lost their role had approved a file |
 | An approved file has to wait, because the timestamp or signing service is away, or nobody can tell whether the certificate was revoked | `request.waiting` | It’s recorded once for each file, and `Details.reason` says why. Several within a few minutes mean that nothing is being signed |
+| A timestamp service sent an answer that couldn’t be trusted | `request.signed`, `request.failed` or `request.waiting`, where `Details.timestamp_untrusted` isn’t empty | The service may have changed its certificate, or somebody may be changing its answers. Files may still be signed, with a timestamp from another service. See *When something goes wrong* |
 | Your authority has revoked a signing certificate | `key.certificate_revoked` | Brigalow has turned the key off. Find out why straight away |
 | A certificate was loaded, or a key can sign now | `key.certificate_imported`, `key.activated` | `Details.certificate` has the name, the issuer, the end date and the fingerprint. Nobody should do this without a ticket |
 | An administrator decided that an entry a threat list took out doesn’t block a file any more | `threat.cleared` | It has the list, the entry and the reason. Check with whoever runs the list |

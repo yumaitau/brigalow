@@ -20,7 +20,7 @@ Getting files signed doesn’t stop unsigned ones. Windows does that, once you t
 
 ## 9.1 Before you start. Find out what you have
 
-`Get-SigningReport.ps1` goes through a folder or file share and lists every script and Office file with macros, and whether each one is signed. It only reads files, and never changes or sends one. It’s in the repository, in `scripts/windows`.
+`Get-SigningReport.ps1` goes through a folder or file share and lists every script and Office file with macros, and whether each one is signed. It also lists files that Brigalow doesn’t sign, such as `.bat` and `.vbs` files, and Access, Outlook, Visio, Project and Python files. It only reads files, and never changes or sends one. It’s in the repository, in `scripts/windows`.
 
 1.  Use a computer that already has your signing certificate (step 1), signed in as someone who can read every folder. The file server itself is about three times faster.
 
@@ -40,7 +40,7 @@ Getting files signed doesn’t stop unsigned ones. Windows does that, once you t
 
     *Figure 4. The report, sorted into columns*
 
-4.  Look at **Changed after signing** first. Someone edited those files after they were approved.
+4.  Look at **Changed after signing** first. Someone edited those files after they were approved. Then decide about **Brigalow can’t sign it** and **Not checked**. The note beside each file says what you can do. **App Control can’t stop a `.bat` or `.cmd` file itself,** only the programs it starts.
 
 5.  Send the copies in `D:\ToSign` to Brigalow, one batch at a time. Each batch has up to 1,000 files, in the folders they came from. The *User Guide*, guide 12, shows how to send a folder.
 

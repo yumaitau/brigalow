@@ -9,7 +9,7 @@
 | `[key_vault]` | The vault’s address, and which keys belong to which project |
 | `[intake.scanner]` | How sandboxes are started |
 | `[[intake.bindings]]` | Which policies the portal uses, and whether it accepts Office files (`macros`), and programs and installers (`programs`) |
-| `[tsa]` | The timestamp service and its certificate |
+| `[tsa]` | The timestamp service and its certificate. For two to four services, asked in order, `[[tsa]]` for each |
 | `[[trust_anchors]]` | Root certificates that signing certificates must lead to |
 | `[[siem]]` | Where to send the audit log |
 | `[[email]]` | The mailbox to send from, the time zone and when to remind people |

@@ -25,7 +25,7 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 |----|----|
 | `--allow <range>` | Lets a network reach the site. Repeat it for each one. With none, the site isn’t public at all |
 | `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
-| `--tsa <folder>` | Turns on timestamps |
+| `--tsa <folder>` | Turns on timestamps. Repeat it for a second service, up to four. They’re asked in that order |
 | `--sentinel` | Sends the audit log to Log Analytics |
 | `--sentinel-workspace <ID>` | Sends it to another workspace, such as your security team’s (section 11.8) |
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren’t on Sydney time |
