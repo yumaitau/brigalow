@@ -5484,6 +5484,8 @@ mod folders;
 mod hashes;
 #[path = "support/intake.rs"]
 mod intake;
+#[path = "support/lost.rs"]
+mod lost;
 #[path = "support/macros.rs"]
 mod macros;
 #[path = "support/managed.rs"]
