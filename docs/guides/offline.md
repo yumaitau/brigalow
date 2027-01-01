@@ -88,7 +88,7 @@ Four things are different from a connected network:
 
 - **Add `--pull never`** when you start it, so that Docker never looks for an image anywhere else.
 - **Don't build the sandbox.** `$BRIGALOW_SANDBOX_IMAGE` is it. People need it to upload files, and you have to run and isolate it yourself: [how it's connected](../script-portal.md#set-it-up). There's no ready-made way to run it outside Azure yet.
-- **Leave out what needs the internet:** a public timestamp service, threat lists from outside, and email through Microsoft. Use a timestamp service on your own network. Without one, signatures stop working when the certificate ends.
+- **Leave out what needs the internet:** a public timestamp service, threat lists from outside, and email through Microsoft. Use a timestamp service on your own network, and [a second one](timestamps.md) if you have it, on another server. Without one, signatures stop working when the certificate ends.
 - **Brigalow has to reach your sign-in service.** It needs that for people to sign in.
 
 ## Keep it current

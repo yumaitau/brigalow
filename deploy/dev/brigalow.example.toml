@@ -38,6 +38,13 @@ db_user = "brigalow_runtime"
 # tenant_id = "00000000-0000-0000-0000-000000000000"
 # app_id = "00000000-0000-0000-0000-000000000000"
 
+# Timestamps. For more than one service, use [[tsa]] for each, and the next is asked when one doesn't answer.
+# See docs/guides/timestamps.md.
+# [tsa]
+# url = "https://timestamp.example/rfc3161"
+# signer_file = "/path/to/tsa-signer.pem"
+# anchors = ["/path/to/tsa-root.pem"]
+
 # Compare scripts with a TAXII 2.1 threat feed. See docs/guides/threat-lists.md.
 # [[threat_feeds]]
 # org = "00000000-0000-0000-0000-000000000000"

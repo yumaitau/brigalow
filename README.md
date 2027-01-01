@@ -54,7 +54,7 @@ Branded PDF and Word copies to read, share or adapt. [See them all](docs/documen
 - [Get programs and installers signed](#get-programs-and-installers-signed), for anyone who builds or receives them, and the people who review them
 - [Make Windows run only signed scripts](#make-windows-run-only-signed-scripts), and only signed programs, for the people who manage your PCs
 - [Manage people and check the audit log](#manage-people-and-check-the-audit-log), for administrators and auditors
-- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md), [check files against threat lists](docs/guides/threat-lists.md) [let build pipelines sign in without a password](docs/guides/pipelines.md) and [tell another system when something happens](docs/guides/webhooks.md), for the people who run it
+- [Send the audit log to your SIEM](docs/guides/siem.md), [send email](docs/guides/email.md), [check files against threat lists](docs/guides/threat-lists.md), [keep signing when a timestamp service is away](docs/guides/timestamps.md), [let build pipelines sign in without a password](docs/guides/pipelines.md) and [tell another system when something happens](docs/guides/webhooks.md), for the people who run it
 
 The same guides are inside Brigalow. Choose **Help** at the top of any page to see the ones for your role.
 

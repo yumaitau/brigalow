@@ -12,7 +12,7 @@ How Brigalow 1.119 uses cryptography. It answers ism-2083. Brigalow has no crypt
 | Checking a signature before giving the file out | The same, and the certificate chain | `rsa` 0.10.0, `p256` 0.14.0, `rustls-webpki` 0.103 | Public keys only | |
 | The private authority tool, `brigalow-ca` (optional): certificates and lists of revoked ones | ECDSA P-256 with SHA-256 | Your HSM | In the HSM | Whoever runs the authority ([how](../private-ca.md)) |
 | Your authority's list of revoked certificates (optional) | Whatever your authority signs it with. RSA, and ECDSA with P-256 or P-384, work | Read and checked with `rustls-webpki` 0.103 | With your authority | Your authority |
-| Timestamps (optional) | RFC 3161 with SHA-256. The signature is whatever the service uses | The timestamp service | With that service. Brigalow only trusts the one certificate you give it | Whoever runs your server |
+| Timestamps (optional) | RFC 3161 with SHA-256. The signature is whatever the service uses | The timestamp service | With that service. Brigalow only trusts the one certificate you give it for each service | Whoever runs your server |
 | Fingerprints of files | SHA-256 | `sha2` 0.10.9 and 0.11.1 | None | |
 | Linking audit entries | SHA-256 over each entry (RFC 8785) | `sha2` | None | |
 | Signed audit checkpoints (optional) | RSA 3072 in Key Vault, or RSA 3072 or ECDSA P-256 in your HSM | Your HSM or Key Vault. Checked with `rsa` or `p256` | In the HSM | Whoever runs your server |

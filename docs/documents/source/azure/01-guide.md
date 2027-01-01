@@ -105,7 +105,7 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Internet | Key Vault | any | **No** |
 | Brigalow | Entra ID, Azure, data collection endpoint | 443 | Yes |
 | Brigalow | Microsoft Graph, your threat feeds, build systems and webhook, if you use them | 443 | Yes |
-| Brigalow | The timestamp service, if you use one. HTTPS only | 443 | Yes |
+| Brigalow | Each timestamp service, if you use any. HTTPS only | 443 | Yes |
 | Brigalow | Anywhere else | any | Yes. The template doesn't limit it. A firewall can (section 11) |
 
 ## Azure permissions
@@ -290,7 +290,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 |---|---|
 | `--allow <range>` | Lets a network reach the site. Repeat it for each one. With none, the site isn't public at all |
 | `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
-| `--tsa <folder>` | Turns on timestamps |
+| `--tsa <folder>` | Turns on timestamps. Repeat it for a second service, up to four. They're asked in that order |
 | `--sentinel` | Sends the audit log to Log Analytics |
 | `--sentinel-workspace <ID>` | Sends it to another workspace, such as your security team's (section 11.8) |
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren't on Sydney time |
@@ -376,6 +376,15 @@ Without timestamps, every signature stops working when the certificate expires.
    Each `.pem` holds one certificate and nothing else.
 3. Add `--tsa "$W/<folder>"` to `$W/app-command` and run it.
 4. Create two new policies with `"timestamp": "required"`, and add `--policies` with their names.
+
+**Name a second service as well.** If the only one is away, files wait, and what builds send fails.
+
+1. Choose another provider. Two addresses of one provider are often away together.
+2. Make a second folder with the same three files, and add `--tsa` again, after the first: `--tsa "$W/<folder>" --tsa "$W/<second folder>"`. Run `app-command`.
+3. If a firewall limits what Brigalow can reach, have the new address allowed. Otherwise you only find out when the first one is away.
+4. Make sure your computers trust the second service's root certificate too.
+
+Brigalow asks the first one, and the next one when it doesn't answer. The **Audit log** says which service each timestamp came from. `docs/guides/timestamps.md` in the repository says how to try the second one, and what to do if a service answers wrongly.
 
 ## Send the audit log to Microsoft Sentinel
 
@@ -585,7 +594,7 @@ The template doesn't make the firewall, or connect the networks. Your network te
 | Your registry's address, from `output registryServer`, and `*.blob.core.windows.net` | The website's image | Unless you use `--private-registry` |
 | `*.ingest.monitor.azure.com` | The audit log | With `--sentinel`, unless you use `--private-monitor` |
 | `graph.microsoft.com` | Email | With `--email-from` |
-| Your timestamp service | Timestamps | With `--tsa` |
+| Each of your timestamp services | Timestamps | With `--tsa` |
 | Your certificate authority's web server. **Often port 80** | Its list of revoked certificates | With `--revocation-list` |
 | The address in your Artifact Signing file | Signing | With `--artifact-signing` |
 | Your threat lists, your webhook, and your build system's public keys | Each of those | If you use them |
@@ -787,6 +796,6 @@ More problems that come up during an install:
 | Loading the certificate returns 422 | The certificate isn't for this key, isn't for code signing, or has expired. Load the signing certificate first in the list. If the reply says what Brigalow can't check in the certificate, it can't use that authority (section 9) |
 | Activating the key returns 409 | The certificates don't lead to `root.pem`. Load them again with every issuing certificate. If `root.pem` was wrong, replace it and run `app-command` first |
 | Every script says **Couldn't finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them. If it's empty, run `az provider register --subscription "$S" -n Microsoft.ContainerInstance --wait` |
-| **Waiting to sign**, or "The timestamp service isn't available", on every file | The log names the server Brigalow tried. Use the query in section 13, and look for `host`. Then correct the `url` file you gave `--tsa`, and run `app-command` again |
+| **Waiting to sign**, or "The timestamp service isn't available", on every file | The log names each server Brigalow tried. Use the query in section 13, and look for `host`. Then correct the `url` file you gave `--tsa`, and run `app-command` again |
 | Every script waits for review | The checks are being careful. Try one that only prints text |
 | Every Office file, program and installer waits for review | Nothing. A person always decides on those |

@@ -55,7 +55,7 @@ submitted -> authorised -> (awaiting_approval) -> (gating) -> signing -> signed
 3. **Approve** (if policy needs it): approvers notified; any deny rejects; k approvals advance; expiry rejects. Requester and key custodians are excluded.
 4. **Gate** (if configured): each gate gets a signed webhook with the request summary and must answer pass/fail before its timeout. Timeout or error fails closed.
 5. **Sign**: backend signs the digest with the bound key. The server never sees a private key.
-6. **Timestamp** (optional): the server obtains an RFC 3161 token from the configured TSA over the signature.
+6. **Timestamp** (optional): the server obtains an RFC 3161 token over the signature from the first configured TSA that gives a good answer. There can be up to four, each with its own pinned signer and roots. The audit entry names the one that was used, and any that sent a wrong answer.
 7. **Record**: every transition appends to the audit chain inside the same database transaction as the state change.
 
 ## Script portal

@@ -13,7 +13,7 @@ What Brigalow 1.119 connects to, whether you can turn it off, and what stops if 
 | The sandbox, inside the network | Sends the file, gets the result. **The sandbox itself can't connect to anything** | For uploads | The same |
 | Azure Monitor | The server's own log, and the vault's | On in the template | You lose those logs |
 | Your registry | The images you built | When Brigalow starts, and for every check | Uploads can't be checked, and Brigalow can't start again |
-| Timestamp service | Shows when a file was signed | Off at first | **Signatures stop working when the certificate ends** |
+| Timestamp service. There can be up to four, and **each is a connection of its own** | Shows when a file was signed. The second is asked when the first doesn't answer, and so on | Off at first | **Signatures stop working when the certificate ends.** If you block only the second one, nobody notices until the first one is away ([guide](../guides/timestamps.md)) |
 | Your certificate authority's web server | Gets its list of revoked certificates, about once an hour. Nothing is sent. It's often plain `http`, because the list itself is signed | Off at first. Needed once it's on | Brigalow goes on signing with a certificate that your authority has revoked. If the server is away, it uses its last copy until that runs out, and then files wait |
 | Azure Artifact Signing | Another way to sign. Closest region: Japan East | Off at first | Nothing else |
 | Microsoft Graph | Email | Off at first | Nobody gets emails or reminders |

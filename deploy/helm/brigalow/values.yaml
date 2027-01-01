@@ -18,6 +18,7 @@ networkPolicy:
   ingressPodLabels:
     app.kubernetes.io/name: ingress-nginx
     app.kubernetes.io/component: controller
-  # Required operator-reviewed destination CIDRs/ports for Postgres, IdP, TSA/gates and HSM.
+  # Required operator-reviewed destination CIDRs/ports for Postgres, IdP, gates, HSM and
+  # every timestamp service in config.toml, also the ones that are only asked when the first is away.
   # DNS egress to kube-system/k8s-app=kube-dns is added separately.
   egress: []

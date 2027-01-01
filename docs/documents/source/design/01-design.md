@@ -236,7 +236,7 @@ Every finished upload shows a panel that says what happened, why, who decided, w
 1. Brigalow reads the script in the encoding it was saved in, and works out Microsoft's standard fingerprint for PowerShell.
 2. It creates a signing request that names the policy, key and requester. The decision and its audit entry are saved together before the HSM is contacted.
 3. The HSM signs, and Brigalow checks the answer against the public key.
-4. If the policy asks for a timestamp, Brigalow gets one and checks it. If it can't, the request fails.
+4. If the policy asks for a timestamp, Brigalow gets one and checks it. If one service doesn't answer, it asks the next, if you've named more. If it can't get one, the request fails.
 5. When someone downloads the script, Brigalow rebuilds the signed copy from the stored script and signature, and checks both again.
 
 If the connection drops after the HSM was asked, Brigalow doesn't try again by itself. It marks the request as failed, and nobody gets a signature. The vault may still have made one, so its log can show a signature that Brigalow doesn't have.
@@ -343,7 +343,7 @@ Some names say *script* because scripts came first. Those tables hold every kind
 | Splunk, HTTPS, syslog | Other SIEMs | A token, or TLS | Audit entries | The same |
 | Microsoft Graph (optional) | Email | Managed identity. For a mailbox in another tenant, an app that trusts it | Names, file names, reasons and links | Emails wait, and are sent later if they still matter |
 | TAXII 2.1 feeds (optional) | Threat lists | A password or token, kept in Key Vault | Nothing about uploads | The last copy is used, and each file's page says so |
-| Timestamp service | Proof of when | None | A fingerprint of the signature | Files that need one can't be signed |
+| Timestamp services, up to four | Proof of when | None | A fingerprint of the signature | The next one is asked. If none answers, files that need one can't be signed |
 | Azure Artifact Signing (optional) | Another way to sign | Managed identity | A fingerprint | Requests that use it fail |
 | Your own checks, called gates (optional) | Extra rules before signing | A shared secret | IDs, the requester's verified details and the fingerprint | The request is refused |
 
@@ -444,7 +444,7 @@ The second picture is what we recommend for production. The templates have an op
 | The connection drops while the HSM is signing | An uploaded file waits, and Brigalow signs it again later. A fingerprint fails, because the build can ask again | No. Nobody gets the first signature, but the vault's log may show it |
 | A sandbox doesn't start, or fails during a check | Brigalow tries again in a new one. If that doesn't work either, the file couldn't finish | No |
 | Your own HSM restarts, or the network to it breaks | Brigalow connects again by itself, with at least five seconds between tries. If the HSM refuses the PIN, it stops after one try so that the account isn't locked, and a person has to put the PIN right and restart Brigalow. If the HSM doesn't say why a login failed, it waits longer each time and stops after five. Tried with a software HSM only | No |
-| The timestamp service or the HSM doesn't answer | Brigalow asks a timestamp service up to four times within a minute. Then an uploaded file waits, with its approval, and Brigalow tries again: after half a minute at first, and up to ten minutes apart later. It checks that the timestamp service is back before it uses the key again. New work is signed before files that have waited. A person can stop it while it waits. Before it's signed, everyone who approved it is checked again, and if too few are left it goes back to the reviewers. After 24 hours the file couldn't finish. A fingerprint that a build sent to be signed doesn't wait, because the build can ask again | No. The vault's log may show an extra signature |
+| The timestamp service or the HSM doesn't answer | Brigalow asks the next timestamp service, if you've named more than one, and asks the one that failed last for five minutes. If none answers, it asks them all up to four times within a minute. Then an uploaded file waits, with its approval, and Brigalow tries again: after half a minute at first, and up to ten minutes apart later. It checks that a timestamp service is back before it uses the key again. New work is signed before files that have waited. A person can stop it while it waits. Before it's signed, everyone who approved it is checked again, and if too few are left it goes back to the reviewers. After 24 hours the file couldn't finish. A fingerprint that a build sent to be signed doesn't wait, because the build can ask again | No. The vault's log may show an extra signature |
 | The database stops | The site is down | No |
 | The SIEM stops | Entries wait and catch up later | No |
 
@@ -558,7 +558,7 @@ Each test is described in `docs/acceptance-tests.md` in the repository.
 | `[key_vault]` | The vault's address, and which keys belong to which project |
 | `[intake.scanner]` | How sandboxes are started |
 | `[[intake.bindings]]` | Which policies the portal uses, and whether it accepts Office files (`macros`), and programs and installers (`programs`) |
-| `[tsa]` | The timestamp service and its certificate |
+| `[tsa]` | The timestamp service and its certificate. For two to four services, asked in order, `[[tsa]]` for each |
 | `[[trust_anchors]]` | Root certificates that signing certificates must lead to |
 | `[[siem]]` | Where to send the audit log |
 | `[[email]]` | The mailbox to send from, the time zone and when to remind people |

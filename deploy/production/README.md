@@ -105,7 +105,7 @@ file = "/run/brigalow/code-signing-root.der"
 
 To let people upload files, add `[intake]` to `config.toml` and run a sandbox you isolate yourself. [How to set it up](../../docs/script-portal.md#set-it-up). The sandbox isn't part of this Compose file or the Helm chart. Brigalow must be able to reach it, and it must not be able to reach anything.
 
-For the audit log, email and threat lists, see the [SIEM](../../docs/guides/siem.md), [email](../../docs/guides/email.md) and [threat list](../../docs/guides/threat-lists.md) guides. Email needs Azure.
+For timestamps, add `[tsa]` to `config.toml`, or `[[tsa]]` for up to four services, and put their certificates in the same folder. [How to choose them](../../docs/guides/timestamps.md). For the audit log, email and threat lists, see the [SIEM](../../docs/guides/siem.md), [email](../../docs/guides/email.md) and [threat list](../../docs/guides/threat-lists.md) guides. Email needs Azure.
 
 ## Docker Compose
 

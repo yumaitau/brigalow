@@ -52,7 +52,7 @@ Everything else is set only in the file:
 | --- | --- | --- |
 | `[key_vault]`, `[artifact_signing]` | Keys in Azure | [Azure](../deploy/azure/README.md) |
 | `[[trust_anchors]]` | Root certificates you trust | [Key custody](#key-custody-setup-phase-2) |
-| `[tsa]` | Timestamps | [Digest signing](#digest-signing-phase-3) |
+| `[tsa]`, or `[[tsa]]` for two to four | Timestamps. The next service is asked when one doesn't answer | [Digest signing](#digest-signing-phase-3), [timestamp services](guides/timestamps.md) |
 | `[revocation]` | Your authority's lists of revoked certificates: `lists = ["http://pki.example/ca.crl"]`. Up to 8 web addresses or full paths to files. It needs `[[trust_anchors]]` | *Administrator Guide*, guide 4 |
 | `[intake]` | The script portal, with `macros` and `programs` | [Script portal](script-portal.md#set-it-up) |
 | `[[siem]]`, `[[email]]`, `[[threat_feeds]]` | Connections to other systems | [SIEM](guides/siem.md), [email](guides/email.md), [threat lists](guides/threat-lists.md) |
@@ -111,7 +111,7 @@ An org/project admin creates a named policy using `POST /v1/orgs/<org>/projects/
 
 When the API refuses a request, it answers in JSON with `error`, the status's short name, and `message`, which says what to check. For an upload, both say why that file wasn't accepted. In a program, go by the HTTP status, because the wording can change. JSON that's in the wrong form can get plain text back instead.
 
-For a TSA, add `[tsa]` with `url`, optional `tls_ca_file` (PEM), `signer_file` (pinned TSA certificate) and `anchors` (CA paths), all DER or PEM. The signer must have critical, exclusive timeStamping EKU. This configuration is independent of code-signing trust anchors. No real TSA is needed for tests: Compose includes a generated-key HTTPS OpenSSL TSA.
+For a TSA, add `[tsa]` with `url`, optional `tls_ca_file` (PEM), `signer_file` (pinned TSA certificate) and `anchors` (CA paths), all DER or PEM. The signer must have critical, exclusive timeStamping EKU. For up to four services, asked in order, use `[[tsa]]` for each ([guide](guides/timestamps.md)). `crates/brigalow-server/src/timestamps.rs` chooses which one to ask, and `crates/brigalow-crypto/src/timestamp.rs` checks each answer. This configuration is independent of code-signing trust anchors. No real TSA is needed for tests: Compose includes a generated-key HTTPS OpenSSL TSA.
 
 ```sh
 # Supply BRIGALOW_TOKEN securely in the environment, never as a command argument.

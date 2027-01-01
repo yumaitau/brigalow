@@ -57,7 +57,7 @@ A signature stops passing when its certificate ends, unless you also check its t
 brig verify --ca-file root.pem --tsa-ca-file timestamp-root.pem Get-Report.ps1
 ```
 
-With `--tsa-ca-file`, a file without a good timestamp fails.
+With `--tsa-ca-file`, a file without a good timestamp fails. If your organisation uses [more than one timestamp service](timestamps.md#check-old-files), put the root certificate of each in that file, one after the other.
 
 ## Use it in a script
 
