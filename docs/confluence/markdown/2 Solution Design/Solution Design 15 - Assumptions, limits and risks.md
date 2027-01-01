@@ -20,6 +20,7 @@
 | Brigalow doesn’t read the files inside an installer | A reviewer can’t see what they do | Get each program signed before it goes in an installer |
 | Programs and installers are checked one at a time | A large batch holds up everyone else’s uploads for a while | Upload a few at a time |
 | Programs over 50 MB can’t be uploaded | They can only be signed by fingerprint, which skips the portal’s checks | Decide who may do that, and keep it to trusted build systems |
+| The list of what a macro can do comes from fixed rules | It misses what they don’t know, and can’t see code that’s put together as it runs | Reviewers read all of the code, as the page says |
 | A macro signature doesn’t cover cells, text or pictures | Code that takes a command from a cell can be redirected | Reviewers are told to look for it |
 
 ## 15.3 Risks
@@ -44,6 +45,7 @@ The likelihoods are our judgement. Replace them with your own.
 | Azure Artifact Signing is optional | It has no Australian region, and its certificate changes daily | `docs/decisions/0005` |
 | A person approves every macro, and compiled code is removed | Brigalow can’t run macros, and the compiled copy can differ from what was read | `docs/decisions/0006` |
 | A person approves every program and installer, and the uploader says where it came from | Nobody can read a finished program, and the sandbox can’t run one | `docs/decisions/0007` |
+| Files past their review date stay signed | A forgotten email mustn’t break somebody’s script. They’re listed as overdue instead | `docs/decisions/0022` |
 | Files that are already signed are refused | Signing again would put your name where the maker’s was | `docs/decisions/0007` |
 | Old files are deleted only after an administrator chooses a period, and only the file goes | Records rules differ, and people still need to see why something was signed | `docs/decisions/0008` |
 | Key custodian comes only from the identity provider | Running the site should never lead to the keys | `docs/threat-model.md` |

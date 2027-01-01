@@ -16,6 +16,8 @@ Choose **Help**, then **About Brigalow** at the bottom. It shows the version, th
 | Every working day | Rebuild the sandbox image, so malware signatures are fresh | SOP 12 |
 | Monthly | Download the audit log, verify it and store it | SOP 13 |
 | Every three months | Review who has each role | SOP 5 |
+| Every three months, if owners are asked about their files | Look at what’s overdue, and at files that nobody can answer for | SOP 30 |
+| When somebody leaves | Hand over the files they look after | SOP 29 |
 | Every six months | Practise restoring the database | SOP 15 |
 | Every year | Replace the passwords in Key Vault | SOP 18 |
 | When there’s a release | Upgrade the test site, then production | SOP 14 |
@@ -89,7 +91,34 @@ Agree on how long to keep uploads with your records team before you start. Uploa
 
 **Watch how full the database gets, especially if you sign programs.** Our template gives it 32 GB, and each program can take up 50 MB. Deleting old files keeps it steady. In the Azure portal, look at the database’s **Storage percent**.
 
-## 13.7 Keep one file for an investigation
+## 13.7 Have owners say whether files are still needed
+
+An approval doesn’t end by itself. So a script that somebody needed for a week can stay signed for years. Brigalow can ask each file’s owner now and then. **It’s off until you turn it on.** You need the **Administrator** role. Auditors can see the setting.
+
+![The setting on the Retention page](images/review-period.png)
+
+*Figure 3. The setting on the Retention page*
+
+1.  Open **Retention**. Under **Months until an owner is asked again**, type a whole number from 1 to 36.
+2.  Choose **Save months**.
+
+|  |  |
+|----|----|
+| When a file is due | That many months after it was signed, or after its owner last said **Still needed**. It’s always at the end of a day in UTC, which is late morning in eastern Australia |
+| Files from before you turned it on | They’re spread over the first period, by the day they were signed. With 12 months, a file from 3 March is due on the next 3 March that’s at least two weeks away. Nothing is due in the first two weeks, but the first owners hear within a day or two. So tell people first, and hand over the files of anybody who has left. **Files that were signed on the same day are still due together,** such as a big folder you sent when you started |
+| Who’s asked | The owner, two weeks before and when it’s due. Without email, they see it on the **Overview** and in **Signed files** |
+| What they can say | **Still needed**, with a reason, or **Stop it**. Each file needs its own answer. There’s no button for several at once, because one click for hundreds of files wouldn’t be a review. That goes for a folder too |
+| If they don’t answer | **Nothing is stopped.** A forgotten email mustn’t break a department’s script. The file shows as **Overdue** to administrators and auditors, on the **Overview**, in **Signed files** and in **Numbers for a period** |
+| Which files | Only the newest version with each name that can be used. Not ones that were stopped, are on a threat list, or whose key is off. A file that Brigalow has deleted its copy of is still asked about, because it may still run on computers |
+| How soon a change shows | Brigalow makes its list of due files once an hour. Answers, stopped files and turned-off keys count at once |
+
+**Changing it.** A change starts straight away. It doesn’t wait 24 hours or need a second person, as deleting files does, because nothing is lost and you can change it back. If you choose a shorter period, no file is due sooner than two weeks from then. Every file that would already be late is due on that day, so there can be many. Empty the box to ask nobody. The answers people gave stay. If you turn it on again, files are spread out again from that day.
+
+**If a lot is overdue,** open **Signed files** and choose **Overdue**. Look for owners who have left, and hand their files over. SOP 30 has the steps for a regular review.
+
+**If nobody is asked when they should be,** check that the file is the newest version, that it has an owner who can open it, and that the **Email** page shows no problem. Brigalow’s own log says `couldn't work out which signed files are due` if the hourly job fails. It tries again after five minutes.
+
+## 13.8 Keep one file for an investigation
 
 A file on hold is never deleted, however old it is. Only administrators and auditors can see the hold. The person who uploaded the file isn’t told, because they may be the one you’re looking into.
 
@@ -101,7 +130,7 @@ A file on hold is never deleted, however old it is. Only administrators and audi
 
     ![A file on hold](images/hold.png)
 
-    *Figure 3. A file on hold*
+    *Figure 4. A file on hold*
 
 4.  When the investigation is over, open the file again, choose **End the hold** and say why.
 
@@ -111,7 +140,7 @@ Ending a hold takes 24 hours, and every administrator gets an email. If you didn
 
 The **Retention** page lists every file on hold. **Do this early.** A hold can’t bring back a file that’s already been deleted.
 
-## 13.8 Show people where to get help
+## 13.9 Show people where to get help
 
 Your help desk’s name, phone, email and web address can appear on every page. On Azure, add `--support-name` and the others when you deploy.
 

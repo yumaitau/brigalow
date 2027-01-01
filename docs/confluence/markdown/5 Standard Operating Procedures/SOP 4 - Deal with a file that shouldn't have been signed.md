@@ -17,7 +17,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     It finds the original or the signed copy, unless someone has changed the file since. **Finding nothing doesn’t prove that Brigalow didn’t sign it.** Search for its name as well.
 
-    At the bottom of the file’s page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, whoever uploaded it and everybody who downloaded it get an email that says not to run it, with your reason. You can’t undo this, and Brigalow won’t sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file’s name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+    At the bottom of the file’s page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, its owner, whoever uploaded it and everybody who downloaded it get an email that says not to run it, with your reason. You can’t undo this, and Brigalow won’t sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file’s name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
     ![A signed script’s page](images/signed.png)
 

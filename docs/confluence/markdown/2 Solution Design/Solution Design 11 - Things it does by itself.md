@@ -9,6 +9,7 @@ Brigalow has its own scheduler, so it doesn’t need another service to remind p
 | Job | How often |
 |----|----|
 | Look for emails to send, reminders that are due and warnings for administrators | Every 20 seconds |
+| List the signed files whose owners have to say whether they’re still needed, if the organisation has them asked | Every hour, and when the server starts |
 | Send audit entries to each SIEM | Every 5 seconds |
 | Look for threat lists that are due an update | Every 30 seconds. Each list is fetched every hour unless you change it |
 | Compare signed files with threat lists again | Every 30 seconds |

@@ -21,11 +21,16 @@
 | `audit_entries` | What was done, and by whom. The *Administrator Guide*, guide 5, says what’s left out | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
+| `webhook_outbox` | Messages that another system hasn’t got yet: IDs, the event, and how often each was tried | Yes, by the sender. A row goes once its message has arrived or been given up |
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
 | `script_observables` | The fingerprints of each file, and the addresses it mentions | Add only |
 | `fingerprints` | The hash Windows works out for each file, for the block list. It’s kept after the file is erased | Add only |
 | `late_matches` | Signed files that were listed later | Add only |
 | `rechecks` | When each signed file was last checked again, what was found, and who read it | Yes, by the scheduler and by reviewers |
+| `file_owners` | Who looks after a signed file, if an administrator gave it to somebody. Any other belongs to whoever sent it | Yes. The audit log keeps the old one |
+| `review_periods` | How often owners are asked, who chose that and when | Add only |
+| `still_needed` | Each time an owner said that a file is still needed, and why | Add only |
+| `files_due` | The files to ask about now | Yes, every hour |
 | `rate_limits` | Recent request counts | Yes, and old ones are cleared |
 
 Some names say *script* because scripts came first. Those tables hold every kind of upload. A few tables aren’t listed: folders, files kept past their period, used request IDs, release windows, signed checkpoints, and records for the optional certificate authority.

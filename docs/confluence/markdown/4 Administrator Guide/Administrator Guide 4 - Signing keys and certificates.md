@@ -220,7 +220,7 @@ A box at the top of the **Overview**, **Keys** and **Policies** says so when a k
 | **The signing certificate has expired** | Nothing more is signed. People can still download what’s signed already | Replace the key (SOP 8) |
 | **Brigalow can’t tell whether the signing certificate was revoked** | This one is yellow. Files wait for up to a day, and are signed once there’s a list | Ask whoever runs Brigalow to look at the address in the box |
 
-If only one of the two policies is affected, the heading says that **some** files can’t be signed. On **Keys**, an expired certificate has a box of its own.
+If only some policies are affected, the heading says that **some** files can’t be signed. If it’s only the one for programs or for Office macros, it says so. On **Keys**, an expired certificate has a box of its own.
 
 People who upload see a shorter warning on **Scripts** and **Folders**. It tells them to wait before they upload, or, if files will only wait, that they can go on.
 

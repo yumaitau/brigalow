@@ -62,7 +62,7 @@ Once everything is sent, you can close the page. If your organisation has turned
 
 | Group | What it means | What to do |
 |----|----|----|
-| **Needs review** | It could change something, so a person has to decide | Wait for a reviewer. You can’t approve your own |
+| **Needs review** | It could change something, so a person has to decide. Office files may need more people than scripts, and each file’s page says so | Wait for a reviewer. You can’t approve your own |
 | **In progress** | It’s being checked, or waiting its turn | Nothing |
 | **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
 | **Not signed** | It was blocked or rejected, nobody decided in time, or the checks couldn’t finish | Open it to see why. Fix the original, or stop using it |

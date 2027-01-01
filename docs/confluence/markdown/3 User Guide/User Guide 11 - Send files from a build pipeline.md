@@ -92,7 +92,7 @@ jobs:
 ```
 
 3.  Commit both to that branch. The workflow starts by itself. You can watch it on GitHub, under **Actions**.
-4.  The first run stops, because Brigalow doesn’t trust the workflow yet. Its log has a few lines of details. Send those to your administrator. None of them are secret.
+4.  The first run stops, because Brigalow doesn’t trust the workflow yet. Its log has a few lines of details. If it says that nothing protects the branch, protect it first and run it again. Then send the details to your administrator. None of them are secret.
 5.  Once they’ve added it, choose **Re-run jobs**, then **Re-run failed jobs**. Do the same after a reviewer approves something.
 
 What happens after each change is the same as in the Azure DevOps section below, except that GitHub doesn’t try again by itself.

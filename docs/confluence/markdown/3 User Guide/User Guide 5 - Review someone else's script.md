@@ -205,6 +205,8 @@ Most emoji aren’t marked. One that’s made by joining others, such as a famil
 1.  Choose **Approve this script** at the bottom of the screen.
 2.  It’s signed in a few seconds, unless your organisation needs a second approval.
 
+**How many people have to approve it can depend on the kind of file.** Your organisation may ask for two people for a program and one for a script. Each file’s page says what that file needs, also in a folder with scripts and Office files.
+
 **If it needs two approvals,** the page says how many it has and who gave them. When the last one comes, Brigalow checks that everyone who approved it earlier is still an approver. If it can’t tell, that approval no longer counts, and the page says whose it was. The file waits for one more.
 
 **If you’re asked to approve the same file again,** your sign-in hadn’t confirmed you for 12 hours when Brigalow checked again. It does that when the last approval comes, and before it signs a file that had to wait for a service. Read it again, and approve it if you still agree. If you’ve seen a problem since, reject it and say why.
@@ -270,7 +272,7 @@ Nobody can download a file you’ve stopped, and you can’t undo it. Brigalow w
 
 ## 5.14 If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it or looks after it now. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
 
 Copies already on computers still run, so tell your IT security team as well.
 

@@ -90,7 +90,9 @@ Everything since the time you restore to is lost from Brigalow: uploads, decisio
 
 8.  Store the private folder again. It now says which database this site has, and later upgrades need that.
 
-9.  Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
+9.  **If you use a webhook,** messages that were waiting at the time you restored to, and are less than a day old, are sent again. They have the same `event_id`, so a system that looks for repeats ignores them. Messages from after that time are gone from Brigalow.
+
+10. Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
 
 **Tell your auditors.** The log goes on from the last entry in the copy, so your SIEM now has two entries for some numbers: one from before the restore, and one from after. An entry called `database.moved` marks where the second lot starts, and says which was the last entry in the copy. In the SIEM, `TimeGenerated` tells them apart. The first ones are now the only record of what was lost, so keep them.
 

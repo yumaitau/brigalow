@@ -14,27 +14,59 @@ Anyone with the **Approver** role. Guide 5 covers approving, rejecting and what 
 
     *Figure 1. A workbook waiting for a decision*
 
-2.  Look at **What the checks found**. Start with anything that runs by itself, starts another program or uses the internet. Choose a place, such as **Reports, line 7**, to jump to it.
+2.  Read **What this code can do**. It’s a short list in plain words, and the next section explains it. Choose a place, such as **Reports, line 7**, to jump to it.
 
-3.  Look at **Macros in this file**. A *module* is a page of code that can hold several macros. Code can also be behind a workbook, a sheet, a slide, a document or a form.
+3.  Look at **What the checks found**. Start with anything that runs by itself, starts another program or uses the internet.
+
+4.  Look at **Macros in this file**. A *module* is a page of code that can hold several macros. Code can also be behind a workbook, a sheet, a slide, a document or a form.
 
     ![What the checks found, and every macro in the file](images/macro-findings.png)
 
     *Figure 2. What the checks found, and every macro in the file*
 
-4.  Read all of **Code**. Line numbers start again for each module, sheet or form, and match the ones in Office’s editor. Plain English text stored in a form is listed under it, because code can use it. Pictures in a form aren’t shown.
+5.  Read all of **Code**. Line numbers start again for each module, sheet or form, and match the ones in Office’s editor. Plain English text stored in a form is listed under it, because code can use it. Pictures in a form aren’t shown.
 
     ![The code, with the decision at the bottom of the screen](images/macro-code.png)
 
     *Figure 3. The code, with the decision at the bottom of the screen*
 
-5.  Choose **Approve these macros** or **Reject these macros**.
+6.  Choose **Approve these macros** or **Reject these macros**.
 
 If there’s a lot of code, choose **Download the code** and read it in an editor. You get a text file, so nothing in it can run.
 
 > **Danger:** Don’t open the original file on your own computer to see what it does. Its macros haven’t been approved, and some run as soon as the file opens.
 
-## 8.3 What to look for
+## 8.3 What this code can do
+
+This list is near the top of the file’s page. Fixed rules read the code to make it. No AI is involved, and the code never runs. It decides nothing: every macro still needs a person, whatever the list says.
+
+![What the code in a workbook can do](images/macro-words.png)
+
+*Figure 4. What the code in a workbook can do*
+
+| Part | What it means |
+|----|----|
+| **This list may be incomplete** | Only there if the code hides some of what it does, such as picking a program by a name that it works out as it runs. Look at these lines first, and ask the uploader about them |
+| **It can** | The code has something that does this. It doesn’t mean that it will, or that it does it every time |
+| **The rules can’t tell** | There’s a sign of something, such as a web address in a message, or a call that could be one of several things. Look at the line to find out |
+| **Not recognised, but still possible** | Things to look for yourself. The rules know the usual ways to do them, and didn’t recognise any here. The code could still do them another way. If the code hides something, or uses something that the rules don’t know, there’s no list, and the page says why |
+| **What this can’t see** | The same for every file. It’s what no rule can work out from the code alone |
+
+Words in comments and messages don’t count as doing something. If a comment or message mentions something that the rules look for, it can be under **The rules can’t tell**.
+
+### If you own the workbook and don’t read VBA
+
+Use the list to compare the file with what it’s for:
+
+1.  Is there anything under **It can** that this workbook has no reason to do? A budget that sends email may be fine. A budget that starts other programs needs a good answer.
+2.  Is anything missing that you know it does? Then the rules didn’t recognise it, and they may have missed more.
+3.  Does it say **This list may be incomplete**, or that the code uses something that the rules don’t know? Ask the uploader to explain each line.
+
+**Not recognised, but still possible** isn’t a list of things that the file doesn’t do. Don’t use it to rule anything out.
+
+**Don’t approve a file from the list alone.** It doesn’t know which files get deleted, who gets an email or what’s in your cells. If you can’t read the code, ask somebody who can to read all of it before you decide.
+
+## 8.4 What to look for
 
 | Look for | Why it matters | Ask |
 |----|----|----|
@@ -48,7 +80,7 @@ If there’s a lot of code, choose **Download the code** and read it in an edito
 | Long unreadable text, or text spelled out one letter at a time | It may be hiding something | What does this say, in plain words? |
 | Code that writes or changes macros | It’s how macro viruses spread | Why does it need to? |
 
-## 8.4 Findings marked Note
+## 8.5 Findings marked Note
 
 These don’t change the result, but some are worth a question.
 

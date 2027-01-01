@@ -14,7 +14,7 @@
 | F10 SIEM | AT-SIEM-01, and the Azure results in `docs/proof/operations` and `docs/proof/windows-lab` |
 | F11 Email | AT-MAIL-01, against a stand-in for Microsoft Graph |
 | F12 Threat lists | AT-INTEL-01, against a stand-in TAXII server |
-| F13 Office macros | AT-MAC-01 to AT-MAC-04, and the Office results in `docs/proof/office-macros` |
+| F13 Office macros | AT-MAC-01 to AT-MAC-07, and the Office results in `docs/proof/office-macros` |
 | F14 Programs and installers | AT-PRG-01 to AT-PRG-04, and the Windows results in `docs/proof/windows-lab` |
 | N1 Keys can’t be copied | AT-KEY-03, with a software HSM. On Azure, Brigalow refuses to start with a key that can be exported |
 | N2 Data stays in Australia | The templates refuse other regions. There’s no automated test |

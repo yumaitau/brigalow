@@ -40,7 +40,7 @@ Your organisation has to turn this on first. If the **Scripts** page doesn’t m
 
 5.  Choose **Check and sign**.
 
-6.  Open the file’s page and wait for a reviewer. It names the people who can decide, and shows what they decided.
+6.  Open the file’s page and wait for a reviewer. It names the people who can decide, and shows what they decided. If it needs more than one person, it says how many have approved it so far.
 
 | Instead of | Write |
 |----|----|

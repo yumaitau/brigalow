@@ -8,7 +8,7 @@
 | `backend` | Where keys live: `azure_key_vault`, `pkcs11` or `software` |
 | `[key_vault]` | The vault’s address, and which keys belong to which project |
 | `[intake.scanner]` | How sandboxes are started |
-| `[[intake.bindings]]` | Which policies the portal uses, and whether it accepts Office files (`macros`), and programs and installers (`programs`) |
+| `[[intake.bindings]]` | Which policies the portal uses, with another one for Office files (`macro_policy`) or programs (`program_policy`) if you like, and whether it accepts Office files (`macros`), and programs and installers (`programs`) |
 | `[tsa]` | The timestamp service and its certificate. For two to four services, asked in order, `[[tsa]]` for each |
 | `[[trust_anchors]]` | Root certificates that signing certificates must lead to |
 | `[[siem]]` | Where to send the audit log |

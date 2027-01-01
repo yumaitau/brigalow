@@ -151,6 +151,32 @@ A mark on the first line can be about the whole script.
 
 If you use Git, add `Signed/` to your `.gitignore` file.
 
-## 2.9 What’s recorded
+## 2.9 Look after what’s been signed
+
+**Every signed file has an owner, and at first that’s you, if you sent it.** Its page says so, under **Who looks after it**. You’re the one who hears if it’s stopped, turns up on a threat list or needs a reviewer.
+
+If you change jobs, ask an administrator to hand your files to somebody else. They don’t have to be sent again. Who uploaded and who approved each one stays on record.
+
+**Your organisation may ask you now and then whether a file is still needed.** It’s off unless an administrator turns it on. Each file’s page then has a date, **Look at it again by**. Two weeks before, you get an email, and the **Overview** says how many are waiting for you.
+
+![A file that its owner is asked about](images/still-needed.png)
+
+*Figure 10. A file that its owner is asked about*
+
+1.  Open the file from the email or the **Overview**. To see all of yours, open **Signed files**, choose **Filter** and type `me` under **Owner**.
+2.  Find out whether anybody still uses it. If you don’t know, ask the team it was made for.
+3.  **If it’s needed,** say who uses it and what for, and choose **Still needed**. The next period starts that day. Auditors can read your answer.
+4.  **If it isn’t,** choose **Stop it** and say why. Nobody can download it after that, Brigalow won’t sign the same file again, and you can’t undo it. **Copies already on computers still run,** so tell your IT security team.
+
+| You may wonder |  |
+|----|----|
+| What if I do nothing? | The file can still be used. Nothing is stopped by itself. It’s listed as **Overdue**, where administrators and auditors see it. You don’t get a third email |
+| Can I answer for all of them at once? | No. One click for hundreds of files wouldn’t be a review |
+| Why am I asked about one file and not its older version? | You’re only asked about the newest one that can be used. If the same file was sent more than once, it’s the last time |
+| The file isn’t mine | Ask an administrator to hand it to the right person |
+| It says that my answer wasn’t saved | Somebody answered, stopped the file or handed it over while you had the page open. Go back to see how it is now |
+| It says to ask an administrator to stop it | Somebody else sent the same file, or looks after a copy. Stopping yours would stop theirs too |
+
+## 2.10 What’s recorded
 
 The audit log keeps your name, the script’s name, the ticket number, the result and each download. Brigalow also keeps the script itself, so reviewers and auditors can see exactly what was signed.

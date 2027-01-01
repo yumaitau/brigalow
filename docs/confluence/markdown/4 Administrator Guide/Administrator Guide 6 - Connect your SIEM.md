@@ -50,6 +50,9 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A key changed | starts with `key.` | This should only happen when you’ve planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals. `Details.name` says which policy, and `Details.approvals` how many people have to approve. Look closely at a 0. If you ask for a second person, `Details.proposed_by` is the first one |
 | Someone changed how long files are kept | `retention.changed` | You have 24 hours before anything is deleted |
+| Someone changed how often owners are asked | `review.period_changed` | `Details.months` is empty if nobody is asked any more |
+| A signed file got another owner | `script.owner_changed` | `Details.was` and `Details.owner` say who. Many at once usually means that somebody has left |
+| An owner said that a file is still needed | `script.still_needed` | Nothing to worry about. `Details.reason` says why. The same few words for a hundred files in an hour are worth a question |
 | A signed file turned up on a threat list | `threat.found_later` | It may already be on computers |
 | A signed file is now blocked | `script.found_later`, with `Details.concern` equal to `harmful`, or `script.stopped` | It may already be on computers |
 | An approval stopped counting | `approval.lapsed` | `Details.reason` says why: `blocked`, `no_role` or `not_confirmed`. The first two mean that someone who’s lost their role had approved a file |

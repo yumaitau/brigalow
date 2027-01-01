@@ -68,6 +68,7 @@ This is off unless you set `macros = true` for a project. Then the portal also a
 | **Refuse** | Older formats, files with a password, Excel 4.0 macro sheets, documents already signed as a whole, and files with no macros. The page says what to do about each |
 | **Scan** | ClamAV scans the file in a new container. It isn’t opened or run there, because the sandbox is Linux and has no Office |
 | **Look for risks** | Almost 30 rules look at the code and the file: macros that run by themselves, start programs, use the internet or hide text, hidden modules, and links to other files |
+| **Say what it can do** | Fixed rules list what the code can do in plain words, what they can’t tell, and what they didn’t recognise. It’s for the reviewer to read, and decides nothing |
 | **Review** | A person decides unless the checks block the file, even if nothing was found. They see all the code, with the line numbers Office’s editor shows, and the plain English text Brigalow finds in forms. Pictures and other data in a form are signed but not shown |
 
 A reviewer who downloads the code gets a text file, never the Office file, so nothing they open can run.
@@ -116,8 +117,8 @@ Brigalow can’t reach copies on computers, but it can make a **block list** for
 
 | What it finds | What happens |
 |----|----|
-| Malware, or something that’s always blocked | **Now blocked.** Nobody can download it. Administrators and whoever uploaded it get an email |
-| Nothing, but a person decides nobody should use it | **Now blocked,** with their reason. They can be an administrator, a reviewer or whoever uploaded it |
+| Malware, or something that’s always blocked | **Now blocked.** Nobody can download it. Administrators, its owner and whoever uploaded it get an email |
+| Nothing, but a person decides nobody should use it | **Now blocked,** with their reason. They can be an administrator, a reviewer, whoever uploaded it or its owner |
 | A script it signed by itself, which would now go to a person | **Needs a reviewer.** It can still be downloaded. A reviewer reads it, then says it’s fine or stops it |
 
 ## 5.8 Rejections and other explanations

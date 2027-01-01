@@ -11,6 +11,7 @@
 2.  Under **Remove or pause access**, choose the red **Block** button with their name on it.
 3.  Remove them from the Brigalow groups in Entra ID. **That isn’t enough by itself.** Brigalow only hears about it when they sign in. Until then they stay on the list of approvers, and an approval they’ve given counts for up to 12 hours after they last signed in.
 4.  Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again. If your files need two approvals, one they’ve already given stops counting, and someone else has to give it.
+5.  If their page says that they look after signed files, hand those to somebody else (SOP 29). It can wait a day. Until then, only administrators and the people who downloaded a file hear if it’s stopped.
 
 **Check it worked.** Their page says they’re blocked. They’re signed out at once, and API tokens they made have stopped working.
 

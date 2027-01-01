@@ -46,7 +46,38 @@ They’re signed out straight away and can’t get back in, even if a group stil
 
 To let them back in, choose **Unblock**. Tokens they made before stay off, so they’ll need new ones.
 
-## 2.4 When someone’s name or address changes
+**If they look after signed files, their page says how many.** Hand those to somebody else, as below.
+
+## 2.4 Hand over somebody’s files
+
+Every signed file has an owner, who hears when it’s stopped, turns up on a threat list or needs a reviewer. At first that’s whoever sent it. When people leave or change jobs, give their files to somebody else. Nobody has to send anything again. You need the **Administrator** role.
+
+![Somebody who has left still looks after files](images/user-owns.png)
+
+*Figure 5. Somebody who has left still looks after files*
+
+| To hand over | Do this |
+|----|----|
+| Everything one person has | Open their page on **Users**. Near the bottom, choose the **New owner**, then **Hand over** |
+| Only some files | Open **Signed files**, choose **Hand files over**, and tick them. Choose the **New owner** under the list, then **Hand over**. It works for one page of the list at a time |
+| One file | Open its page. Under **Who looks after it**, choose **Hand it to somebody else** |
+
+![Choosing files to hand over](images/signed-hand-over.png)
+
+*Figure 6. Choosing files to hand over*
+
+- **The new owner has to be able to open the files already.** That’s an approver, a project administrator or an administrator. Somebody who only uploads can open nothing but their own uploads, so they can only be given those. An auditor can’t be an owner, because they change nothing in Brigalow. If the right person only uploads, have them send the files once themselves (SOP 28).
+- **They get one email,** however many files there are. You don’t get one if you give files to yourself.
+- **Who uploaded a file and who approved it never changes.** The audit log has an entry for each file, with the old and the new owner.
+- **Owning a file doesn’t stop anybody from approving its next version.** The rule is that nobody approves what they uploaded themselves. An owner who didn’t write the new version reads it as independently as anyone, and knows best what it should do. If they did upload it, somebody else has to approve it, as always.
+- **An owner can stop a file,** just as whoever uploaded it can. Stopping only ever takes something away. If somebody else looks after a copy of the same file, only an administrator can stop it.
+- **If it’s interrupted,** such as by a restart, the files that were already handed over stay that way, and the new owner gets an email about those. Do it again for the rest. They get another email then.
+
+**A file from a build or an API token has no owner,** because there’s no person who sent it. Brigalow says **No owner** instead of guessing, such as by naming whoever made the token. Choose somebody if the file matters.
+
+**To find files that nobody can answer for,** open **Signed files**, choose **Filter** and type `none` under **Owner**. That’s every file with no owner, and every file whose owner is blocked or can’t open it any more. You can also type part of a name or email address, or `me`.
+
+## 2.5 When someone’s name or address changes
 
 Brigalow knows people by their permanent ID in your sign-in service. So when somebody marries, or gets a new address, nothing they’ve done is lost, and neither are their roles. Nobody has to do anything.
 
@@ -61,17 +92,17 @@ Brigalow knows people by their permanent ID in your sign-in service. So when som
 
 ![Users, when something about the roles needs attention](images/users-check.png)
 
-*Figure 5. Users, when something about the roles needs attention*
+*Figure 7. Users, when something about the roles needs attention*
 
 **If somebody comes back,** look at their page in **Users**:
 
 - **Your sign-in service still had their old account.** They’re the same person here. If you blocked them, choose **Unblock**. Then check their roles, because any that were given in Brigalow are still there.
 - **They have a new account.** They’re a new person here, with only the roles their groups give them, and they can’t see what they uploaded before. An auditor or administrator still can. Their old account stays on the list, so block it.
 
-## 2.5 Why you can’t change your own page
+## 2.6 Why you can’t change your own page
 
 ![An administrator’s own page](images/user-yourself.png)
 
-*Figure 6. An administrator’s own page*
+*Figure 8. An administrator’s own page*
 
 This stops an administrator giving themselves more power, or locking themselves out by mistake. Ask another administrator.

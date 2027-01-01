@@ -230,6 +230,8 @@ People can then upload Word, Excel and PowerPoint files, and a reviewer reads ev
 1.  Add `--macros` to `$W/app-command` and run it. Leave it there.
 2.  On the **Users** page, check who can upload Office files. Anyone who could already upload every type of file can upload these too.
 
+**To have more people approve macros than scripts,** make a policy for them and add `--macro-policy` with its name. Guide 3 in the *Administrator Guide* says how it works.
+
 ![The Scripts page when Office files are turned on](images/macro-scripts.png)
 
 *Figure 10. The Scripts page when Office files are turned on*
@@ -243,6 +245,13 @@ People can then upload `.exe`, `.dll`, `.ocx` and `.msi` files of up to 50 MB ea
 1.  Add `--programs` to `$W/app-command` and run it. If you use `--macros`, keep that too.
 2.  On the **Users** page, check who can upload programs and installers. Anyone who could already upload every type of file can upload these too.
 3.  Do the test in SOP 20 before anyone relies on it.
+
+**To have two people approve each program, and one each script:**
+
+1.  On **Policies**, create a policy for uploads such as `programs-review`, with 2 approvers.
+2.  Add `--program-policy programs-review` to `$W/app-command` and run it. Leave it there. A later run without it stops and tells you, because one person could then approve a program.
+
+The command stops before it changes anything if the name is the automatic policy’s, or `--programs` isn’t there. It can’t see whether the policy exists. **Policies** says so if it doesn’t, and programs can’t be signed until it’s fixed.
 
 ![The Scripts page when Office files and programs are both turned on](images/program-upload.png)
 

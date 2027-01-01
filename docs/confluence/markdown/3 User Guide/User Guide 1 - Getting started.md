@@ -79,6 +79,8 @@ If your organisation has turned on email, Brigalow writes to you when something 
 | Upload files | A reviewer approves or rejects your file, or nobody decided in time |
 | Send or review a folder | Files in it are waiting for you, once a day. Or your folder is finished |
 | Uploaded or downloaded a file that’s now blocked | The daily check found something harmful in it, somebody stopped it, or a threat list names something in it. For a threat list, the email asks you not to run it for now, and not to delete it. A list can be wrong. If it turns out to be fine, you get another email |
+| Look after a signed file | It’s stopped, a threat list names it, or it needs a reviewer. If your organisation asks owners whether files are still needed, you also hear two weeks before one is due, and when it is. All the files that are due together are in one email |
+| Are given files to look after | An administrator handed you somebody else’s files. One email, however many there are |
 
 Scripts that are signed automatically don’t send an email, because they only take a few minutes.
 

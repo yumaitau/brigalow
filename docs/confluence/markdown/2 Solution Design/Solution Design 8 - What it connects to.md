@@ -18,7 +18,7 @@
 | Request | Does |
 |----|----|
 | `POST /v1/orgs/{org}/projects/{project}/scripts` | Uploads a file. For a program or installer, `origin` says where it came from, and is required |
-| `GET /v1/orgs/{org}/scripts/{id}` | Gets its status. `waiting_for` says which service an approved file is waiting for, and is empty otherwise |
+| `GET /v1/orgs/{org}/scripts/{id}` | Gets its status. `waiting_for` says which service an approved file is waiting for, and is empty otherwise. For an Office file, `macros` says what its code can do, in the same lines as its page: `may_be_incomplete`, `can`, `cannot_tell`, `not_recognised`, `not_recognised_means` and `cannot_see`. Something under `not_recognised` can still be in the code. It’s empty for other files, until the checks finish, and once the file is deleted. It isn’t a verdict, so don’t let a build decide by it |
 | `GET /v1/orgs/{org}/scripts/{id}/signed` | Downloads the signed copy |
 | `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy, and answers 201. If the site asks for a second person, it answers 202: the policy waits, and can’t be used or found until somebody confirms it on the **Policies** page |
 | `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |

@@ -25,6 +25,8 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 |----|----|
 | `--allow <range>` | Lets a network reach the site. Repeat it for each one. With none, the site isn’t public at all |
 | `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
+| `--macro-policy <name>` | Another review policy, only for Office files with macros (section 10.7). Needs `--macros`. Without it, they use the one in `--policies` |
+| `--program-policy <name>` | The same for programs and installers (section 10.8). Needs `--programs` |
 | `--tsa <folder>` | Turns on timestamps. Repeat it for a second service, up to four. They’re asked in that order |
 | `--sentinel` | Sends the audit log to Log Analytics |
 | `--sentinel-workspace <ID>` | Sends it to another workspace, such as your security team’s (section 11.8) |
@@ -39,7 +41,7 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 | `--turn-off <options>` | Says that you mean to leave out options you had last time. Use it once, then take it out |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--logo <file>` | Shows your organisation’s logo on every page. A PNG or SVG file, 256 KB or less |
-| `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |
+| `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. A message that doesn’t arrive is tried again for a day, so that system has to ignore repeats. `docs/guides/webhooks.md` has the steps |
 | `--webhook-events <list>` | Which events it gets. The default is all of them |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 

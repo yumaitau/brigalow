@@ -7,7 +7,9 @@
 | When | Before the old team’s people leave, if you can |
 | Time | 1 hour for about 50 scripts |
 
-Signed scripts go on working whoever leaves. **But the new team sees nothing in Brigalow at first,** because people who upload see only their own files. Emails about a script, such as that it’s been stopped, go to whoever uploaded it and whoever downloaded it from Brigalow.
+Signed scripts go on working whoever leaves. **But the new team sees nothing in Brigalow at first,** because people who upload see only their own files.
+
+**If somebody on the new team is an approver, a project administrator or an administrator,** hand them the files (SOP 29), and skip steps 4 and 5. They can open everybody’s files already, and they get the emails from then on. Nothing has to be sent again. Use steps 4 and 5 for people who only upload.
 
 **Find out what there is**
 
@@ -18,7 +20,7 @@ Signed scripts go on working whoever leaves. **But the new team sees nothing in 
 **Hand over the files**
 
 4.  Get the originals from the old team’s repository. If there isn’t one, open each script’s page and choose **Download the original**. **Do this before Brigalow deletes its copies.** The **Retention** page says when. If only a signed copy is left, the *User Guide*, guide 4, says how to turn it back into an original.
-5.  Have whoever will look after them send all of them once, unchanged, with the ticket number of the handover. For many, send a folder (*User Guide*, guide 12). **Only the person who sends a script sees it and gets its emails.** If two people share the work, have both send them.
+5.  Have whoever will look after them send all of them once, unchanged, with the ticket number of the handover. For many, send a folder (*User Guide*, guide 12). **Of the people who only upload, only the one who sent a script sees it and gets its emails.** If two people share the work, have both send them.
     - Harmless ones are signed by themselves, unless you’ve chosen that a person reads every one.
     - For the others, the reviewer sees **This exact file was approved before**, with who did it. **They still have to read it:** it’s a chance to ask whether anybody needs it.
     - Nothing is marked as replaced, because it’s the same version. The copies already on computers are still fine.

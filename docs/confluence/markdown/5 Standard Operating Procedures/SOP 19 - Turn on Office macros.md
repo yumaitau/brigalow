@@ -80,6 +80,6 @@
 
 **Keep `--macros` in `app-command` from now on.** A later run without it stops and tells you.
 
-**If it goes wrong.** In `$W/app-command`, replace `--macros` with `--turn-off macros` and run it. Then take `--turn-off macros` out too, so it isn’t there next time. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
+**If it goes wrong.** In `$W/app-command`, replace `--macros` with `--turn-off macros` and run it. If it has `--macro-policy`, take that out too and write `--turn-off macros,macro-policy`. Then take `--turn-off macros` out too, so it isn’t there next time. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
 
 **Record.** The change number, the version of Office you tested, the result of each test, and who can upload and review macros.

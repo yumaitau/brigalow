@@ -19,6 +19,7 @@ Your organisation has to turn this on first. If the **Scripts** page doesn’t m
 - **Brigalow signs the macros and any forms.** Changing either one removes the signature.
 - **Nobody reads or signs the rest,** such as cells, text and pictures. The malware scan covers the whole file, but the signature isn’t a promise that those parts are right or safe.
 - **A person reads every macro before it’s signed,** even if the automatic checks find nothing. Brigalow can’t run a macro safely to see what it does.
+- **The file’s page lists what the code can do** in plain words, for you and the reviewer. Check that it’s what you expect. If something surprises you, ask whoever wrote the macros before a reviewer does. Guide 8 explains each part.
 
 ## 7.3 Before you start
 
@@ -52,7 +53,7 @@ Your organisation has to turn this on first. If the **Scripts** page doesn’t m
 
 4.  Choose **Check and sign**.
 
-5.  Open the file’s page and wait for a reviewer. It names the people who can decide, and shows what they decided.
+5.  Open the file’s page and wait for a reviewer. It names the people who can decide, and shows what they decided. If it needs more than one person, it says how many have approved it so far.
 
 The limits are the same as for scripts: 20 MB for each file, and 20 files or 100 MB in one upload.
 
