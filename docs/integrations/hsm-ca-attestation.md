@@ -13,4 +13,15 @@ The [evidence register](../research/evidence-register.md), captured 2026-11-11, 
 
 If the CA rejects the device or attestation, stop. There is no software fallback or key-export workaround. Record the incompatibility and seek an approved alternative. For a remote CA-held key, use an independently reviewed integration meeting the provider's authentication requirements; the current CSC mock backend cannot contact that provider.
 
+## Before you rely on a device
+
+Brigalow connects again by itself after the HSM restarts or the network breaks, and stops after one try if the HSM refuses the PIN ([how it works](../operations.md#when-the-connection-to-an-hsm-is-lost)). That depends on which errors the maker's library returns, and **we've only tried a software HSM**. With a test token on your device:
+
+1. Restart the HSM, then sign something. It works without restarting Brigalow, and `/healthz` goes back to `ok`.
+2. Cut the network for a few minutes while a build is signing. Compare the HSM's log with Brigalow's audit log. The HSM can have one signature that nobody was given.
+3. Change the PIN in the HSM and restart the HSM. Brigalow's log says **the HSM refused the PIN**, and the HSM has counted one wrong try. If it counted more, the library doesn't report a wrong PIN the way the standard says. Tell us, and don't use it until that's fixed.
+4. Find the library's own time limits and set them. Brigalow can't stop a call that hangs.
+
+## When something goes wrong
+
 Incident handling must distinguish Brigalow disable (stops this control plane), HSM access revocation (stops device credentials) and CA certificate revocation (informs relying parties). None substitutes for the others. Retain audit checkpoints outside the signing host and test recovery without exporting private keys.

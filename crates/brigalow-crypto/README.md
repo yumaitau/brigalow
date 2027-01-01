@@ -14,7 +14,7 @@ This library holds signing keys, makes signatures, and reads the files Brigalow 
 | Software | `software` | RSA-3072, P-256, Ed25519 | Lab mode and tests only. Lost when the process ends |
 | Mock remote signing service | `csc_mock` | RSA-3072 | Lab mode only |
 
-- PKCS#11 uses an existing token with the exact label you give, and makes sensitive, non-extractable keys named by UUID. It never sets up a token or falls back to software.
+- PKCS#11 uses an existing token with the exact label you give, and makes sensitive, non-extractable keys named by UUID. It never sets up a token or falls back to software. `pkcs11/connection.rs` decides when a session is lost, when to log in again and when to stop ([for operators](../../docs/operations.md#when-the-connection-to-an-hsm-is-lost)).
 - Ed25519 signs the digest bytes as a message, not Ed25519ph. Protocols such as certificate requests use message signing.
 
 ## Certificates, signatures and timestamps

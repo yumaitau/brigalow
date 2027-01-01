@@ -338,16 +338,22 @@ async fn shutdown() {
         let _ = tokio::signal::ctrl_c().await;
     }
 }
+/// Fixed application-only log targets: RUST_LOG cannot enable credential-bearing dependency logs.
+fn logged() -> Targets {
+    Targets::new()
+        .with_target("brigalow_server", tracing::Level::INFO)
+        // What happens to the connection to the HSM.
+        .with_target("brigalow_crypto", tracing::Level::INFO)
+}
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    // Fixed application-only log targets: RUST_LOG cannot enable credential-bearing dependency logs.
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(std::io::stderr),
         )
-        .with(Targets::new().with_target("brigalow_server", tracing::Level::INFO))
+        .with(logged())
         .init();
     match run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -355,5 +361,16 @@ async fn main() -> std::process::ExitCode {
             tracing::error!(error, "server stopped");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    /// AT-KEY-12: the log says when the HSM is away, and libraries still can't write to it.
+    #[test]
+    fn only_our_own_parts_write_to_the_log() {
+        let writes = |target| super::logged().would_enable(target, &tracing::Level::ERROR);
+        assert!(writes("brigalow_server::signing"));
+        assert!(writes("brigalow_crypto::pkcs11::connection"));
+        assert!(!writes("cryptoki::session") && !writes("sqlx") && !writes("hyper"));
     }
 }

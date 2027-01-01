@@ -316,6 +316,7 @@ dependencies = [
  "spki 0.7.3",
  "tempfile",
  "thiserror",
+ "tracing",
  "uuid",
  "x509-cert",
  "x509-tsp",

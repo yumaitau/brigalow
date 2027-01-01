@@ -82,6 +82,32 @@ Only one server replica is supported. Pending OIDC state is process-local, so re
 
 The chart requires a digest-pinned provider image, runtime-only Secret and explicit egress rules. It supplies a default-deny NetworkPolicy, private ClusterIP service and restricted container. Projected secrets are copied into memory-backed regular 0600 files; changes require rollout. A real cluster must enforce the policy through its CNI and supply trusted TLS ingress. Local rendering and disposable Compose tests do not establish cluster or vendor-device readiness. We've run Brigalow on Azure, but not on a real cluster or with a vendor's PKCS#11 HSM.
 
+### When the connection to an HSM is lost
+
+This is about your own HSM, through PKCS#11. Each call to Azure Key Vault stands alone, so there's no connection to lose.
+
+**Brigalow connects again by itself.** After the HSM restarts or the network breaks, the next thing that needs the HSM opens a new session and logs in with the PIN it was started with. That's a signature, a new key, turning a key off, or a check of `/healthz`. It looks for the token by its label each time, and there has to be exactly one. There's no setting for this, and nothing changes on an upgrade.
+
+- **It waits at least five seconds after each try,** and there's only one at a time. Anything that needs the HSM in between fails straight away. An approved upload then waits, and is tried again after half a minute at first and up to ten minutes apart later, for 24 hours. A build's request fails, and the build has to ask again.
+- **`/healthz` never waits for the HSM.** If the connection is gone, it says `unavailable` and starts a try in the background. So the first check after the HSM is back can still say `unavailable`, and a later one says `ok`. Some makers' libraries answer that check without asking the HSM. Then it can say `ok` until the next signature fails.
+- **If a new session isn't enough, the next try restarts the maker's library too** (`C_Finalize`, then `C_Initialize`). Brigalow does that if nothing was signed and no key was made since the last try. The PKCS#11 standard says some libraries need it, and [Thales says so](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/sdk/java/ha_recover_all_members.htm) for its Luna HSMs when all of them were away at once.
+- **If the connection is lost while the HSM is signing,** the HSM may have signed already, so Brigalow doesn't ask again in that try. Nobody gets that signature, but the HSM's own log can show it. An upload is signed again later and keeps its one place in a release window. A build's request fails and its place stays used, so a limit on signatures still holds for everything that's given out. If the connection is lost while a key is being made, the HSM can keep a pair of keys that Brigalow doesn't list. Nothing uses it, and your HSM's administrator can delete it.
+
+**A person is needed if the HSM refuses the PIN.** More tries could lock the account, so Brigalow tries once and then stops until it's restarted. It also stops if the HSM says that the account is locked or has one try left, or refuses the login with a code of the maker's own. **It can't tell if a library calls a wrong PIN a general error** (`CKR_GENERAL_ERROR` or `CKR_FUNCTION_FAILED`), because libraries also say that when the HSM is away. It would keep trying then, so check yours as described below.
+
+| The log says | What to do |
+| --- | --- |
+| **the connection to the HSM was lost; Brigalow connects again by itself** | Nothing yet |
+| **can't connect to the HSM; Brigalow keeps trying** | Check the HSM and the network. `hsm_said` has the reason. It's logged again only when the reason changes |
+| **connected to the HSM again** | Nothing. Check that `/healthz` says `ok` |
+| **the HSM refused the PIN, so Brigalow has stopped trying** | 1. Stop Brigalow. 2. Ask whoever runs the HSM whether the PIN was changed, has ended or is locked. 3. Put the right PIN in the secret file. 4. Start Brigalow |
+
+Put the PIN right **before** you start Brigalow. Each start tries it once, so a platform that keeps restarting a server with a wrong PIN can lock the account. The log never has the PIN.
+
+If a maker's library hangs, Brigalow can't stop it. `/healthz` says `unavailable`, nothing is signed, and somebody has to restart Brigalow. Set the library's own time limits so that it gives up by itself.
+
+**We've only tried this with a software HSM (SoftHSM2), and not with any maker's HSM.** Before you rely on it, try these on yours with a test token: restart the HSM, cut the network for a few minutes, and change the PIN. After the PIN, check that the HSM counted one wrong try and no more.
+
 ## Parser fuzzing
 
 Application code builds on stable Rust. Fuzz instrumentation alone uses nightly and pinned `cargo-fuzz 0.13.2`. Run `python3 scripts/fuzz.py` after installing those tools. The five targets cover request/policy JSON, X.509/CMS/CSR wrappers, audit/checkpoint parsing, Office files, and programs and installers. The last two damage good sample files, because Brigalow's server reads those itself. Public certificate seeds are generated at run time; private generation material is temporary and discarded. Inputs are capped at 64 KiB with time/memory limits. CI gives each target 15 seconds; extend locally with `BRIGALOW_FUZZ_SECONDS` (maximum 300). Bounded fuzzing is regression evidence, not proof of parser safety. Reproduce/minimise crashes before committing a regression fixture, and ensure it contains no secrets.
@@ -121,6 +147,6 @@ On Azure, the [deployment tool](guides/azure-setup.md) does these in stages. Inc
 | Unexpected signature or leaked CI token | Suspend the affected CI workflow, revoke the scoped API credential if applicable, close the release window and have a custodian disable the affected key. Isolate a suspect host through your infrastructure controls. | Preserve request IDs, verified issuer/subject, digest, policy ID, approvals, gates and HSM operation times. Compare the tenant export with an independently retained signed checkpoint. Determine which artifacts and consumers require action. |
 | Pending request after a restart | Read the existing request by ID. Queued work can resume. A dispatched operation with an unknown outcome needs investigation. | Correlate the request and dispatch timestamps with gate, TSA and HSM records. Record the disposition before authorising a replacement request. |
 | Audit verification fails or backup is older than the trusted head | Suspend signing and CA issuance. Preserve the failing export, signed checkpoint, trusted key and DB snapshot. Restore a copy in isolation. | Identify the first bad sequence or missing prefix. Reconcile newer revocations, credentials and window slots. Follow the recovery sequence above. |
-| Readiness fails but liveness succeeds | Remove the instance from serving traffic. Check DB TLS, schema, runtime grants and authenticated HSM session. | Readiness returns 200 with production mode and signing available. Confirm a controlled test-policy signature under the intended provider before restoring release traffic. |
+| Readiness fails but liveness succeeds | Remove the instance from serving traffic. Check DB TLS, schema, runtime grants and the HSM. Brigalow connects to an HSM again by itself, unless the log says that [the HSM refused the PIN](#when-the-connection-to-an-hsm-is-lost). | Readiness returns 200 with production mode and signing available. Confirm a controlled test-policy signature under the intended provider before restoring release traffic. |
 
 For a candidate release, record the commit, image digest, dependency audit results, acceptance run and independent review in the change record. Have the identity owner verify the exact issuer/audience and role mappings, the HSM custodian verify attributes and recovery on the target device, and the database owner demonstrate a restore against the externally retained head. Record who can halt signing and who can authorise its resumption. [Threat-to-test map](threat-model.md#operator-threat-map)

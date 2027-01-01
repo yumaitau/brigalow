@@ -38,6 +38,8 @@ uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# So the server's log says when the HSM is away, and when a person is needed. The server uses it already.
+tracing = "0.1"
 # Office files: a zip holding a compound file that holds the macros.
 zip = {version="9.10",default-features=false,features=["deflate-flate2"]}
 # Only here to choose the all-Rust version of the compression that zip uses.
