@@ -170,12 +170,20 @@ impl Store {
 }
 impl Tenant {
     /// The same, but only the projects where they may do this, and nothing just because they sent it. For numbers, which have to be
-    /// about whole projects.
+    /// about whole projects. Seeing every file isn't enough: an approver for everything who audits one project gets that one.
     pub fn only_where(mut self, principal: &Principal, action: Action) -> Self {
-        if let Reach::Only { projects, person } = &mut self.reach {
-            projects.retain(|project| principal.allows_in(action, *project));
-            person.clear();
+        if principal.allows(action) && principal.scope.is_none() {
+            return self;
         }
+        let projects = match &principal.scope {
+            Some(scope) => vec![scope.project],
+            None => principal.in_projects.keys().copied().collect(),
+        };
+        let may = |project: &Uuid| principal.allows_in(action, *project);
+        self.reach = Reach::Only {
+            projects: projects.into_iter().filter(may).collect(),
+            person: String::new(),
+        };
         self
     }
     /// The organisation everything here is limited to.

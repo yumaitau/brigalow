@@ -134,7 +134,8 @@ impl Whole {
     }
 }
 impl Tenant {
-    /// Every time someone downloaded a signed file, or another upload of the same file that whoever asks may see, newest first.
+    /// Every time someone downloaded a signed file, or another upload of the same file within
+    /// reach, newest first. Use `only_where` with it: seeing a file isn't the same as seeing who has it.
     pub async fn downloads(&self, file: Uuid, limit: i64) -> Result<Vec<Entry>, Error> {
         let mut tx = self.begin().await?;
         // First which copies there are, as far as they can see. Only then the log, which says nothing about projects.

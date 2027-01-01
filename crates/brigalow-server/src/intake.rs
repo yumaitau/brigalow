@@ -449,12 +449,26 @@ pub(crate) fn takes_in(state: &AppState, org: Uuid, project: Uuid) -> Takes {
 pub(crate) fn takes_uploads(state: &AppState, org: Uuid, project: Uuid) -> bool {
     service(state).is_ok_and(|s| s.binding(org, project).is_some())
 }
-/// Every project that files can be uploaded to, with its name. Somebody with roles in projects only hears about the ones where
-/// they may upload.
+/// Every project that this person's pages offer for uploads, with its name.
 pub(crate) async fn projects(state: &AppState, p: &Principal) -> Result<Vec<(Uuid, String)>> {
+    projects_where(state, p, |project| uploads_to(p, project)).await
+}
+/// The ones that Help tells them about. With any role for the whole organisation that's all of them, whatever else they have.
+pub(crate) async fn projects_to_read_about(
+    state: &AppState,
+    p: &Principal,
+) -> Result<Vec<(Uuid, String)>> {
+    let about = |project| !p.only_in_projects() || p.allows_in(Action::Submit, project);
+    projects_where(state, p, about).await
+}
+async fn projects_where(
+    state: &AppState,
+    p: &Principal,
+    offers: impl Fn(Uuid) -> bool,
+) -> Result<Vec<(Uuid, String)>> {
     let tenant = state.store.acting_for(p);
     let mut projects = vec![];
-    let theirs = |b: &&Binding| b.org == p.org_id && uploads_to(p, b.project);
+    let theirs = |b: &&Binding| b.org == p.org_id && offers(b.project);
     for b in service(state)?.bindings.iter().filter(theirs) {
         if let Some(name) = tenant.project_name(b.project).await? {
             projects.push((b.project, name));
@@ -462,9 +476,13 @@ pub(crate) async fn projects(state: &AppState, p: &Principal) -> Result<Vec<(Uui
     }
     Ok(projects)
 }
-/// Whether this person's pages talk about uploading to a project. It doesn't say that they may: an auditor reads about it too.
+/// Whether this person's pages talk about uploading to a project. Whoever may upload somewhere only hears about the projects where
+/// they may. It doesn't say that they may: an auditor of the whole organisation reads about it too.
 fn uploads_to(p: &Principal, project: Uuid) -> bool {
-    p.in_projects.is_empty() || p.allows_in(Action::Submit, project)
+    match p.allows_somewhere(Action::Submit) {
+        true => p.allows_in(Action::Submit, project),
+        false => !p.only_in_projects(),
+    }
 }
 /// The policies that uploads use now.
 pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<InUse> {

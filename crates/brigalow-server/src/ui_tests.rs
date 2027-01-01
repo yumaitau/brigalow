@@ -4084,6 +4084,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 attestation_key: None,
                 at: When(NOW - 3600),
                 yours,
+                can_decide: true,
                 row: policies_template(false, "uploads").policies.swap_remove(row),
             };
             page.waiting = vec![waiting(301, 2, false), waiting(302, 1, true)];

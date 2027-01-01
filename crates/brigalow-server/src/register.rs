@@ -201,7 +201,7 @@ impl RegisterQuery {
                 let user = user.ok_or(WebError(StatusCode::NOT_FOUND))?;
                 let files = tenant.owned(&[user.actor]).await?;
                 // Somebody in a team hears nothing about a person who looks after nothing of theirs, not even that they're here.
-                if files.is_empty() && p.is_limited() {
+                if files.is_empty() && p.only_in_projects() {
                     return Err(WebError(StatusCode::NOT_FOUND));
                 }
                 Some(files)

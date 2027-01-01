@@ -602,15 +602,17 @@ fn identity(state: &AppState) -> Result<&Identity> {
         .as_deref()
         .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))
 }
-/// For a few addresses in the API that look something up before they check the role, so that "not allowed" says it's there. A build,
-/// a token or somebody in a team only hears that about their own projects. Anything else isn't there.
-pub(crate) fn within_reach(p: &Principal, project: Uuid) -> Result<()> {
-    match p.reach() {
-        Reach::Only { projects, .. } if !projects.contains(&project) => {
-            Err(WebError(StatusCode::NOT_FOUND))
-        }
-        _ => Ok(()),
+/// Whether they may make, change or turn off a key in this project, or open a window for it. A custodian may everywhere, whatever
+/// other roles they have: `reach` is about files, and says nothing about keys. Everybody else is refused, and only hears "not
+/// allowed" about a project of their own. Anything else isn't there, or the answer would say that it is.
+pub(crate) fn may_manage_key(p: &Principal, project: Uuid) -> Result<()> {
+    if p.allows(Action::ManageKey) {
+        return Ok(());
     }
+    Err(WebError(match p.reach() {
+        Reach::Only { projects, .. } if !projects.contains(&project) => StatusCode::NOT_FOUND,
+        _ => StatusCode::FORBIDDEN,
+    }))
 }
 pub(crate) fn csrf(credential: &Credential, value: Option<&str>) -> Result<()> {
     let expected = credential

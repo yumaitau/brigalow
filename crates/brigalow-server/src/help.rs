@@ -458,7 +458,7 @@ impl Editor {
         }) else {
             return Ok(None);
         };
-        let projects = crate::intake::projects(state, p).await?;
+        let projects = crate::intake::projects_to_read_about(state, p).await?;
         Ok(Some(Self::new(
             web::site(state)?,
             org,
@@ -544,7 +544,7 @@ pub async fn topic_page(
     let ready = match slug.as_str() {
         "vs-code" => (Editor::load(&state, &p).await?, None),
         "azure-devops" | "github" if shell.scripts => {
-            let projects = crate::intake::projects(&state, &p).await?;
+            let projects = crate::intake::projects_to_read_about(&state, &p).await?;
             (None, Build::new(&slug, web::site(&state)?, org, &projects))
         }
         _ => (None, None),

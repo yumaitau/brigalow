@@ -10,7 +10,6 @@ use axum::{
 };
 use brigalow_core::{
     keys::{Algorithm, KeyRecord, KeyState},
-    rbac::Action,
     Purpose, TrustTier,
 };
 use brigalow_crypto::{artifact_signing, certificates, KeyBackend};
@@ -114,14 +113,11 @@ pub async fn generate(
     Json(input): Json<Generate>,
 ) -> Result<(StatusCode, Json<KeyRecord>)> {
     let p = authenticate(&state, &headers, org, None, true).await?;
-    crate::web::within_reach(&p, project)?;
     let tenant = state.store.acting_for(&p);
     if tenant.project_name(project).await?.is_none() {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !p.allows(Action::ManageKey) {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    crate::web::may_manage_key(&p, project)?;
     let service = service(&state)?;
     if state.mode == crate::config::Mode::Lab && input.purpose == Purpose::Release {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
@@ -210,10 +206,7 @@ pub async fn mutate(
         .key(id)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
-    crate::web::within_reach(&p, record.project)?;
-    if !p.allows(Action::ManageKey) {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    crate::web::may_manage_key(&p, record.project)?;
     let service = service(&state)?;
     if record.backend != service.id {
         return Err(WebError(StatusCode::CONFLICT));

@@ -1,4 +1,4 @@
-//! AT-TEAM-01..06: people whose roles are all in projects. Payroll and Finance each have an author and an approver of their own, in
+//! AT-TEAM-01..06, 17 and 18: people whose roles are all in projects. Payroll and Finance each have an author and an approver of their own, in
 //! one organisation with one audit log.
 use super::alerts::Outside;
 use super::builds::{scanner, upload_key_in};
@@ -148,15 +148,19 @@ impl Teams {
 }
 /// A session for somebody who only has these roles.
 async fn team(f: &Fixture, actor: &str, roles: &[(Role, Uuid)]) -> Who {
+    with_both(f, actor, &[], roles).await
+}
+/// The same for somebody who also has roles for the whole organisation.
+async fn with_both(f: &Fixture, actor: &str, wide: &[Role], roles: &[(Role, Uuid)]) -> Who {
     let all = f.store.whole(f.orgs[0], Why::Tests);
     let login = format!("{actor}@example.test");
-    all.remember_person(actor, &format!("{actor} Example"), Some(&login), &[])
+    all.remember_person(actor, &format!("{actor} Example"), Some(&login), wide)
         .await
         .unwrap();
     all.set_project_roles("somebody-else", actor, roles)
         .await
         .unwrap();
-    role_session(f, actor, vec![]).await
+    role_session(f, actor, wide.to_vec()).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -762,5 +766,77 @@ async fn at_team_06_nobody_gets_an_email_about_another_team() {
         "{}",
         to("priya")
     );
+    t.close().await;
+}
+
+/// Somebody with a role for everything keeps all of it when they get another one in a project, and gets nothing else with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_team_17_another_role_takes_nothing_away_and_adds_only_its_own() {
+    let t = Teams::new(1).await;
+    let (org, f) = (t.org, &t.f);
+    let v1 = |rest: String| format!("/v1/orgs/{org}/{rest}");
+    // Cora looks after every key, and audits Payroll. She makes one for Finance, and turns it off when something is wrong.
+    let cora = with_both(
+        f,
+        "cora",
+        &[Role::KeyCustodian],
+        &[(Role::Auditor, t.payroll)],
+    )
+    .await;
+    let plain = role_session(f, "carl", vec![Role::KeyCustodian]).await;
+    let key = upload_key_in(f, &cora, t.finance).await;
+    let window = json!({"name":"x","starts_at":1,"ends_at":2,"cap":null});
+    let opens = v1(format!("keys/{key}/windows"));
+    let answers = [&cora, &plain].map(|who| json_as(f, &opens, who, window.clone()));
+    let [hers, his] = futures_util::future::join_all(answers)
+        .await
+        .try_into()
+        .unwrap();
+    assert!(hers.0 == his.0 && hers.0 != 404, "{} {}", hers.0, his.0);
+    let off = json_as(f, &v1(format!("keys/{key}/disable")), &cora, json!({})).await;
+    assert_eq!(off.0, 200, "{}", off.2);
+
+    // Omar approves for everybody, and audits Payroll. The numbers are about Payroll.
+    let omar = with_both(f, "omar", &[Role::Approver], &[(Role::Auditor, t.payroll)]).await;
+    for (who, by, project, name) in [
+        (&t.pat, &t.kim, t.payroll, "Payslips.ps1"),
+        (&t.fay, &t.lee, t.finance, "Ledger.ps1"),
+    ] {
+        let (id, now) = t.sent(who, project, name, &format!("RISKY {name}")).await;
+        assert_eq!(now, "awaiting_approval");
+        assert!(t.decides(by, id).await < 300);
+    }
+    assert!(t.page(&omar, "/signed").await.contains("Ledger.ps1"));
+    for page in ["/signed/numbers", "/signed/reviewers"] {
+        let seen = t.page(&omar, page).await;
+        assert!(seen.contains("kim Example"), "{page}");
+        assert!(
+            !seen.contains("lee Example") && !seen.contains("fay Example"),
+            "{page}"
+        );
+        let status = t.get(&t.lee, &format!("/orgs/{org}{page}")).await.0;
+        assert_eq!(status, 403);
+    }
+
+    // Ana audits Payroll and approves in Finance. Both have the same file, and she only sees who has Payroll's.
+    let ana = team(
+        f,
+        "ana",
+        &[(Role::Auditor, t.payroll), (Role::Approver, t.finance)],
+    )
+    .await;
+    let auditor = role_session(f, "ash", vec![Role::Auditor]).await;
+    let mut ids = vec![];
+    for (who, project) in [(&t.pat, t.payroll), (&t.fay, t.finance)] {
+        let (id, now) = t.sent(who, project, "Same.ps1", "Get-Date # both").await;
+        assert_eq!(now, "signed");
+        let copy = format!("/orgs/{org}/scripts/{id}/download");
+        assert_eq!(t.get(who, &copy).await.0, 200);
+        ids.push(id);
+    }
+    let page = format!("/scripts/{}/downloads", ids[0]);
+    let seen = t.page(&ana, &page).await;
+    assert!(seen.contains("pat Example") && !seen.contains("fay Example"));
+    assert!(t.page(&auditor, &page).await.contains("fay Example"));
     t.close().await;
 }

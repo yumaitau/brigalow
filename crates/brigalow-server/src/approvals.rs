@@ -134,10 +134,7 @@ pub async fn create_window(
         .key(id)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
-    web::within_reach(&p, key.project)?;
-    if !p.allows(Action::ManageKey) {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    web::may_manage_key(&p, key.project)?;
     let window = ReleaseWindow {
         id: Uuid::new_v4(),
         key: id,
@@ -188,10 +185,7 @@ pub async fn close_window(
     let tenant = state.store.acting_for(&p);
     let window = tenant.window(id).await?;
     let window = window.ok_or(WebError(StatusCode::NOT_FOUND))?;
-    web::within_reach(&p, window.project)?;
-    if !p.allows(Action::ManageKey) {
-        return Err(WebError(StatusCode::FORBIDDEN));
-    }
+    web::may_manage_key(&p, window.project)?;
     tenant.close_window(id, &p.actor).await?;
     Ok(StatusCode::NO_CONTENT)
 }

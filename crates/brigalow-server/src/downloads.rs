@@ -92,7 +92,8 @@ pub async fn page(
     if outcome::state(&listed) != "signed" {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    let tenant = state.store.acting_for(p);
+    // Other copies of it count where they audit as well, and not where they only see files.
+    let tenant = state.store.acting_for(p).only_where(p, Action::Audit);
     let entries = tenant.downloads(id, MOST).await?;
     let who = entries.iter().map(|e| e.actor.as_str());
     let people = People::load(&tenant, &session.principal.actor, who).await?;

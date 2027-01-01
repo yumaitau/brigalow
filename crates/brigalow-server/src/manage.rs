@@ -607,6 +607,8 @@ pub(crate) struct Waiting {
     pub at: When,
     /// The person looking proposed it, so they can't confirm it.
     pub yours: bool,
+    /// They make policies for its project. Somebody can see one without that, because they look after every key.
+    pub can_decide: bool,
     pub algorithms: Vec<String>,
     pub attestation_key: Option<Uuid>,
 }
@@ -2718,6 +2720,7 @@ pub(crate) async fn policies_page(
         },
         at: When(proposal.at),
         yours: proposal.by == p.actor,
+        can_decide: p.allows_in(Action::ManageProject, proposal.policy.project),
         algorithms: proposal
             .policy
             .algorithms
@@ -2794,7 +2797,10 @@ async fn reviewers(
 
 /// The same, in the projects that this person makes policies for.
 async fn reviewers_for(tenant: &brigalow_store::Tenant, p: &Principal) -> Result<Vec<Reviewer>> {
-    reviewers(tenant, |project| may_see_in(p, project)).await
+    reviewers(tenant, |project| {
+        p.allows_in(Action::ManageProject, project)
+    })
+    .await
 }
 
 pub async fn create_policy_form(
