@@ -2038,7 +2038,7 @@ A team is a **project** with people who only have roles in it. There's nothing e
 One person can have different roles in different projects, such as Approver in Payroll and Submitter in Finance. At the top of each page, people read which roles they have and where.
 
 ::: warning
-**A role for the whole organisation always wins.** Somebody who is an Approver for the whole organisation and an Auditor in Payroll sees every project's files and can approve in all of them. Giving somebody a role in one project never takes anything away. You have to take the wider role away yourself.
+**A role for the whole organisation always wins.** Somebody who is an Approver for the whole organisation and an Auditor in Payroll sees every project's files and can approve in all of them. Giving somebody a role in one project never takes anything away. **Key custodian is the exception,** as it always was: a custodian never uploads or approves, whatever other roles they have. You have to take the wider role away yourself.
 :::
 
 ## Set up a team
