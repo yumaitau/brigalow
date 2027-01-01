@@ -20,6 +20,18 @@
 
 **If they were an administrator, or looked after the server,** blocking them isn’t enough. Do SOP 26 as well, the same day.
 
+**How long each way in stays open, at most:**
+
+| Way in | If you block them in Brigalow | If you only take them out of the group in Entra ID |
+|----|----|----|
+| A browser they’re signed in with | Closed at once | One hour. Approving, and giving anyone access on the **Users** page, stop after 5 minutes, or as soon as Microsoft notices if that takes longer. **An administrator can go on making policies and API tokens with commands for the whole hour** |
+| An approval they’ve given on a file that needs two | Stops counting at once | 12 hours after they last signed in |
+| An API token they made as an administrator | Closed at once | **30 days from when it was made,** unless they sign in again. Brigalow only hears about a group when somebody signs in |
+| A build that needs no token | Stays open. It belongs to the repository, not to a person | Stays open. SOP 27 cuts it off |
+| A signed file they already have | Goes on working. SOP 4 stops one | The same |
+
+That’s why blocking comes first. To prove that it’s closed, look at their page: it says **Blocked**, and doesn’t mention API tokens. Tokens of somebody who only lost the role are still listed on **Users**, as not working now. Turn those off too, so that they can’t come back with the role.
+
 **If their account was compromised,** also:
 
 1.  Open **Audit log**, search for their name, choose **Filter**, and set **From** to the last time you’re sure it was really them. Then choose **Show**.

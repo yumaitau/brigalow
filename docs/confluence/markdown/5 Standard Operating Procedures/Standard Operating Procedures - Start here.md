@@ -41,4 +41,4 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 27 - Cut off a build that someone else may be using](SOP%2027%20-%20Cut%20off%20a%20build%20that%20someone%20else%20may%20be%20using.md) |
 | [SOP 28 - Take over another team’s scripts](SOP%2028%20-%20Take%20over%20another%20team%27s%20scripts.md) |
 
-Version 1.106, 1 January 2027. Describes Brigalow 0.0.1, as at 1 January 2027.
+Version 1.107, 1 January 2027. Describes Brigalow 0.0.1, as at 1 January 2027.

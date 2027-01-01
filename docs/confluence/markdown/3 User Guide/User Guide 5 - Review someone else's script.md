@@ -24,11 +24,15 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 
       *Figure 2. When a build sent the script*
 
-    - **API token made by** someone means a script or a build system sent it, using a token that person made. They can’t approve it.
+    - **API token made by** someone means a script or a build system sent it, using a token that person made. They can’t approve it. Brigalow can’t tell who used the token. If you did, or you wrote or changed the file, ask somebody else to decide.
+
+      ![When it came through an API token](images/from-a-token.png)
+
+      *Figure 3. When it came through an API token*
 
 ![The Approvals page](images/approvals.png)
 
-*Figure 3. The Approvals page*
+*Figure 4. The Approvals page*
 
 Some requests come from a build system that sends only a file’s fingerprint. Brigalow doesn’t have the file, so you can’t see inside it, and the checks haven’t looked at it.
 
@@ -38,13 +42,13 @@ Some requests come from a build system that sends only a file’s fingerprint. B
 
 ![A file from a build system. It shows where the file came from, and what nobody has checked](images/build-request.png)
 
-*Figure 4. A file from a build system. It shows where the file came from, and what nobody has checked*
+*Figure 5. A file from a build system. It shows where the file came from, and what nobody has checked*
 
 ## 5.3 Read the script
 
 ![A script waiting for a decision](images/review.png)
 
-*Figure 5. A script waiting for a decision*
+*Figure 6. A script waiting for a decision*
 
 1.  Look at **What the checks found**. Choose a line number to jump to that line.
 2.  If there’s **What it ran on Windows**, look at that too. It lists each command with what it was really given, which helps when a script hides something. It can’t show everything, and a script can add made-up lines to it, so don’t stop there.
@@ -66,7 +70,7 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 ![What changed, and which finding is new](images/review-changes.png)
 
-*Figure 6. What changed, and which finding is new*
+*Figure 7. What changed, and which finding is new*
 
 - **What changed since it was last signed** shows every line that was added or removed. The part of a line that’s different is underlined, even if it’s only a space or a letter that looks the same.
 - **Nobody has read that version** means it was signed automatically. Read the whole script, not only what changed.
@@ -79,11 +83,11 @@ Brigalow compares the new script with the last version that was signed. The two 
 
 ![A file that’s exactly the same as one approved before](images/review-same.png)
 
-*Figure 7. A file that’s exactly the same as one approved before*
+*Figure 8. A file that’s exactly the same as one approved before*
 
 ![An earlier version was rejected, and why](images/review-refused.png)
 
-*Figure 8. An earlier version was rejected, and why*
+*Figure 9. An earlier version was rejected, and why*
 
 > **Warning:** **A small change can use something that was already there.** A new line that deletes `$folder` looks harmless until you see what `$folder` is. The whole script is always further down the page.
 
@@ -111,13 +115,13 @@ A script can be harmless in every line you see, and still do what another file s
 
 ![Two files that this script uses, and nobody has read](images/never-read.png)
 
-*Figure 9. Two files that this script uses, and nobody has read*
+*Figure 10. Two files that this script uses, and nobody has read*
 
 **When one of those files changes later,** it comes to a reviewer, even if nothing in it is risky. The box **Scripts that need approval use a file with this name** links to them. Ask what each one does with the new version, not only whether the file looks harmless.
 
 ![A script that was approved uses a file with this name](images/loaded-by.png)
 
-*Figure 10. A script that was approved uses a file with this name*
+*Figure 11. A script that was approved uses a file with this name*
 
 - **You’re asked once for each version.** After you approve one, exactly the same file doesn’t come back to you.
 - **It looks for the file’s name in the approved scripts of the same project,** and follows a module’s manifest. So another team’s `Common.ps1` can come to you as well, and so can a file that’s only mentioned in a comment. Names that say what they’re for, such as `Payroll-Common.ps1`, avoid most of that.
@@ -136,7 +140,7 @@ You’re asked about each exact file once. After you approve one, sending the sa
 
 ![A file with all the code of one that was stopped](images/like-stopped.png)
 
-*Figure 11. A file with all the code of one that was stopped*
+*Figure 12. A file with all the code of one that was stopped*
 
 These only look for the same code. **Someone who rewrites a harmful line won’t set them off,** so read the script as usual.
 
@@ -167,7 +171,7 @@ Some languages need these characters. Persian and several Indian languages use a
 
 ![The last line looks empty in most editors. Here, each hidden character is shown](images/hidden-text.png)
 
-*Figure 12. The last line looks empty in most editors. Here, each hidden character is shown*
+*Figure 13. The last line looks empty in most editors. Here, each hidden character is shown*
 
 Most emoji aren’t marked. One that’s made by joining others, such as a family, is, because the joiner can’t be seen. Text in quotes and comments can be in any language, so only invisible characters are pointed out there. **Source** always shows code in the order PowerShell reads it, so Hebrew and Arabic run from left to right on this page.
 
@@ -184,19 +188,19 @@ Most emoji aren’t marked. One that’s made by joining others, such as a famil
 
 ![You can reject a file you’ve already approved, until it’s signed](images/changed-mind.png)
 
-*Figure 13. You can reject a file you’ve already approved, until it’s signed*
+*Figure 14. You can reject a file you’ve already approved, until it’s signed*
 
 **If somebody else may be reading it,** the page says who opened it and when. Where one approval is enough, that saves you both from reading the same file. **Review the next file** skips files that another reviewer opened in the last half hour, in a folder and on **Approvals**. The list on **Approvals** says who has a file open. It’s only a hint: you can still decide, and Brigalow forgets it when it restarts.
 
 ![Another reviewer has this file open](images/opened-by.png)
 
-*Figure 14. Another reviewer has this file open*
+*Figure 15. Another reviewer has this file open*
 
 **If somebody else has sent the same file,** the page says so, and whether theirs has been signed since. That happens when a colleague steps in for somebody. Nothing in it is different, but each request needs its own decision. Approve this one if its author still needs a signed copy. If not, reject it and say that it isn’t needed any more. If a build sent it and still needs it, approve it: a file that a reviewer rejected stays rejected for that build.
 
 ![The same file has been signed since, for a colleague](images/same-file.png)
 
-*Figure 15. The same file has been signed since, for a colleague*
+*Figure 16. The same file has been signed since, for a colleague*
 
 **If you’ve been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what’s left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
@@ -229,7 +233,7 @@ Brigalow checks signed files again each day. When its rules change, a script it 
 
 ![A signed script that needs a reviewer](images/needs-a-reviewer.png)
 
-*Figure 16. A signed script that needs a reviewer*
+*Figure 17. A signed script that needs a reviewer*
 
 1.  Open **Scripts**, choose **Signed files**, then **Needs a reviewer**.
 2.  Open one and read all of it. **What we found** links to the line. You can’t do this for your own.
@@ -261,7 +265,7 @@ Copies already on computers still run, so tell your IT security team as well.
 
   ![What you see on a script you rejected](images/mistake.png)
 
-  *Figure 17. What you see on a script you rejected*
+  *Figure 18. What you see on a script you rejected*
 
 - **You approved the wrong script, and it’s signed.** Open it and choose **Stop this file**, then tell your IT security team straight away. The signed copy keeps working wherever it’s been saved.
 

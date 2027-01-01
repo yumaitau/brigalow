@@ -29,6 +29,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
+| Administrators, including whoever did it | Somebody makes a signing policy or an API token. It says who, for which project, and for a policy, how many people have to approve. If nobody knows about it, block their account and tell your security team |
 | Administrators and key custodians, including whoever did it | A key is activated, so it can sign. It says who did it, and which certificate it has. If nobody knows about it, turn the key off (SOP 9) |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 

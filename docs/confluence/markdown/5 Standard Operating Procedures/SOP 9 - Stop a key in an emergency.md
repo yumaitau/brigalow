@@ -49,13 +49,21 @@
 
     *Figure 1. Brigalow asks before it disables a key*
 
-    Nothing more can be signed with it, and nobody can download files it signed. **This can’t be undone.** If you’ve just joined the custodians group, sign out of Brigalow and sign in again first.
+    Nothing more can be signed with it through Brigalow, and nobody can download files it signed. **This can’t be undone.** If you’ve just joined the custodians group, sign out of Brigalow and sign in again first.
+
+    **On Azure, the key stays on in the vault.** Brigalow may sign with it there, but isn’t allowed to change it. Its page in Brigalow names the key and its version.
+
+    ![The key’s page says what’s still on in Azure](images/key-still-on.png)
+
+    *Figure 2. The key’s page says what’s still on in Azure*
+
+    > **Warning:** **Don’t turn it off in the vault yet.** Brigalow can’t start while it’s connected to a key that’s off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can’t wait for that, cut the vault off instead, as in step 1. That stops all signing.
 
     Each file’s page says why, and tells people to ask your security team about copies they already have:
 
     ![What people see once the key is off](images/key-off.png)
 
-    *Figure 2. What people see once the key is off*
+    *Figure 3. What people see once the key is off*
 
     Files still waiting for a reviewer can’t be signed either. Brigalow says how many there are before you confirm. Brigalow then closes them by itself within a few minutes, and tells whoever sent them. **Ask reviewers not to reject them,** because a build would take that as a no to the file. Ask people to upload them again once there’s a new key. Builds that use `Send-ForSigning.ps1` send them again by themselves. Until then, **Scripts** and **Folders** ask people to wait.
 
@@ -96,7 +104,7 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 
       ![The certificate under Untrusted Certificates](images/group-policy-gp-untrusted.png)
 
-      *Figure 3. The certificate under Untrusted Certificates*
+      *Figure 4. The certificate under Untrusted Certificates*
 
     - **Programs and installers:** take the rule that trusts the certificate out of your App Control policy. The policy keeps its own list, separate from the one above. Where App Control isn’t on, Windows runs them whatever you do to the certificate, so find them and remove them.
 
@@ -110,6 +118,6 @@ If you can still open Brigalow and you trust the server, start with **Keys**, ch
 
 ![Windows 11 refuses a signed script, because its certificate isn’t trusted any more](images/group-policy-certificate-not-trusted.png)
 
-*Figure 4. Windows 11 refuses a signed script, because its certificate isn’t trusted any more*
+*Figure 5. Windows 11 refuses a signed script, because its certificate isn’t trusted any more*
 
 **Record.** An incident report with the times, who decided, both lists of signatures, and any that didn’t match.

@@ -21,7 +21,7 @@
 
 5.  Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
 
-6.  If they’re no longer an administrator and their page says that API tokens they made still work, find out what uses each one: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, “Turn a token off”).
+6.  **Before you take away somebody’s Administrator role,** look at whether their page says that API tokens they made still work. Those stop with the role, and so does every build that uses one. Find out what uses each: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place first. If you only took them out of the group in Entra ID, their tokens go on working until Brigalow hears about it, so turn off any that are left (*Administrator Guide*, “Turn a token off”).
 
 7.  **If they should never have had the role,** check what they did with it. On their page, choose **See their signed files**. It lists files they sent and files they approved, and **Approved by** says which is which. Have another approver read each one they approved, and stop any that isn’t fine (SOP 4). If they were an administrator, choose **See their activity** too, and look at **Sign-ins and access** and **Keys and settings**.
 
