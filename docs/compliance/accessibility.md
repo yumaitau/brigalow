@@ -36,6 +36,7 @@ On 26 December 2026 we checked all 133 of Brigalow's sample pages, from signing 
 - High contrast mode hid which menu item and filter were chosen.
 - **A page locked without a warning.** Somebody listening to it with a screen reader could look as if they'd left. It now warns people two minutes before.
 - With more space in the text, long buttons on a phone ran off the side on four pages. They wrap now.
+- Dates couldn't wrap, so on a phone, with more space in the text, the longest ones were cut off.
 - A long organisation's name was cut off at the top of the page. It wraps now.
 - After a refused upload, people had to type the ticket number again.
 - The build's check said nothing about text whose contrast it couldn't work out. That now counts as a problem.

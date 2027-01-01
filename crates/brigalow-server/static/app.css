@@ -2106,7 +2106,11 @@ body:has(.gate) {
     --control: 2.75rem;
   }
 
-  /* Long names wrap when somebody zooms in, or gives the text more space. */
+  /* Long names and dates wrap when somebody zooms in, or gives the text more space. */
+  time {
+    white-space: normal;
+  }
+
   [data-slot="button"] {
     height: auto;
     max-width: 100%;

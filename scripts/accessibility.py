@@ -181,6 +181,12 @@ def main():
                 return self.reply((folder / f"{name}.html").read_bytes())
             files = {"/static/ui-sdk.css": next(STATIC.glob("vendor/ui-sdk-core-*.css")), "/static/htmx.js": next(STATIC.glob("vendor/htmx-*.js"))}
             file = files.get(path) or (STATIC / "vendor/fonts" / name if "/fonts/" in path else STATIC / name)
+            if path == "/static/times.js":
+                # The longest way to write a date, whichever language and time zone this computer has.
+                script = file.read_bytes()
+                if b"DateTimeFormat(undefined" not in script:
+                    return self.reply(b"", status=404)
+                return self.reply(script.replace(b"DateTimeFormat(undefined", b'DateTimeFormat("en-US"'), KINDS[".js"])
             if path.startswith("/static/") and file.is_file():
                 return self.reply(file.read_bytes(), KINDS.get(file.suffix, "application/octet-stream"))
             self.reply(b"", status=404)
@@ -209,7 +215,7 @@ def main():
         for _ in range(3):
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
                 browser = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--window-size=1400,1000", f"--user-data-dir={profile}", *(["--no-sandbox"] if os.environ.get("CI") else []),
-                                            f"http://127.0.0.1:{server.server_port}/?{group}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                            f"http://127.0.0.1:{server.server_port}/?{group}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "TZ": "UTC"})
                 try:
                     if opened[group].wait(45):
                         return finished[group].wait(600)
