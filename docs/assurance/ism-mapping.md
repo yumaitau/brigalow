@@ -11,7 +11,7 @@ How Brigalow relates to the controls in the Australian Government's [Information
 | **Agency's task** | Brigalow does nothing for this one |
 | **Not applicable** | The control is about something Brigalow doesn't have |
 
-Evidence was checked against the source on 1 January 2027, for version 1.109. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+Evidence was checked against the source on 1 January 2027, for version 1.110. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
 
 ## Application control
 
@@ -115,9 +115,9 @@ These are about Brigalow's own software.
 | ism-2059: uploads limited to certain types, and scanned first | Partly supports | Takes only the types you allow, and scans each for malware before anyone can download it. **The file is in the database before the scan,** where nobody can open it | Rebuild the sandbox image often (SOP 12) | AT-SCR-08, AT-SCR-06 |
 | ism-1817, 1818, 2013 and 2014: API clients are authenticated and authorised | Supports | Every call that reads or changes something needs a session, a token or a build's identity, and the right role | | AT-TEN-01, AT-ID-01 |
 | ism-1796 and 1797: **your** programs, installers and updates are signed | Supports | Signs them, after a person has approved them | Use it in your build | AT-PRG-01 |
-| ism-1796 and 1797: **Brigalow's own** are signed or have checksums | Partly supports | You build it from source, and check the version's code with whoever supplied it. **Releases aren't signed, and have no checksum files yet** | Do that check every time | [Azure setup](../guides/azure-setup.md) |
-| ism-1730: software bill of materials | Partly supports | `Cargo.lock` lists every library with its checksum. There's no standard file to download yet | Make one from your own images, with a tool such as Syft | |
-| ism-2056: build provenance | Partly supports | Git shows who changed what. There's no build record yet, because you do the build | Keep your own build log | |
+| ism-1796 and 1797: **Brigalow's own** are signed or have checksums | Partly supports | You build it from source. Each version has a list of SHA-256 checksums for every file, and one code for the whole list. **Nobody signs it** | Check your copy, and compare the code by another route, every time | [Checking a release](releases.md) |
+| ism-1730: software bill of materials | Supports | Each version has one in the CycloneDX format, and a command makes one from each image you build | Run that command after each build, and keep the lists | [Checking a release](releases.md) |
+| ism-2056: build provenance | Partly supports | Each version has a record of its commit, tools and base images. **It isn't signed,** and you do the build itself | Keep your own build log, with the lists of your images | [Checking a release](releases.md) |
 | ism-2154: pinned dependencies | Partly supports | Libraries, build actions and the main base images are pinned. The Windows base image and Debian packages aren't | Scan the images you build | `Cargo.lock`, `Dockerfile` |
 | ism-0402: tested with SAST, DAST and SCA | Partly supports | Every change runs a check of known flaws in libraries, a secret scan, lint, fuzzing and the acceptance tests. **There's no SAST or DAST tool, and no outside company has tested it** | Arrange an independent test | [CI](../../.github/workflows/ci.yml) |
 | ism-1755 and 1756: a way to report a flaw | Partly supports | A private form, and an answer within five business days. There's no written procedure for the rest | | [Security policy](../../SECURITY.md) |

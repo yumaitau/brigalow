@@ -4,7 +4,7 @@ For whoever has to decide whether an organisation can use Brigalow: a security t
 
 **Brigalow isn't certified, and nobody outside the project has assessed or tested it.** These papers say what it does, how we know, and what you have to do yourself. An organisation authorises its own system.
 
-They describe version 1.109, and were checked against its source on 1 January 2027.
+They describe version 1.110, and were checked against its source on 1 January 2027.
 
 | | Paper | |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ They describe version 1.109, and were checked against its source on 1 January 20
 | 8 | Backup, recovery and measured times | [Operations](operations.md#when-something-fails), [SOP 15](../documents/Brigalow-Standard-Operating-Procedures.pdf) |
 | 9 | Audit events | [Audit events](audit-events.md), [connecting your SIEM](../guides/siem.md) |
 | 10 | Cryptographic inventory | [Cryptography](cryptography.md) |
-| 11 | Software inventory and checking a release | [Notices for every library](../../crates/brigalow-server/static/notices.txt), which the **About** page links to. There are no release files to check yet |
+| 11 | Software inventory and checking a release | [Checking a release](releases.md), [notices for every library](../../crates/brigalow-server/static/notices.txt) |
 | 12 | Accessibility | [What we checked](../compliance/accessibility.md). There's no report against each criterion yet |
 | 13 | Known limits | [Known limits](known-limits.md) |
 | 14 | Test evidence | [Test Evidence](../documents/Brigalow-Test-Evidence.pdf), [raw results](../proof), [acceptance tests](../acceptance-tests.md) |

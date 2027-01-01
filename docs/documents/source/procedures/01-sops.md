@@ -700,6 +700,8 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 
    Get that code by another route, such as a phone call. If it's different, stop: the copy isn't the one that was tested.
 
+   **From version 1.110 on,** also run `python3 scripts/release_files.py check`. It compares every file with a list of checksums, finds added ones, and ends with a second code to compare in the same call.
+
 4. Open a working session (*Azure Deployment Guide*, section 12). Check that nothing is **Checking**. Files that wait for a reviewer can go on waiting, and so can a folder that somebody is still sending: they choose the same folder again afterwards, and it carries on.
 5. Build both images. The malware scanner and the rules that read scripts are in the second one:
 
@@ -707,6 +709,8 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    az acr build --subscription "$S" -r "$R" -t brigalow:1 --platform linux/amd64 --target production --build-arg COMMIT=$(git rev-parse HEAD) .
    az acr build --subscription "$S" -r "$R" -t brigalow-sandbox:1 --platform linux/amd64 deploy/sandbox
    ```
+
+   Your security team may want a list of what's in the new images. `docs/assurance/releases.md` in the source has the command.
 
    **If you use the Windows sandbox,** build that too, before the next step. The site only starts using a new image when `app-command` runs:
 

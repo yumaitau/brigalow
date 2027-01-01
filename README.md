@@ -352,7 +352,7 @@ See [the product scope](docs/product/scope.md).
 | [docs/acceptance-tests.md](docs/acceptance-tests.md) | What the automated tests prove, and where each one lives |
 | [docs/decisions/](docs/decisions) | Why it works the way it does, including [macros](docs/decisions/0006-office-macros.md) and [programs](docs/decisions/0007-programs.md) |
 | [deploy/azure/](deploy/azure/README.md) | Azure deployment in Australian regions, with optional Artifact Signing overseas |
-| [Assurance folder](docs/assurance/README.md) | For whoever assesses Brigalow: an ISM mapping, a hardening guide, who is responsible for what, every connection, the cryptography it uses, audit events and known limits |
+| [Assurance folder](docs/assurance/README.md) | For whoever assesses Brigalow: an ISM mapping, a hardening guide, who is responsible for what, every connection, the cryptography it uses, audit events, how to check a release, and known limits |
 | [ASD Essentials](docs/compliance/asd-essentials.md) and [Essential Eight](docs/compliance/essential-eight.md) | What Brigalow helps with, and what it doesn't |
 | [Accessibility](docs/compliance/accessibility.md) | What we've checked against WCAG 2.2, and what we haven't |
 | [docs/research/](docs/research/README.md) | How ten commercial signing products compare |

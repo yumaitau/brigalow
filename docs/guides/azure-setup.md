@@ -24,6 +24,14 @@ git rev-parse HEAD     # a code of 40 letters and digits
 
 In a fresh clone, the code stands for every file in the version. Ask whoever supplies Brigalow to you for it by another route, such as a phone call, and compare them. If they differ, stop. Do the same before each upgrade.
 
+**From version 1.110 on, check every file as well.** Git's own code uses an older kind of fingerprint, SHA-1. This uses SHA-256, and finds added files too:
+
+```bash
+python3 scripts/release_files.py check
+```
+
+It ends with a second code. Compare that one in the same call. [Checking a release](../assurance/releases.md) says what it covers, and how to list what's in the images you build.
+
 ## 1. Choose names and make a private folder
 
 ```bash

@@ -1,6 +1,6 @@
 # Known limits
 
-What Brigalow 1.109 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.110 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 
@@ -30,7 +30,7 @@ What Brigalow 1.109 doesn't do, and what that means for you. None of these has a
 - **No post-quantum algorithms, and no SHA-384 or SHA-512 signatures.**
 - TLS 1.2 is still accepted.
 - **It doesn't check whether a certificate was revoked.** Windows can, if your computers are set to. If your authority revokes the signing certificate, turn the key off (SOP 9).
-- **Releases aren't signed.** You build from source, and compare the version's code.
+- **Releases aren't signed.** You build from source, check every file against a list, and compare one code by another route.
 
 ## Handling information
 
