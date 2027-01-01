@@ -2067,12 +2067,13 @@ pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> 
         .intakes(whose(p), None, None)
         .await?;
     crate::again::mark(state, p.org_id, listed.iter_mut()).await?;
-    let people = people_in(state, p, &listed[..listed.len().min(5)]).await?;
+    listed.truncate(5);
+    why_each_was_stopped(state, p, listed.iter_mut()).await?;
+    let people = people_in(state, p, &listed).await?;
     Ok(Summary {
         all,
         recent: listed
             .iter()
-            .take(5)
             .map(|l| Row::new(l, p, crate::auth::now(), &people))
             .collect(),
     })
@@ -2262,6 +2263,7 @@ async fn render_list(
     let mut listed = tenant.intakes(whose, wanted, show.group()).await?;
     let sizes = tenant.group_sizes(whose, wanted).await?;
     crate::again::mark(state, org, listed.iter_mut()).await?;
+    why_each_was_stopped(state, p, listed.iter_mut()).await?;
     let people = people_in(state, p, &listed).await?;
     let now = crate::auth::now();
     // The address only says which uploads to name. It can't name someone else's, or anything that isn't a script.
@@ -3233,11 +3235,44 @@ async fn page(
         .map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
 }
+/// What the checks call a file that's the same as one that somebody had stopped.
+const STOPPED_RULE: &str = "stopped-before";
+fn was_stopped_before(listed: &Listed) -> bool {
+    let mut found = listed.intake.verdict.iter().flat_map(|v| &v.reasons);
+    found.any(|r| r.rule == STOPPED_RULE)
+}
+fn say_why_stopped(listed: &mut Listed, why: &str) {
+    let verdict = listed.intake.verdict.iter_mut();
+    for reason in verdict.flat_map(|v| &mut v.reasons) {
+        if reason.rule == STOPPED_RULE {
+            reason.detail = format!("{}. They said: {why}", intake::STOPPED_BEFORE);
+        }
+    }
+}
+/// The same as below in a list, only for administrators and auditors of the whole organisation. They may open every file, so nothing
+/// has to be worked out for each one.
+pub(crate) async fn why_each_was_stopped(
+    state: &AppState,
+    p: &Principal,
+    files: impl Iterator<Item = &mut Listed>,
+) -> std::result::Result<(), brigalow_store::Error> {
+    if !p.allows(Action::Audit) {
+        return Ok(());
+    }
+    let mut files: Vec<&mut Listed> = files.filter(|l| was_stopped_before(l)).collect();
+    let ids: Vec<Uuid> = files.iter().map(|l| l.intake.id).collect();
+    let why = state.store.whole(p.org_id, Why::SameBytes);
+    let why = why.why_stopped_before(&ids).await?;
+    for listed in &mut files {
+        if let Some(why) = why.get(&listed.intake.id) {
+            say_why_stopped(listed, why);
+        }
+    }
+    Ok(())
+}
 /// Adds what somebody said when they stopped the same file, if this person can open that one. It's never kept with this file.
 async fn why_it_was_stopped(state: &AppState, p: &Principal, listed: &mut Listed) -> Result<()> {
-    const RULE: &str = "stopped-before";
-    let found = listed.intake.verdict.iter().flat_map(|v| &v.reasons);
-    if !found.into_iter().any(|r| r.rule == RULE) {
+    if !was_stopped_before(listed) {
         return Ok(());
     }
     let all = state.store.whole(p.org_id, Why::SameBytes);
@@ -3250,16 +3285,7 @@ async fn why_it_was_stopped(state: &AppState, p: &Principal, listed: &mut Listed
     {
         return Ok(());
     }
-    for reason in listed
-        .intake
-        .verdict
-        .iter_mut()
-        .flat_map(|v| &mut v.reasons)
-    {
-        if reason.rule == RULE {
-            reason.detail = format!("{}. They said: {why}", intake::STOPPED_BEFORE);
-        }
-    }
+    say_why_stopped(listed, &why);
     Ok(())
 }
 /// Whether it's signed, and nothing has stopped it since.

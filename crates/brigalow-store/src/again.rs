@@ -4,6 +4,7 @@ use brigalow_core::{
     again::{Concern, Later},
     intake::{Intake, OnWindows, Starts},
 };
+use std::collections::HashMap;
 
 /// What's kept about a file that a person stopped, when nothing else was found.
 const STOPPED: Later = Later {
@@ -489,6 +490,25 @@ impl Whole {
         .await?;
         tx.commit().await?;
         Ok(ids)
+    }
+    /// The same for many files, for a list. Only what was said, by the file it's about to be shown with.
+    pub async fn why_stopped_before(&self, ids: &[Uuid]) -> Result<HashMap<Uuid, String>, Error> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT DISTINCT ON (a.intake_id) a.intake_id, c.stopped_reason FROM brigalow.fingerprints a
+             JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value AND b.intake_id<>a.intake_id
+             JOIN brigalow.rechecks c ON c.org_id=b.org_id AND c.intake_id=b.intake_id AND c.stopped_reason IS NOT NULL
+             WHERE a.org_id=$1 AND a.intake_id=ANY($2) ORDER BY a.intake_id, c.copied_from IS NULL DESC, c.read_at DESC",
+        )
+        .bind(self.org_id)
+        .bind(ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
     }
     /// The file that somebody stopped and that's the same as this one, if there is one, and why they did.
     pub async fn stopped_before(&self, id: Uuid) -> Result<Option<(Uuid, String)>, Error> {

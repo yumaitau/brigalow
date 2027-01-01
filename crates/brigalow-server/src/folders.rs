@@ -1124,6 +1124,8 @@ async fn files(state: &AppState, p: &Principal, folder: Uuid) -> Result<Vec<Fold
     let mut files = state.store.acting_for(p).folder_files(folder).await?;
     let sent = files.iter_mut().filter_map(|f| f.file.as_mut().ok());
     crate::again::mark(state, p.org_id, sent).await?;
+    let sent = files.iter_mut().filter_map(|f| f.file.as_mut().ok());
+    crate::intake::why_each_was_stopped(state, p, sent).await?;
     Ok(files)
 }
 /// Everyone whose name a folder may need.
