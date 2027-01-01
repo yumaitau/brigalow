@@ -1205,11 +1205,18 @@ impl Fill {
             let hash = format!("{:x}", Sha256::digest(copy));
             SIGNED_COPIES.lock().unwrap().push((t.mark, hash));
         }
+        let attestation = (signed && id == t.thing("collected")).then(|| {
+            json!({
+                "payloadType": "application/vnd.in-toto+json",
+                "payload": "e30=",
+                "signatures": [{"keyid": t.thing("attestkey").to_string(), "sig": "AA=="}]
+            })
+        });
         let record = json!({"submission":{"request_id":id,"policy":policy["id"],"digest_alg":"sha256","digest":vec![1; 32],
                 "artifact_name":name,"format":format,"metadata":{}},
             "project":project,"requester":sender["actor"],"verified_claims":sender["claims"],"state":d.state,"policy":policy,"key":key,
             "output":output,"timestamp":(signed && release).then(|| vec![2; 32]),"failure":d.failure,"approval":approval,"principal":sender,
-            "gate_results":if release { checks } else { json!([]) }});
+            "gate_results":if release { checks } else { json!([]) },"attestation":attestation});
         serde_json::from_value::<brigalow_core::policy::SignRequest>(record.clone()).unwrap();
         let ended = d.ended.map(|ended| at(self.now - ended));
         let row = json!({"id":id,"project_id":project,"policy_id":policy["id"],"state":d.state,"record":record,"closed_at":ended});
