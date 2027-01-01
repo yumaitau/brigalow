@@ -3195,11 +3195,11 @@ fn like<'a>(
         let seen = crate::again::can_open(state, p, &ids).await?;
         like.retain(|s| seen.contains(&s.id));
         // A copy in their own project was stopped with the other one. They may open that, and not read what was said about the other.
-        let may_read = |s: &Stopped| s.of.is_none_or(|other| seen.contains(&other));
+        let may_read = |s: &Stopped| seen.contains(&crate::again::said_about(s.id, s.of));
         let at = like.iter().position(may_read);
         page.like = (!like.is_empty()).then(|| like.swap_remove(at.unwrap_or(0)));
         if let Some(one) = page.like.as_mut().filter(|_| at.is_none()) {
-            one.why = brigalow_store::again::SAME_FILE.into();
+            one.why = crate::again::instead(one.of);
         }
         page.like_elsewhere = page.like.is_none();
         Ok(())

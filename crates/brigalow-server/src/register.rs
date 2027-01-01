@@ -452,20 +452,20 @@ impl RegisterTemplate {
         self.read != "all" || !self.carry.is_empty()
     }
 }
-/// Leaves out what somebody said about another file that's the same, if this person can't open that one. Anything that lists signed
-/// files goes through this.
+/// Leaves out who stopped a file and why, if this person can't open the one that was said about. Anything that lists signed files
+/// goes through this.
 async fn only_what_they_may_read(
     state: &AppState,
     p: &Principal,
     files: &mut [SignedFile],
 ) -> std::result::Result<(), brigalow_store::Error> {
-    let others: Vec<Uuid> = files.iter().filter_map(|f| f.copied_from).collect();
-    let seen = crate::again::can_open(state, p, &others).await?;
-    for file in files {
-        if file.copied_from.is_some_and(|other| !seen.contains(&other)) {
-            file.stopped = Some(brigalow_store::again::SAME_FILE.into());
-            file.read_since = None;
-        }
+    use crate::again::{can_open, instead, said_about};
+    let about = |f: &SignedFile| said_about(f.listed.intake.id, f.copied_from);
+    let all: Vec<Uuid> = files.iter().map(about).collect();
+    let seen = can_open(state, p, &all).await?;
+    for file in files.iter_mut().filter(|f| !seen.contains(&about(f))) {
+        file.stopped = file.stopped.take().map(|_| instead(file.copied_from));
+        file.read_since = None;
     }
     Ok(())
 }

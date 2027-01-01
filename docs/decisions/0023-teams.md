@@ -25,6 +25,7 @@ A role counted for the whole organisation. An approver in Payroll could read and
 14. **A project that can't sign yet takes no files.** Until its key and policies are there, an upload is refused at once, with who has to do what. Keeping it until the project is ready would mean holding files for days under rules that nobody has written yet. Taking it and failing later, as before, cost people a check and sometimes an approval. A build sends its files again at its next run. If only some kinds can be signed, files are taken and the page says which can't.
 15. **One project's key can't stop the others.** If a key is off in the vault, or deleted there, the server starts when another project has one that signs files. A key for tests doesn't count, on or off. `/healthz` goes by the same rule, so a site that couldn't start again never says that it's well. Only an answer that says so counts as off. If the vault has the key and not the version, that stops the start: a version can't be deleted by itself, so the settings are wrong. A name that isn't there can be either, and the log says both. A vault that doesn't answer, refuses for another reason or has the wrong kind of key stops the start, as before. Nothing is signed with another key instead, and the key is checked in full before it's used again.
 16. **A site with one project is as strict as it was.** With its only key off there's nothing to open for, and a start that fails is noticed at once. On Azure, the old copy keeps running meanwhile. Keys count by the project they have in the vault, so Artifact Signing in another project doesn't change this.
+17. **What somebody said about a file is for people who can open that file, when they read it.** That's asked each time, for a page, a list, a spreadsheet, an email and what a search matches. Somebody who downloaded a file and has left still has to hear that it was stopped. They don't hear who did it or why.
 
 ## What we chose between
 
@@ -50,6 +51,7 @@ A file always shows to whoever sent it, also after they've changed teams.
 
 ## Limits
 
+- **The row of each copy has who stopped the other one, and why.** The database can't leave out part of a row, so the program does, wherever it shows one or searches them. Anything new that reads `rechecks.read_by` or `stopped_reason` has to ask about `copied_from` first. Keeping the words only with the file they're about would be safer, and changes every query that reads them.
 - Somebody can tell that another team has the same file, when they try to stop their own copy and can't, or when theirs is stopped with the other. A stop that left out the other copies would be worse: computers can't refuse one and run another.
 - Keys, policies and project names have no rule in the database. The program checks those, because it reads "no row" as "this key is off".
 - People with only Submitter for the whole organisation are limited by the program alone, as before.

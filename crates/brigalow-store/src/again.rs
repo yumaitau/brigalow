@@ -52,6 +52,9 @@ pub struct LaterFile {
     /// They said it about this other file, and this one was stopped because it's the same. Only for people who can open that one.
     pub copied_from: Option<Uuid>,
 }
+/// What somebody hears about one that they can't open. They may have a copy of it from before.
+pub const THIS_FILE: &str =
+    "Somebody stopped this file after it was signed. Ask an administrator why";
 /// What everybody else hears about one that was stopped like that.
 pub const SAME_FILE: &str =
     "This same file was stopped after it was signed. Ask an administrator why";

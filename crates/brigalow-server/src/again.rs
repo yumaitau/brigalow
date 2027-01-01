@@ -444,17 +444,30 @@ pub(crate) async fn can_open(
     let theirs = known.filter(|(_, f)| crate::owners::may_open(p, f.project, &f.sent_by));
     Ok(theirs.map(|(id, _)| id).collect())
 }
-/// What's been found in a file, without what somebody said about another one that this person can't open.
+/// The file that somebody stopped or read, which is this one, or the other one that's the same. Who it was, and what they said, is
+/// only for people who can open that.
+pub(crate) fn said_about(file: Uuid, copied_from: Option<Uuid>) -> Uuid {
+    copied_from.unwrap_or(file)
+}
+/// What everybody else hears instead.
+pub(crate) fn instead(copied_from: Option<Uuid>) -> String {
+    match copied_from {
+        Some(_) => SAME_FILE,
+        None => brigalow_store::again::THIS_FILE,
+    }
+    .into()
+}
+/// What's been found in a file, without who stopped it and why, if this person can't open the file that was said about. An email can
+/// go to somebody who downloaded it and has left the project since.
 pub(crate) async fn as_read_by(
     state: &AppState,
     p: &Principal,
     mut file: LaterFile,
 ) -> std::result::Result<LaterFile, Error> {
-    if let Some(other) = file.copied_from {
-        if !can_open(state, p, &[other]).await?.contains(&other) {
-            file.stopped = Some(SAME_FILE.into());
-            file.read = None;
-        }
+    let about = said_about(file.intake, file.copied_from);
+    if !can_open(state, p, &[about]).await?.contains(&about) {
+        file.stopped = file.stopped.map(|_| instead(file.copied_from));
+        file.read = None;
     }
     Ok(file)
 }

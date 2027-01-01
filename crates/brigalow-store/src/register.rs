@@ -84,6 +84,17 @@ pub struct SignedFile {
     /// Who looks after it, and when they have to say again that it's needed.
     pub care: crate::owners::Care,
 }
+/// Whether whoever asks can open the file that was said about, for a file that was stopped with it. The database leaves out what they
+/// can't reach, $2 limits some to their own, and nobody can tell any more which one an old stop was about: that's for people who see
+/// everything. A search can't match on anything that the list doesn't show, or a right guess would be an answer.
+macro_rules! may_know_who_stopped {
+    () => {
+        "(c.copied_from IS NULL
+          OR ($2::text IS NULL AND (SELECT coalesce(current_setting('brigalow.reach', true), 'all') = 'all'))
+          OR EXISTS (SELECT 1 FROM brigalow.script_intakes o WHERE o.org_id=c.org_id AND o.id=c.copied_from
+                     AND ($2::text IS NULL OR o.submitter=$2)))"
+    };
+}
 /// Signed files for a `Find`. $12 has what `downloaded_as` found for its text.
 macro_rules! found {
     () => {
@@ -104,7 +115,9 @@ macro_rules! found {
         " OR i.id=ANY($12)
                 OR EXISTS (SELECT 1 FROM brigalow.people p WHERE p.org_id=$1
                     AND strpos(lower(concat_ws(' ', p.name, p.login)), lower($3)) > 0
-                    AND (p.actor=c.read_by OR EXISTS (SELECT 1 FROM brigalow.approval_decisions d
+                    AND (p.actor=c.read_by AND ",
+        may_know_who_stopped!(),
+        " OR EXISTS (SELECT 1 FROM brigalow.approval_decisions d
                         WHERE d.org_id=$1 AND d.request_id=r.id AND d.actor=p.actor AND d.decision='approve'
                         AND coalesce(r.record->'approval'->'decisions' ? d.actor, true)))))
            AND ($4::boolean IS NULL OR r.by_a_person=$4)
@@ -553,7 +566,9 @@ impl Tenant {
             ", f.id, f.name, ",
             crate::owners::care!(),
             found!(),
-            " AND ($13::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b WHERE b.org_id=$1 AND b.id=$13))
+            " AND ($13::uuid IS NULL OR (r.closed_at, r.id) < (SELECT b.closed_at, b.id FROM brigalow.sign_requests b
+                 JOIN brigalow.script_intakes own ON own.org_id=b.org_id AND own.id=b.id AND ($2::text IS NULL OR own.submitter=$2)
+                 WHERE b.org_id=$1 AND b.id=$13))
              ORDER BY r.closed_at DESC, r.id DESC LIMIT $14"
         ))
         .bind(self.org_id)

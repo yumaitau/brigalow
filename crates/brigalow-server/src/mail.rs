@@ -1240,9 +1240,15 @@ impl Mailer {
                 };
                 let now = crate::auth::now();
                 if kind == Kind::Outcome {
-                    let Some(lines) = result(&request, tenant, &name).await? else {
+                    let Some(mut lines) = result(&request, tenant, &name).await? else {
                         return Ok(None);
                     };
+                    // Somebody without any role can't open their own file either. They hear what became of it, and not who decided
+                    // or what they said.
+                    if !person.has_a_role() {
+                        lines.truncate(1);
+                        lines.push(("What to do next", ASK.into()));
+                    }
                     item.lines = lines;
                 } else {
                     let wanted = request.state == RequestState::AwaitingApproval
@@ -1305,7 +1311,10 @@ impl Mailer {
                             lines.push((label, n.to_string()));
                         }
                     }
-                    let next = "Download the signed copies and the report.";
+                    let next = match person.has_a_role() {
+                        true => "Download the signed copies and the report.",
+                        false => ASK,
+                    };
                     lines.push(("What to do next", next.into()));
                     return Ok(item(folder.name, &path, lines));
                 }
@@ -2354,6 +2363,8 @@ pub(crate) async fn tell_of_powers(
     }
     Ok(())
 }
+/// For somebody who has no role any more, about something they sent.
+const ASK: &str = "You don\u{2019}t have a role in Brigalow any more. Ask an administrator if you need the details.";
 /// Whether this tells somebody that they've just lost an administrator's access themselves.
 fn locked_out(mail: &Mail, actor: &str) -> bool {
     mail.kind == "power" && mail.details["about"] == actor

@@ -406,6 +406,38 @@ async fn at_team_03_a_stop_covers_every_copy_and_says_nothing_about_the_others()
             409
         );
     }
+    // A search is an answer too. Finance's people can't find out who it was by guessing: a right guess finds as much as a wrong one.
+    t.all()
+        .remember_person(
+            "priya",
+            "Priya Shah",
+            Some("priya@example.test"),
+            &[Role::OrgAdmin],
+        )
+        .await
+        .unwrap();
+    for list in ["/signed", "/signed/export"] {
+        for (who, guess, ours_shows, theirs_shows) in [
+            (&t.fay, "priya%20sh", false, false),
+            (&t.lee, "priya%20sh", false, false),
+            (&t.lee, "PRIYA@example", false, false),
+            (&t.lee, "somebody%20else", false, false),
+            (&t.lee, "other.ps", true, false),
+            (&t.pat, "priya%20sh", false, true),
+            (&t.kim, "priya@example", false, true),
+            (&auditor, "priya%20sh", true, true),
+        ] {
+            let seen = t.page(who, &format!("{list}?read=blocked&q={guess}")).await;
+            let found = (seen.contains("Other.ps1"), seen.contains("Same.ps1"));
+            assert_eq!(found, (ours_shows, theirs_shows), "{list} {guess}");
+            let count = usize::from(ours_shows) + usize::from(theirs_shows);
+            let says = [">0 files<", ">1 file<", ">2 files<"][count];
+            assert!(
+                list.ends_with("export") || seen.contains(says),
+                "{guess}: {says}"
+            );
+        }
+    }
     // Whoever can open the one that was stopped reads why. Nobody else does, and they hear that there's more to know.
     let page = |id: Uuid| format!("/scripts/{id}");
     for (who, id, reads) in [
@@ -498,6 +530,19 @@ async fn at_team_03_a_stop_covers_every_copy_and_says_nothing_about_the_others()
     assert!(hides(&seen));
     let seen = t.page(&auditor, &page(like)).await;
     assert!(seen.contains(secret) && seen.contains("It was called"));
+    // The next page starts after a file. Somebody else's is like one that never was, or it would say which of the two came first.
+    let sam = role_session(&t.f, "sam", vec![Role::Submitter]).await;
+    let (_, now) = t.sent(&sam, t.payroll, "Sams.ps1", "Get-Host # sam").await;
+    assert_eq!(now, "signed");
+    let (later, now) = t
+        .sent(&t.pat, t.payroll, "Later.ps1", "Get-Host # later")
+        .await;
+    assert_eq!(now, "signed");
+    for after in [later, Uuid::new_v4()] {
+        let seen = t.page(&sam, &format!("/signed?after={after}")).await;
+        assert!(!seen.contains("Sams.ps1"));
+    }
+    assert!(t.page(&sam, "/signed").await.contains("Sams.ps1"));
     t.close().await;
 }
 
@@ -786,6 +831,65 @@ async fn at_team_06_nobody_gets_an_email_about_another_team() {
         "{}",
         to("priya")
     );
+    t.close().await;
+}
+
+/// A message about something from before. Vera downloaded a file in Payroll and works for Finance now. Nick sent one and has no role any
+/// more. Both hear that something happened, and neither who it was nor what they said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_team_21_whoever_left_a_project_isnt_told_who_or_why() {
+    let mut t = Teams::new(1).await;
+    let outside = Outside::start();
+    let mailer = tokio::task::block_in_place(|| outside.mailer(t.org));
+    let vera = team(&t.f, "vera", &[(Role::Approver, t.payroll)]).await;
+    let nick = team(&t.f, "nick", &[(Role::Submitter, t.payroll)]).await;
+    let (wages, now) = t
+        .sent(&t.pat, t.payroll, "Wages.ps1", "Get-Date # wages")
+        .await;
+    assert_eq!(now, "signed");
+    let copy = format!("/orgs/{}/scripts/{wages}/download", t.org);
+    assert_eq!(t.get(&vera, &copy).await.0, 200);
+    let (bonus, now) = t.sent(&nick, t.payroll, "Bonus.ps1", "RISKY bonus").await;
+    assert_eq!(now, "awaiting_approval");
+    let decide = format!("/v1/orgs/{}/requests/{bonus}/decisions", t.org);
+    let no = json!({"decision":"deny","reason":"Pays the wrong people"});
+    assert_eq!(json_as(&t.f, &decide, &t.kim, no).await.0, 200);
+
+    t.all()
+        .set_project_roles("somebody-else", "vera", &[(Role::Submitter, t.finance)])
+        .await
+        .unwrap();
+    t.lose("nick").await;
+    let stop = format!("/orgs/{}/scripts/{wages}/stop", t.org);
+    let why = [("reason", "Wrong month in it")];
+    assert_eq!(change(&t.f, &t.kim, &stop, &why).await, 303);
+    let state = super::alerts::sending(&t.f, &mailer);
+    t.f.router = application(state.clone());
+    let all = t.all();
+    mailer.plan(&state, &all).await.unwrap();
+    mailer.deliver(&state, &all, 0).await.unwrap();
+    let sent = outside.sent();
+    let to = |who: &str| -> String {
+        let theirs = sent.iter().filter(|m| m.0 == format!("{who}@example.test"));
+        theirs.map(|m| format!("{} {}", m.1, m.2)).collect()
+    };
+    // Whoever can still open it reads both.
+    let pat = to("pat");
+    assert!(
+        pat.contains("kim Example") && pat.contains("Wrong month"),
+        "{pat}"
+    );
+    for (who, file, says) in [
+        ("vera", "Wages", "Somebody stopped this file"),
+        ("nick", "Bonus", "Rejected"),
+    ] {
+        let got = to(who);
+        assert!(got.contains(file) && got.contains(says), "{got}");
+        assert!(got.to_lowercase().contains("ask an administrator"), "{got}");
+        for word in ["kim Example", "Wrong month", "wrong people"] {
+            assert!(!got.contains(word), "{who} was sent {word}");
+        }
+    }
     t.close().await;
 }
 
