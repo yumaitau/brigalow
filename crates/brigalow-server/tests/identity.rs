@@ -938,7 +938,7 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
     for part in [
         "repository: acme/app",
         ">main<",
-        "see whether a branch is protected",
+        "see how a branch is protected",
     ] {
         assert!(page.2.contains(part), "{part}: {}", page.2);
     }
