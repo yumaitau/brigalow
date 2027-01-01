@@ -20,6 +20,9 @@ pub(crate) const DAY: i64 = 24 * HOUR;
 /// What both teams have: a file with the same name and the same bytes.
 pub(crate) const SHARED: &str = "Monthly-Report.ps1";
 pub(crate) const SAME: &str = "# The same for everybody\r\nGet-Date\r\n";
+/// Another one, that somebody has stopped. Where there are two teams, that was team A, and team B's copy was stopped with it.
+pub(crate) const TWICE: &str = "Stopped-Twice.ps1";
+pub(crate) const ALSO_SAME: &str = "# Also the same for everybody\r\nGet-Date\r\n";
 pub(crate) const FEED: &str = "Example CERT";
 
 pub(crate) struct Team {
@@ -72,7 +75,7 @@ const WAITING: [&str; 12] = [
     "installer",
 ];
 /// Files that weren't signed, or aren't yet.
-const ENDED: [&str; 11] = [
+const ENDED: [&str; 12] = [
     "rejected",
     "mistaken",
     "withdrawn",
@@ -84,6 +87,8 @@ const ENDED: [&str; 11] = [
     "interrupted",
     "program",
     "foldersigned",
+    // From somebody who has lost every role since.
+    "parting",
 ];
 /// Requests that no file came with, only a fingerprint: from a command line or a build. One in every state, and each way to sign.
 /// Anybody with a role for the whole organisation sees these in every project, which goes for no file.
@@ -108,7 +113,7 @@ pub(crate) const KEYS: [&str; 6] = [
     "retiredkey",
 ];
 /// The rest of what a team has.
-const OTHERS: [&str; 45] = [
+const OTHERS: [&str; 47] = [
     "project",
     "sender",
     "approver",
@@ -154,6 +159,9 @@ const OTHERS: [&str; 45] = [
     "oldproject",
     "teamgroup",
     "otherproposal",
+    // Somebody who came from the other team, and somebody who has no role any more.
+    "mover",
+    "leaver",
 ];
 /// What belongs to a whole organisation. Payroll has these only while it's an organisation of its own.
 const ORGANISATION: [&str; 4] = ["organisation", "admin", "custodian", "newcomer"];
@@ -205,6 +213,9 @@ impl Team {
     pub(crate) fn shared(&self) -> Uuid {
         self.id(250)
     }
+    pub(crate) fn copied(&self) -> Uuid {
+        self.id(249)
+    }
     /// Its API token's ID.
     pub(crate) fn token(&self) -> Uuid {
         self.id(251)
@@ -241,12 +252,13 @@ impl Person {
 }
 /// Everybody in a team who can sign in, or has a token.
 pub(crate) fn people(team: &'static Team) -> Vec<Person> {
-    let everybody: [(&'static str, &'static [Role]); 9] = [
+    let everybody: [(&'static str, &'static [Role]); 10] = [
         ("sender", &[Role::Submitter]),
         ("approver", &[Role::Approver]),
         ("owner", &[Role::Approver, Role::Submitter]),
         ("auditor", &[Role::Auditor]),
         ("manager", &[Role::ProjectAdmin]),
+        ("mover", &[Role::Approver]),
         ("collector", &[Role::Submitter]),
         ("admin", &[Role::OrgAdmin]),
         ("custodian", &[Role::KeyCustodian]),
@@ -966,6 +978,13 @@ impl Fill {
                 (format!("__Host-brigalow={}.{secret}", t.org()), csrf),
             );
         }
+        // They had a role once. What they did is still theirs, and messages about it still come.
+        let (word, actor) = (t.word("leaver"), t.actor("leaver"));
+        let (name, login) = (format!("{word} Example"), format!("{word}@example.test"));
+        let known = self
+            .tenant
+            .remember_person(&actor, &name, Some(&login), &[]);
+        known.await.unwrap();
     }
     fn key(&self, what: &str, state: &str, offline: bool, chain: Vec<Vec<u8>>) -> Value {
         let (algorithm, purpose) = match what {
@@ -1105,6 +1124,7 @@ impl Fill {
         let built = id == t.thing("built");
         let sender = match built {
             true => self.build(),
+            false if id == t.thing("parting") => self.principal("leaver", &[Role::Submitter]),
             false => self.principal("sender", &[Role::Submitter]),
         };
         let actor = sender["actor"].clone();
@@ -1272,6 +1292,7 @@ impl Fill {
         let denied = || ended("rejected", "approval_denied", no("rejectreason"));
         self.file("rejected", denied()).await;
         self.file("mistaken", denied()).await;
+        self.file("parting", denied()).await;
         self.file("program", denied()).await;
         // Its sender takes it back below.
         self.file("withdrawn", waits("review", HOUR)).await;
@@ -1325,6 +1346,14 @@ impl Fill {
             ..Default::default()
         };
         self.upload(t.shared(), SHARED, SAME.as_bytes(), shared)
+            .await;
+        let shared = Decided {
+            state: "signed",
+            sent: 3 * DAY,
+            ended: Some(3 * DAY),
+            ..Default::default()
+        };
+        self.upload(t.copied(), TWICE, ALSO_SAME.as_bytes(), shared)
             .await;
         // And the ones that no file came with.
         let person = self.principal("sender", &[Role::Submitter]);
@@ -1381,6 +1410,36 @@ impl Fill {
                 .await;
         }
     }
+    /// Team B's copy is stopped on both sites. On the one with team A in the same organisation, it was with theirs, by one of them and
+    /// for their reason. On the other, nobody can tell any more. So both say the same, unless something gives away which it was.
+    async fn stop_the_one_that_both_have(&self, approver: &str, why: &str) {
+        let (t, run) = (self.t, |sql: String| {
+            sqlx::raw_sql(AssertSqlSafe(sql)).execute(&self.admin)
+        });
+        let theirs = TOGETHER && t.mark != B.mark;
+        if theirs {
+            // Theirs was stopped as soon as Brigalow knew that it's the same.
+            let again = format!(
+                "DELETE FROM brigalow.rechecks WHERE intake_id IN ('{}','{}')",
+                A.copied(),
+                B.copied()
+            );
+            run(again).await.unwrap();
+        }
+        self.tenant
+            .stop_signed(approver, t.copied(), why)
+            .await
+            .unwrap();
+        let (when, other) = (at(self.now - HOUR), Uuid::nil());
+        let who = match theirs {
+            true => "read_by=read_by".into(),
+            false => {
+                format!("read_by='nobody-knows', stopped_reason='Old words', copied_from='{other}'")
+            }
+        };
+        let same = format!("UPDATE brigalow.rechecks SET {who}, found_at='{when}', read_at='{when}' WHERE intake_id IN ('{}','{}')", A.copied(), B.copied());
+        run(same).await.unwrap();
+    }
     /// What happened to the signed files later, the way the product writes it.
     async fn after_signing(&self) {
         let t = self.t;
@@ -1401,7 +1460,9 @@ impl Fill {
             .contains(w)
         });
         let theirs = theirs.map(|what| (t.thing(what), self.content(what)));
-        for (id, content) in theirs.chain([(t.shared(), SAME.to_string())]) {
+        let both = [(t.shared(), SAME), (t.copied(), ALSO_SAME)];
+        let both = both.map(|(id, content)| (id, content.to_string()));
+        for (id, content) in theirs.chain(both) {
             let value = artifact::fingerprint("a.ps1", content.as_bytes()).unwrap();
             self.tenant.save_fingerprint(id, value).await.unwrap();
         }
@@ -1418,6 +1479,7 @@ impl Fill {
         let why = word("stopreason");
         let stop = self.tenant.stop_signed(&approver, t.thing("stopped"), &why);
         stop.await.unwrap();
+        self.stop_the_one_that_both_have(&approver, &why).await;
         for (what, concern, word) in [
             ("unread", "unread", "finding"),
             ("harmful", "harmful", "harm"),
@@ -1435,6 +1497,10 @@ impl Fill {
         let collected = json!({"signed_sha256":"d".repeat(64),"run_id":t.word("run"),"reference":t.word("collectorticket")});
         let build = self.build()["actor"].as_str().unwrap().to_string();
         let signed = ["collected", "harmful", "listed", "stopped"].map(|what| (&owner, what));
+        // So did somebody who has left since, and somebody who works for the other team now.
+        let (left, moved) = (t.actor("leaver"), B.actor("mover"));
+        let signed = signed.into_iter().chain([(&left, "stopped")]);
+        let signed = signed.chain((t.mark != B.mark && TOGETHER).then_some((&moved, "stopped")));
         for (who, what) in [(&build, "collected")].into_iter().chain(signed) {
             self.note(who, "script.downloaded", t.thing(what), collected.clone())
                 .await;

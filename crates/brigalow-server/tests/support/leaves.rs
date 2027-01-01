@@ -1,7 +1,9 @@
 //! AT-TEN-04 and AT-TEN-05: what leaves Brigalow by itself, and what its jobs do. Each kind of email and each job runs on both of the
 //! sites that `sites.rs` makes. Nobody in team B hears anything of team A's, and B's own messages are the same on the site that
 //! never had team A.
-use super::sites::{both, both_working, insiders, outsiders, people, Person, Site, A, B, FEED};
+use super::sites::{
+    both, both_working, insiders, outsiders, people, Person, Site, A, ALSO_SAME, B, FEED,
+};
 use super::walk::{nothing_wrong, Answer, Ask, Sends};
 use super::*;
 use brigalow_store::mail::Kind;
@@ -136,7 +138,10 @@ async fn things_happen(site: &Site, team: &'static super::sites::Team) {
 }
 /// Every message that one person in a team was sent, evened out.
 fn sent_to(site: &Site, who: &Person) -> Vec<String> {
-    let address = format!("{}@example.test", who.team.word(who.who));
+    messages_to(site, who.team, who.who)
+}
+fn messages_to(site: &Site, team: &super::sites::Team, who: &str) -> Vec<String> {
+    let address = format!("{}@example.test", team.word(who));
     let all = site.outside.sent().into_iter();
     let theirs = all.filter(|(to, ..)| *to == address);
     let mut theirs: Vec<String> = theirs
@@ -147,6 +152,33 @@ fn sent_to(site: &Site, who: &Person) -> Vec<String> {
         .collect();
     theirs.sort();
     theirs
+}
+/// What somebody in team B may still hear about team A: that a file they have from when they worked there was stopped. Returns what
+/// else there is about team A in their messages, and whether that warning came.
+fn about_their_old_team(messages: &[String]) -> (Vec<String>, bool) {
+    let (file, id) = (A.word("stopped"), A.thing("stopped").to_string());
+    let text = messages.join("\n");
+    let warned = text.contains(&file);
+    let text = text.replace(&id, "OLD-FILE");
+    // `stopped` is the start of another word, the reason's.
+    let text = text
+        .replace(&format!("{file}<"), "OLD-FILE<")
+        .replace(&format!("{file}."), "OLD-FILE.");
+    (Answer { status: 0, text }.marks(&A), warned)
+}
+/// What's about both teams at once, and so can't be the same without one of them: the row that says with which file team B's copy was
+/// stopped, the one message about both copies, and what was sent to somebody who changed teams.
+fn between(row: &Answer) -> bool {
+    let text = &row.text;
+    let both = text.starts_with("rechecks ") && text.contains(&B.copied().to_string())
+        || text.starts_with("outbox ") && text.contains(&auth::hash(ALSO_SAME));
+    let moved = (text.contains("email.sent") || text.starts_with("outbox "))
+        && text.contains(&B.actor("mover"));
+    A.org() == B.org() && (both || moved)
+}
+/// They worked for team A once, so they have one message more than on the site without it. `about_their_old_team` looks at that.
+fn old_hand(who: &Person) -> bool {
+    A.org() == B.org() && who.who == "mover"
 }
 /// AT-TEN-04: nobody hears about another team by email.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -211,7 +243,37 @@ async fn at_ten_04_no_email_says_anything_about_another_team() {
         }
     }
     // And nobody in one team read a word about the other.
-    for who in outsiders().iter().filter(|p| !p.token()) {
+    // Somebody who has lost every role since hears what became of their file, and that one they downloaded was stopped. They hear
+    // nothing of who it was or what they said: no page would tell them now either.
+    for (site, teams) in [(&with, &[&A, &B][..]), (&without, &[&B])] {
+        for team in teams {
+            let text = messages_to(site, team, "leaver").join("\n");
+            for about in ["stopped", "parting"] {
+                if !text.contains(&team.word(about)) {
+                    wrong.push(format!(
+                        "somebody who left {} wasn't told about {about}",
+                        team.mark
+                    ));
+                }
+            }
+            for word in ["approver", "stopreason", "rejectreason"] {
+                if text.contains(&team.word(word)) {
+                    wrong.push(format!("somebody who left {} was sent {word}", team.mark));
+                }
+            }
+        }
+    }
+    if A.org() == B.org() {
+        let moved = messages_to(&with, &B, "mover");
+        let (more, warned) = about_their_old_team(&moved);
+        if !more.is_empty() || !warned {
+            wrong.push(format!(
+                "somebody who changed teams was sent, warned {warned}:\n{}",
+                more.join("\n")
+            ));
+        }
+    }
+    for who in outsiders().iter().filter(|p| !p.token() && !old_hand(p)) {
         let (here, there) = (sent_to(&with, who), sent_to(&without, who));
         for message in &here {
             let text = message.clone();
@@ -316,7 +378,7 @@ impl Site {
         .unwrap();
         let all = all.into_iter().map(|text| Answer { status: 0, text });
         let shared = |row: &Answer| A.org() == B.org() && row.text.contains(SETTINGS);
-        let theirs = all.filter(|row| row.marks(&A).is_empty() && !shared(row));
+        let theirs = all.filter(|row| row.marks(&A).is_empty() && !shared(row) && !between(row));
         let mut rows: Vec<String> = theirs.map(|row| row.even().text).collect();
         rows.sort();
         rows
@@ -551,6 +613,7 @@ async fn at_ten_05_every_job_does_the_same_without_the_other_team() {
         });
         let (theirs, others): (Vec<_>, Vec<_>) = all
             .filter(|e| A.org() != B.org() || !e.text.contains(SETTINGS))
+            .filter(|e| !between(e))
             .partition(|e| e.marks(&A).is_empty());
         let mut theirs: Vec<String> = theirs.into_iter().map(|e| e.even().text).collect();
         theirs.sort();
@@ -591,7 +654,7 @@ async fn at_ten_05_every_job_does_the_same_without_the_other_team() {
             hooks(&without)
         ));
     }
-    for who in outsiders().iter().filter(|p| !p.token()) {
+    for who in outsiders().iter().filter(|p| !p.token() && !old_hand(p)) {
         let (here, there) = (sent_to(&with, who), sent_to(&without, who));
         let text = here.join("\n");
         let marks = Answer { status: 0, text }.marks(&A);

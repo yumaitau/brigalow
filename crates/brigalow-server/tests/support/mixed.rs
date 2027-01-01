@@ -30,7 +30,13 @@ fn kept_apart(pair: &[Part]) -> bool {
     pair[0].0 == Role::KeyCustodian && matches!(pair[1].0, Role::Submitter | Role::Approver)
 }
 /// Where somebody with both roles sees more at once than either of them gives. It's all something that one of the two can open.
-const TOGETHER_SHOWS_MORE: [(&str, &str); 3] = [
+const TOGETHER_SHOWS_MORE: [(&str, &str); 9] = [
+    ("/signed?q=", STOPPED_TOGETHER),
+    ("/signed?read=blocked&q=", STOPPED_TOGETHER),
+    ("/signed?key=", STOPPED_TOGETHER),
+    ("/signed/export?q=", STOPPED_TOGETHER),
+    ("/signed/export?read=blocked&q=", STOPPED_TOGETHER),
+    ("/signed/export?key=", STOPPED_TOGETHER),
     (
         "/signed?code=",
         "it starts from a file in one project, and finds its code in the other",
@@ -41,6 +47,7 @@ const TOGETHER_SHOWS_MORE: [(&str, &str); 3] = [
         "it names a stopped file with the same code, from either project",
     ),
 ];
+const STOPPED_TOGETHER: &str = "one team's copy was stopped with the other's, and whoever can open that one may read who did it";
 /// Where another role can rightly leave something out. Nobody is refused there, and that's still compared.
 const SAYS_LESS: [(&str, &str); 7] = [
     ("GET /orgs/{org} (", CUT),

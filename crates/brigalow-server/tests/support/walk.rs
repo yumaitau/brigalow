@@ -268,7 +268,11 @@ pub(crate) enum Aim {
 impl Aim {
     fn thing(self, what: &str) -> Uuid {
         match self {
-            Self::At(team) => team.thing(what),
+            Self::At(team) => match what {
+                "shared" => team.shared(),
+                "copied" => team.copied(),
+                _ => team.thing(what),
+            },
             Self::Nothing => NOTHING,
         }
     }
@@ -314,7 +318,7 @@ fn things(route: &Route) -> Vec<&'static str> {
     };
     let ends = |end: &str| path.ends_with(end);
     match kind {
-        "scripts" if ends("/scripts/{id}") => Team::files().collect(),
+        "scripts" if ends("/scripts/{id}") => Team::files().chain(["shared", "copied"]).collect(),
         "scripts" if ends("/mistake") => vec!["rejected"],
         // Each in a file of its own, because nobody can decide twice.
         "scripts" if ends("/decisions") => vec!["foldered"],
@@ -539,6 +543,9 @@ fn queries(route: &Route, aim: Aim) -> Vec<String> {
             ]));
             all.extend([
                 format!("?q={mark}"),
+                // A guess about who stopped something, a right one and a wrong one. Only what the list shows may decide.
+                format!("?read=blocked&q={mark}"),
+                format!("?read=blocked&q={mark}wrong"),
                 format!("?owner={mark}"),
                 format!("?person={}", aim.person("owner")),
             ]);

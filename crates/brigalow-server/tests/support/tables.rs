@@ -74,6 +74,11 @@ fn reach() -> Vec<(&'static str, String)> {
     ]
 }
 
+/// The one place where the database has something of another team's in a team's own row: who stopped the other copy of a file, and why.
+/// Only the program leaves that out, wherever it shows a row or searches them (`again::as_read_by`, and `found!` in the store).
+fn by_the_program(table: &str, row: &str) -> bool {
+    TOGETHER && table == "rechecks" && row.contains(&B.copied().to_string())
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn at_ten_06_every_table_has_a_place_and_the_database_keeps_teams_apart() {
     let with = Box::pin(with_both()).await;
@@ -155,7 +160,8 @@ async fn at_ten_06_every_table_has_a_place_and_the_database_keeps_teams_apart() 
             if none {
                 return rows.len();
             }
-            let rows = rows.into_iter().map(|text| Answer { status: 0, text });
+            let rows = rows.into_iter().filter(|row| !by_the_program(table, row));
+            let rows = rows.map(|text| Answer { status: 0, text });
             rows.filter(|row| !row.marks(&A).is_empty()).count()
         };
         let here = LIMITED.contains(&table.as_str()) || CLOSED.contains(&table.as_str());
