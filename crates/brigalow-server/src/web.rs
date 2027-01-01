@@ -1477,6 +1477,8 @@ pub(crate) struct HomeTemplate {
     pub setup_next: Option<&'static str>,
     /// Keys that uploads need and that don't sign, for the people who see keys.
     pub halt: Option<crate::intake::Halt>,
+    /// Projects that people can upload to, and that can't sign yet because something isn't made.
+    pub unready: Vec<crate::manage::MissingIn>,
     /// Certificates that end soon or have ended, leaving out the ones that `halt` has.
     pub ending_keys: usize,
     pub uploads: Option<crate::intake::Summary>,
@@ -1539,6 +1541,14 @@ pub async fn home(
         true => crate::intake::halt(&state, p).await?,
         false => None,
     };
+    let unready = match shell.can_see_keys && crate::manage::setup(&state, org).await?.is_none() {
+        true => {
+            let theirs = |project| crate::manage::may_see_in(p, project);
+            let found = crate::intake::not_ready(&state, org, theirs).await?;
+            crate::manage::missing_in(&found, &tenant.projects().await?)
+        }
+        false => vec![],
+    };
     let said = halt.iter().flat_map(|h| &h.keys);
     let said = said.filter(|k| k.why == crate::intake::Stops::Ended);
     let ending_keys = shell.expiring_keys.saturating_sub(said.count());
@@ -1575,6 +1585,7 @@ pub async fn home(
             no_projects,
             setup_next,
             halt,
+            unready,
             ending_keys,
             uploads,
             daily,

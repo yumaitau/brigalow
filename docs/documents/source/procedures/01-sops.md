@@ -442,7 +442,7 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
    ![The key's page says what's still on in Azure](images/key-still-on.png){.part}
 
    ::: warning
-   **Don't turn it off in the vault yet.** Brigalow can't start while it's connected to a key that's off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. **That goes for each team's key too:** one that's off in the vault keeps the whole site from starting, for every team. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can't wait for that, cut the vault off instead, as in step 1. That stops all signing.
+   **Don't turn it off in the vault yet.** If only one project has keys, Brigalow can't start while it's connected to one that's off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. If several projects have keys, the site starts as long as another project's key works, and only this project can't sign. Brigalow goes on asking the vault for the key, though, and `/healthz` counts it under `keys_off`. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can't wait for that, cut the vault off instead, as in step 1. That stops all signing.
    :::
 
    Each file's page says why, and tells people to ask your security team about copies they already have:
@@ -1648,7 +1648,7 @@ Brigalow asks the owners and writes down what they say. **It doesn't stop anythi
 3. Have whoever runs the server let people upload to it. If groups give the roles, have them added in the same change.
    - **On Azure:** add the project to `projects.json`, and `--projects "$W/projects.json"` to `app-command` if it isn't there yet. Run `source "$W/app-command"`. At the end, it prints the ID of the project's key. **Store the private folder again,** because it has that ID now (*Azure Deployment Guide*, section 12).
    - **With Docker or Kubernetes:** add a `[[intake.bindings]]` block to `config.toml`, and restart Brigalow.
-4. Have a key custodian add the project's key on **Keys** and load a certificate (*Administrator Guide*, guide 4). On Azure, they need the ID from step 3. Then make the two policies with that key, and exactly the names from step 2. Until both are done, what the team sends ends as **Couldn't finish**, and nothing warns them. Ask them to wait.
+4. Have a key custodian add the project's key on **Keys** and load a certificate (*Administrator Guide*, guide 4). On Azure, they need the ID from step 3. Then make the two policies with that key, and exactly the names from step 2. Until the first policy is there, Brigalow doesn't take the team's files. With only one, files that need the other end as **Couldn't finish**. Their **Scripts** page says both, and who has to do what.
 5. Without groups: open each person's page on **Users**, open **Roles in one project**, and tick their roles.
 6. **On the same page, untick their roles for the whole organisation, and choose Save access.** If a group gives one, take them out of it in your sign-in service, then choose **Only sign them out**.
 

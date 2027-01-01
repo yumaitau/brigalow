@@ -22,6 +22,9 @@ A role counted for the whole organisation. An approver in Payroll could read and
 11. **A group can't be in both lists.** The server doesn't start. Somebody who moves a group to a team and forgets the old line would otherwise have changed nothing, and would think that they had.
 12. **A project in the list that doesn't exist only gives nobody a role.** It can be made after the server starts, so that's a warning on **Users** and in the log, and no reason to stop.
 13. **Only administrators and auditors for the whole organisation read in a list why an identical file was stopped.** Everybody else finds the reason on the file's page, if they can open the file it was said about.
+14. **A project that can't sign yet takes no files.** Until its key and policies are there, an upload is refused at once, with who has to do what. Keeping it until the project is ready would mean holding files for days under rules that nobody has written yet. Taking it and failing later, as before, cost people a check and sometimes an approval. A build sends its files again at its next run. If only some kinds can be signed, files are taken and the page says which can't.
+15. **One project's key can't stop the others.** If a key is off in the vault, or deleted there, the server starts when another project has one that works. Only an answer that says so counts as off. A vault that doesn't answer, refuses for another reason or has the wrong kind of key stops the start, as before. Nothing is signed with another key instead, and the key is checked in full before it's used again.
+16. **A site with one project is as strict as it was.** With its only key off there's nothing to open for, and a start that fails is noticed at once. On Azure, the old copy keeps running meanwhile. Keys count by the project they have in the vault, so Artifact Signing in another project doesn't change this.
 
 ## What we chose between
 

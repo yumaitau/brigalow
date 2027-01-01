@@ -323,6 +323,9 @@ pub(crate) struct Said {
     pub revoked: HashSet<Uuid>,
     /// In use, but nobody can say whether its certificate was revoked. Files wait.
     pub unknown: HashSet<Uuid>,
+    /// In use, but somebody turned the key off where it's kept. Files wait. That isn't the authority's doing, and pages need to know it
+    /// in the same places.
+    pub kept_off: HashSet<Uuid>,
 }
 /// For pages that show several keys. An active key's answer is in memory. A key that's off stays off, and its revocation is
 /// written down before it's turned off. So what the log says after that never changes, and it's read once.
@@ -334,6 +337,12 @@ pub(crate) async fn said(
 ) -> Result<Said, brigalow_store::Error> {
     let lists = state.portal.revocation.as_ref();
     let mut said = Said::default();
+    if let Some(service) = &state.keys {
+        let off = service.backend.off_where_kept();
+        let active = |k: &&KeyRecord| k.state == KeyState::Active && k.backend == service.id;
+        let active = keys.iter().filter(active).map(|k| k.key.id);
+        said.kept_off = active.filter(|id| off.contains(id)).collect();
+    }
     let mut others = vec![];
     for key in keys.iter().filter(|k| !k.chain.is_empty()) {
         let id = key.key.id;

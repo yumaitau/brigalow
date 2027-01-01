@@ -284,7 +284,7 @@ Group changes reach a browser at the next sign-in. The Azure CLI can take about 
 | What you see | What to do |
 | --- | --- |
 | "Nobody is an administrator here yet", or `403` in step 7 | Run the commands under this table. They compare the groups in Entra ID with the ones Brigalow was given, and say whether you're in them |
-| "Brigalow can't find the signing policy that uploads need" | Open **Policies**. It names the policy that's missing. Either it was never created (step 8), or its name is different from the one in `--policies`. Names have to match exactly, including capitals |
+| "Files for this project can't be signed yet", or "Brigalow can't find the signing policy that uploads need" | Open **Policies**. It names the policy that's missing. Either it was never created (step 8), or its name is different from the one in `--policies`. Names have to match exactly, including capitals |
 | **Waiting to sign**, or "The timestamp service isn't available", on every file | The address in the `url` file you gave `--tsa` is wrong, or Brigalow can't reach it. The log in the *Azure Deployment Guide*, section 13, names the server it tried. With [more than one](timestamps.md), none of them answers |
 | The page doesn't load, or says access is denied | Your address isn't in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn't match | Compare the app registration's redirect address with `$B/auth/$ORG/entra/callback` |

@@ -82,6 +82,8 @@ pub(crate) fn state_view(state: KeyState) -> (&'static str, &'static str) {
     }
 }
 
+/// For an active key that somebody turned off where it's kept.
+const KEPT_OFF: (&str, &str) = ("bad", "Off where it\u{2019}s kept");
 /// The same for one key. With a certificate that can't be used, the label says what's missing. `revoked` is whether the
 /// authority has revoked it.
 pub(crate) fn key_state(key: &KeyRecord, revoked: bool, now: i64) -> (&'static str, &'static str) {
@@ -356,6 +358,8 @@ pub(crate) struct KeysTemplate {
     pub error: Option<String>,
     /// What's left to do before anything can be signed, on a new site.
     pub setup: Option<Vec<SetupStep>>,
+    /// Projects that people can upload to, and that can't sign yet because something isn't made.
+    pub unready: Vec<MissingIn>,
     /// Keys that uploads need and that don't sign. An expired certificate has a message of its own here.
     pub halt: Option<crate::intake::Halt>,
 }
@@ -537,6 +541,8 @@ pub(crate) struct KeyTemplate {
     pub can_retire: bool,
     /// What somebody still has to do where the key is kept, once it's turned off here.
     pub stays_on: Option<String>,
+    /// Brigalow would use it, and somebody turned it off where it's kept.
+    pub kept_off: bool,
     /// What the authority's lists said about the certificate last time, if that's a problem.
     pub revoked: Option<Revoked>,
     pub csr_pem: Option<String>,
@@ -624,6 +630,8 @@ pub(crate) struct PoliciesTemplate {
     pub reviewers: Vec<Reviewer>,
     /// Names that uploads are set to use, with no policy that they can use behind them.
     pub missing: Vec<String>,
+    /// The same for each project, if people can upload to several.
+    pub missing_in: Vec<MissingIn>,
     /// Which files can't be signed because of that, and the settings with those names: on Azure, and in config.toml.
     pub missing_for: (&'static str, Vec<(&'static str, &'static str)>),
     /// The ones that do have a policy, but it has no approvers or it's for something else.
@@ -787,7 +795,11 @@ pub(crate) fn keys_view(
         .iter()
         .map(|k| {
             let revoked = said.revoked.contains(&k.key.id);
-            let (state_tone, state_label) = key_state(k, revoked, now);
+            let (mut state_tone, mut state_label) = key_state(k, revoked, now);
+            let kept_off = said.kept_off.contains(&k.key.id);
+            if kept_off {
+                (state_tone, state_label) = KEPT_OFF;
+            }
             let (trust_tone, trust_label) = trust_view(k);
             let (mut expiry_tone, mut expiry_label, needs_attention) = expiry_status(k, now);
             if replaced.contains(&k.key.id) {
@@ -810,6 +822,7 @@ pub(crate) fn keys_view(
             let state_note = match shell.to_activate.contains(&k.key.id) {
                 true => "Waiting for you to activate it",
                 false if missing => "Open it to see what to load",
+                false if kept_off => "Files wait until it\u{2019}s on again",
                 false => "",
             };
             KeyRow {
@@ -859,6 +872,7 @@ pub(crate) fn keys_view(
         can_manage_keys,
         error,
         setup: None,
+        unready: vec![],
         halt: None,
     }
 }
@@ -880,6 +894,9 @@ fn policy_key_note(key: Option<&KeyRecord>, said: &Said, now: i64) -> (&'static 
             KeyState::Active => "",
         };
         return (tone, label.into());
+    }
+    if said.kept_off.contains(&k.key.id) {
+        return (KEPT_OFF.0, KEPT_OFF.1.into());
     }
     let (expiry_tone, expiry_label, needs_attention) = expiry_status(k, now);
     if expiry_tone != "bad" && said.unknown.contains(&k.key.id) {
@@ -936,6 +953,29 @@ fn upload_use(policy: &Policy, in_use: &[InUse]) -> (Option<&'static str>, bool)
     };
     (Some(what), true)
 }
+/// The policies that one project's uploads need and that aren't there, when people can upload to several.
+pub(crate) struct MissingIn {
+    /// Its name, or its ID if there's no such project.
+    pub project: String,
+    pub known: bool,
+    pub policies: Vec<String>,
+    pub needs_key: bool,
+}
+pub(crate) fn missing_in(
+    unready: &[crate::intake::Unready],
+    projects: &[(Uuid, String)],
+) -> Vec<MissingIn> {
+    let one = |u: &crate::intake::Unready| {
+        let name = projects.iter().find(|(id, _)| *id == u.project);
+        MissingIn {
+            project: name.map_or_else(|| u.project.to_string(), |(_, name)| name.clone()),
+            known: name.is_some(),
+            policies: u.policies.clone(),
+            needs_key: u.needs_key,
+        }
+    };
+    unready.iter().map(one).collect()
+}
 /// Which files can't be signed without these policies, for the start of a sentence, and the options that name them.
 fn without(missing: &[&InUse]) -> (&'static str, Vec<(&'static str, &'static str)>) {
     let any = |is: fn(&Uses) -> bool| missing.iter().any(|(.., uses)| is(uses));
@@ -971,6 +1011,10 @@ impl KeyTemplate {
         // know before they turn it off.
         let tenant = state.store.whole(p.org_id, Why::Keys);
         self.lists_files = p.sees_others();
+        self.kept_off = self.active
+            && state.keys.as_ref().is_some_and(|s| {
+                s.id == self.backend && s.backend.off_where_kept().contains(&self.id)
+            });
         if self.can_activate
             && !crate::second::may_activate(state, &tenant, self.id, &p.actor).await?
         {
@@ -1229,6 +1273,7 @@ pub(crate) fn key_detail_view(
         can_disable: record.state != KeyState::Retired,
         can_retire: record.state == KeyState::Disabled,
         stays_on: None,
+        kept_off: false,
         revoked: None,
         csr_pem,
         notice,
@@ -1337,10 +1382,9 @@ pub(crate) fn policies_view(
 
     let is = |p: &&Policy, (project, name, _): &InUse| p.project == *project && p.name == *name;
     let usable = |u: &&InUse| {
-        let fits = |p: &Policy| {
-            p.purpose == Purpose::Intake && (!u.2.by_a_person() || p.approval.is_some())
-        };
-        policies.iter().any(|p| is(&p, u) && fits(p))
+        policies
+            .iter()
+            .any(|p| is(&p, u) && crate::intake::fits(p, u.2))
     };
     let missing: Vec<&InUse> = in_use.iter().filter(|u| !usable(u)).collect();
     let missing_for = without(&missing);
@@ -1494,6 +1538,7 @@ pub(crate) fn policies_view(
         offline_keys,
         missing,
         missing_for,
+        missing_in: vec![],
         unusable,
         reviewers,
         entered,
@@ -1692,6 +1737,10 @@ pub async fn keys_list(
     }
     let halt = crate::intake::halt(&state, p).await?;
     page.halt = halt.and_then(|h| h.without_ended());
+    if page.setup.is_none() {
+        let found = crate::intake::not_ready(&state, org, |one| may_see_in(p, one)).await?;
+        page.unready = missing_in(&found, &projects);
+    }
     html(page.render())
 }
 
@@ -2672,6 +2721,7 @@ pub(crate) async fn policies_page(
     };
     let mut in_use = crate::intake::policies_in_use(state, org);
     in_use.retain(|(project, ..)| may_see_in(p, *project));
+    let several = in_use.iter().any(|(project, ..)| *project != in_use[0].0);
     let said = crate::revocation::said(state, &tenant, org, &keys).await?;
     let backend = state.keys.as_ref().map(|s| &s.backend);
     let lab = state.mode == crate::config::Mode::Lab || backend.is_some_and(|b| b.is_lab());
@@ -2736,12 +2786,18 @@ pub(crate) async fn policies_page(
         attestation_key: proposal.policy.attestation_key,
     });
     let waiting: Vec<Waiting> = waiting.collect();
-    let page = PoliciesTemplate {
+    let mut page = PoliciesTemplate {
         waiting,
         second_person: state.portal.second_person,
         halt: crate::intake::halt(state, p).await?,
         ..page
     };
+    if several {
+        // Each project has its own, so they're listed by project instead.
+        let theirs = |project| may_see_in(p, project);
+        let found = crate::intake::not_ready(state, org, theirs).await?;
+        (page.missing, page.missing_in) = (vec![], missing_in(&found, &projects));
+    }
     Ok((status, html(page.render())?).into_response())
 }
 

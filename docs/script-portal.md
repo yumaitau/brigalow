@@ -140,7 +140,7 @@ without_review = "plain"           # "nothing" has a person read every script; "
 `macro_policy` and `program_policy` (`--macro-policy` and `--program-policy` on Azure) let one kind of file need more people, or other people, than the rest. Each names a policy with purpose `intake` and an approval rule. Without them, these files use `review_policy`.
 
 - **Brigalow won't start** if one is empty or the same as `auto_policy`. If it's there but `macros` or `programs` is off, the log has a warning.
-- **The Policies page says so** if there's no such policy, it has no approvers or it's for another purpose. Only files of that kind fail until it's fixed.
+- **The Policies page says so** if there's no such policy, it has no approvers or it's for another purpose. Files of that kind aren't taken until it's fixed. Others are signed as usual.
 - **The setting works the same way in Docker and Kubernetes,** because both read this file. Restart the server after you change it.
 - **Files that were waiting already keep their rule.**
 - **A version before 1.121 doesn't start with either of them.** Take them out before you go back. New files of that kind then need only what `review_policy` asks for.
@@ -152,6 +152,8 @@ On Azure, use `kind = "azure_container_instances"`, which creates and deletes on
 `checks_at_once` is how many files Brigalow checks at the same time. Files from folders use at most two thirds of the places, so a folder never holds up someone with one file. However many places there are, no more than 60 MB of files is being checked at once, and a program has the server to itself. If you raise it with `kind = "http"`, make sure your sandbox can keep up.
 
 `gb_a_day` is how much one person or build can send in 24 hours. Without a limit, a build that sent the same installer every few minutes would fill the database in days, and then nobody could get anything signed. On Azure, it's `--gb-a-day`. An upload over the limit gets status 422 with `"code": "daily_limit"`, so a program can tell it from a file that can't be signed.
+
+**If nothing of that kind can be signed in the project yet,** because its key or policies aren't there, an upload gets status 422 with `"code": "not_set_up"`, and nothing is kept. `error` says who has to do what. Before 1.122, such a file was taken and ended with `intake_policy_invalid`. There's no setting for this.
 
 On Azure, `deploy.py` sets `checks_at_once` to 6. **Azure allows about 300 new containers an hour**, and each check needs one, so 6 is enough to reach that. To go faster, ask Microsoft to raise *container group creates per hour*, then add `--checks-at-once` with a higher number. When Azure says there are too many, files wait for up to an hour and then carry on.
 

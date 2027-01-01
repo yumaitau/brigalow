@@ -46,8 +46,8 @@ use uuid::Uuid;
 const CSS: &str = include_str!("../static/app.css");
 const ENTRA: &str = "Microsoft Entra ID";
 const NO_KEY: crate::intake::NoKey = crate::intake::NoKey {
-    heading: "Nothing can be signed right now",
-    why: "Your organisation has turned off a signing key.",
+    heading: std::borrow::Cow::Borrowed("Nothing can be signed right now"),
+    why: std::borrow::Cow::Borrowed("Your organisation has turned off a signing key."),
     then: crate::intake::WAIT,
 };
 const MACROS: Takes = Takes {
@@ -2228,6 +2228,7 @@ fn overview(viewer: &str) -> HomeTemplate {
         no_projects: false,
         setup_next: None,
         halt: None,
+        unready: vec![],
         ending_keys: 0,
         uploads: Some(Summary {
             all: viewer != "sam",
@@ -2241,11 +2242,28 @@ fn overview(viewer: &str) -> HomeTemplate {
         overdue: 0,
     }
 }
+/// Three projects that can't sign yet: one without anything, one without a policy, and an ID that isn't a project.
+fn unready() -> Vec<crate::manage::MissingIn> {
+    let one = |project, policies: &[&str], needs_key| crate::intake::Unready {
+        project: Uuid::from_u128(project),
+        policies: policies.iter().map(|p| p.to_string()).collect(),
+        needs_key,
+        nothing: needs_key,
+    };
+    let names = [
+        (Uuid::from_u128(31), "Finance".to_string()),
+        (Uuid::from_u128(32), "Payroll".to_string()),
+    ];
+    let all = [
+        one(31, &["finance-auto", "finance-review"], true),
+        one(32, &["payroll-review"], false),
+        one(33, &["lab-auto", "lab-review"], true),
+    ];
+    crate::manage::missing_in(&all, &names)
+}
 /// What people who look after keys see when a key that uploads need doesn't sign.
 fn halt(keys: &[(u128, crate::intake::Stops)]) -> Option<crate::intake::Halt> {
-    let waits = keys
-        .iter()
-        .all(|(_, why)| *why == crate::intake::Stops::Unknown);
+    let waits = keys.iter().all(|(_, why)| why.waits());
     let keys = keys.iter().map(|(id, why)| {
         let id = Uuid::from_u128(id << 96 | id);
         crate::intake::HaltedKey {
@@ -2789,7 +2807,7 @@ fn pages() -> Vec<(&'static str, String)> {
             let mut page = list("sam", Show::All, rows("sam"));
             page.takes.programs = true;
             page.no_key = Some(crate::intake::NoKey {
-                heading: "Programs can\u{2019}t be signed right now",
+                heading: "Programs can\u{2019}t be signed right now".into(),
                 then: crate::intake::WAIT_WITH_THOSE,
                 ..NO_KEY
             });
@@ -3855,8 +3873,8 @@ fn pages() -> Vec<(&'static str, String)> {
         ("scripts-waits", {
             let mut page = list("sam", Show::All, rows("sam"));
             page.no_key = Some(crate::intake::NoKey {
-                heading: "Files have to wait before they\u{2019}re signed",
-                why: "Brigalow can\u{2019}t tell whether a signing certificate was revoked.",
+                heading: "Files have to wait before they\u{2019}re signed".into(),
+                why: "Brigalow can\u{2019}t tell whether a signing certificate was revoked.".into(),
                 then: crate::intake::STILL_UPLOAD,
             });
             render(page.render())
@@ -3871,9 +3889,47 @@ fn pages() -> Vec<(&'static str, String)> {
             let said = crate::revocation::Said {
                 revoked: [keys[0].key.id].into(),
                 unknown: [keys[1].key.id].into(),
+                ..Default::default()
             };
             let mut page = keys_page(custodian("keys"), &keys, &said);
             page.halt = halt(&[(103, crate::intake::Stops::Revoked)]);
+            render(page.render())
+        }),
+        ("keys-off-where-kept", {
+            let keys = [
+                signing_key(103, KeyState::Active, Purpose::Intake),
+                signing_key(104, KeyState::Active, Purpose::Intake),
+            ];
+            let said = crate::revocation::Said {
+                kept_off: [keys[0].key.id].into(),
+                ..Default::default()
+            };
+            let mut page = keys_page(custodian("keys"), &keys, &said);
+            page.halt = halt(&[(103, crate::intake::Stops::KeptOff)]);
+            page.unready = unready();
+            render(page.render())
+        }),
+        ("key-off-where-kept", {
+            let mut page = key_page(&signing_key(103, KeyState::Active, Purpose::Intake), false);
+            page.kept_off = true;
+            render(page.render())
+        }),
+        ("policies-missing-in-projects", {
+            let mut page = policies_template(false, "uploads");
+            page.missing_in = unready();
+            render(page.render())
+        }),
+        (
+            "overview-unready",
+            render(HomeTemplate { unready: unready(), ..overview("priya") }.render()),
+        ),
+        ("scripts-not-yet", {
+            let mut page = list("sam", Show::All, rows("sam"));
+            page.no_key = Some(crate::intake::NoKey {
+                heading: "Files can\u{2019}t be signed here yet".into(),
+                why: "A key custodian has to add the project\u{2019}s signing key, and then an administrator has to make its policies.".into(),
+                then: crate::intake::NOT_TAKEN,
+            });
             render(page.render())
         }),
         ("keys-waiting", {
@@ -6527,6 +6583,43 @@ fn a_key_that_stops_signing_is_the_first_thing_on_the_overview() {
     assert!(policies.contains("halt-heading"));
     let why = "data-tone=\"bad\">Disabled</span><small>Certificate revoked</small>";
     assert_eq!(policies.matches(why).count(), 2);
+}
+/// AT-TEAM-20: a key that's off where it's kept is never shown as working, and nobody is told that Brigalow turned it off.
+#[test]
+fn a_key_that_is_off_where_its_kept_is_shown_as_off() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let keys = page("keys-off-where-kept");
+    let label = "data-tone=\"bad\">Off where it\u{2019}s kept</span>";
+    assert_eq!(keys.matches(label).count(), 1);
+    assert!(keys.contains("data-tone=\"warn\" aria-labelledby=\"halt-heading\""));
+    assert!(keys.contains("No other key is used instead."));
+    assert!(!keys.contains("Nobody can download what it signed"));
+    let key = page("key-off-where-kept");
+    assert!(key.contains("This key is off where it\u{2019}s kept"));
+    assert!(!page("key-detail").contains("kept-off-heading"));
+}
+/// AT-POL-08: with several projects, each missing policy is under its own project, and a wrong name is put right where it's written.
+#[test]
+fn a_missing_policy_is_listed_under_its_project() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let policies = page("policies-missing-in-projects");
+    for text in [
+        "3 projects aren\u{2019}t ready for files yet",
+        "<strong>Finance:</strong> <code>finance-auto</code> and <code>finance-review</code>. A key custodian has to",
+        "<strong>Payroll:</strong> <code>payroll-review</code></li>",
+        "No project has the ID <code>00000000-0000-0000-0000-000000000021</code>",
+        "<code>--projects</code> file for any other",
+        "block in <code>config.toml</code>",
+    ] {
+        assert!(policies.contains(text), "{text}");
+    }
+    assert!(
+        !policies.contains("lab-auto")
+            && !policies.contains("can\u{2019}t be signed until this is fixed")
+    );
+    let home = page("overview-unready");
+    assert!(home.contains("unready-heading") && home.contains("<code>payroll-review</code>."));
+    assert!(!page("overview-administrator").contains("unready-heading"));
 }
 /// AT-KEY-09: "Ready to activate" is only for a key that somebody can activate.
 #[test]

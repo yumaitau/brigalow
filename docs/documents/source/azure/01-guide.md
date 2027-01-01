@@ -716,6 +716,7 @@ Brigalow runs as **one copy**. It doesn't support two.
 | The container stops | The site is down until Azure restarts it | Keep working |
 | The database stops | The site is down | Keep working |
 | The vault can't be reached | No new signatures. If Brigalow restarts in that time, it doesn't start until the vault is back. Azure keeps trying, and can take a few minutes to notice | Keep working |
+| One project's key is turned off in the vault, and another's works | That project's files wait for up to a day. The others go on as usual, also after a restart | Keep working |
 | Entra ID is down | Nobody new can sign in | Keep working |
 
 Computers never contact Brigalow to check a signature, so an outage stops new signatures and nothing else.
@@ -780,7 +781,7 @@ A new installation has one project that people can upload to. This adds others, 
    |---|---|
    | `name` | A short name for you and the tool: small letters, numbers and dashes, 40 at most. The key is called `script-signing-` and this name. You can change it later, and the key keeps its name |
    | `project` | The project's ID, from its page |
-   | `auto_policy`, `review_policy` | The names that its two policies will have. Put the project's name in them. They may be the same as in another project, but then **Policies** can't tell you which project is missing one |
+   | `auto_policy`, `review_policy` | The names that its two policies will have. Put the project's name in them, so that nobody mixes them up. They may be the same as in another project |
    | `without_review` | What's signed with no person reading it: `nothing`, `plain` or `reports`. You always have to say which |
    | `macros`, `programs` | `true` to accept Office files with macros, or programs and installers. Without them, this project doesn't, whatever the first one does |
    | `macro_policy`, `program_policy` | Another review policy, only for those files. Leave them out to use `review_policy` |
@@ -807,7 +808,7 @@ A new installation has one project that people can upload to. This adds others, 
 6. An administrator makes each project's policies on **Policies**, with its key and exactly the names in the file.
 7. Give people their roles in each project (*Administrator Guide*, guide 15). Groups can go in with `--teams` in step 3.
 
-**Between steps 3 and 6,** files for a new project can't be signed. People there get no warning: their **Scripts** page looks ready, and what they send ends as **Couldn't finish**. So ask them to wait until you say it's ready. Meanwhile **Policies** says **Uploads can't be signed until this is fixed**, with the names of the policies it's waiting for. That page tells you to correct a wrong name in `--policies`. For a project in this file, it's the file that has to be corrected. Other projects go on as before.
+**Between steps 3 and 6,** Brigalow doesn't take files for a new project, because they couldn't be signed. People there read that on their **Scripts** page, and who has to do what first. **Policies** lists each project that isn't ready, with the policies it's waiting for. If one of those names is wrong, correct it in `projects.json`. For the first project, it's `--policies`. Other projects go on as before.
 
 **Check it worked.** Somebody in each team uploads a harmless script and downloads the signed copy. Nobody in another team sees it.
 
@@ -818,12 +819,12 @@ A new installation has one project that people can upload to. This adds others, 
 **When a team's certificate ends,** replace its key with SOP 8 and `--for-project <name>`.
 
 ::: warning
-**Never turn a team's key off in the vault while it's connected.** Brigalow can't start with a key that's off, and then the site is away for every team. Disable it on **Keys** instead, or take the project out first.
+**To stop a team's key, disable it on Keys, and not in the vault.** If it's off in the vault, that team's files wait for up to a day and then fail. Brigalow still starts, as long as another project's key works, and the other teams go on signing. **With only one project, it doesn't start.** The *Administrator Guide*, guide 14, says who sees what. We've tried this against a stand-in for the vault, and not in Azure.
 :::
 
 **What the tool refuses, before it changes anything:** two entries with the same project or name, the first project's ID, something that isn't an ID, one policy for two things that can't share it, a field it doesn't know, more than 30 projects, and a key's name that the vault has and your private folder doesn't know. That last one usually means that the folder is an older copy.
 
-**What it can't know** is whether the project and the policies exist. If the ID of a project is wrong, the site starts all the same, and nothing in its log says so. The team finds no way to upload. **Policies** goes on asking for policies that you've already made, and **Users** may show that ID in place of a name. Compare it with the one on the project's page. Correcting it counts as taking a project out, so add `--project-gone` with its name for that one run. The corrected project gets a new key, with a number after its name.
+**What it can't know** is whether the project and the policies exist. If the ID of a project is wrong, the site starts all the same, and nothing in its log says so. The team finds no way to upload. **Policies** says that no project has that ID, and **Users** may show it in place of a name. Compare it with the one on the project's page. Correcting it counts as taking a project out, so add `--project-gone` with its name for that one run. The corrected project gets a new key, with a number after its name.
 
 **A team's build pipelines** go in `pipelines.json` under `projects` (*Administrator Guide*, guide 12).
 
@@ -885,7 +886,9 @@ More problems that come up during an install:
 |---|---|
 | The tool says that **The last run had these in the --projects file** | An entry is missing from `projects.json`. Put it back. If you meant it, see section 12 |
 | The tool says that the vault has a key that `state.json` **doesn't know** | Your private folder is probably an older copy. Get the newest one. If there's none, give the project another name in `projects.json`, and it gets a new key |
-| A new project's files end as **Couldn't finish** | Its key or its policies aren't there yet, or its ID in `projects.json` is wrong. **Policies** says what's missing (section 12) |
+| A new project's **Scripts** page says that files **can't be signed here yet** | Its key or its policies aren't there yet. **Policies** says what's missing (section 12) |
+| Nobody in a new project can upload, and **Policies** says that **no project has the ID** | Its ID in `projects.json` is wrong. Section 12 says how to correct it |
+| **Keys** says that a key is **Off where it's kept** | Somebody turned it off in the vault, or deleted it there. Turn it on again, and Brigalow signs what waits (*Administrator Guide*, guide 14) |
 | `AuthorizationFailed` in section 5 | You need **Owner**, because the template assigns roles |
 | `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
 | Your organisation's name is wrong on every page | In a working session (section 12), run `deploy --stage rename --organisation "The right name"`. It takes about a minute, nothing stops, and the audit log keeps both names. The name on the certificate is separate |

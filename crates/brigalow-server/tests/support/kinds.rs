@@ -91,6 +91,32 @@ impl Site {
         assert_eq!(sent.0, 303, "{}", sent.2);
         id_from(&sent.1)
     }
+    /// A credential for a build, under this policy.
+    async fn token(&self, policy: &str) -> String {
+        let (org, project) = (self.f.orgs[0], self.f.objects[0][0]);
+        let tenant = self.f.store.whole(org, brigalow_store::Why::Tests);
+        let policy = tenant.policy_named(project, policy).await.unwrap();
+        let new =
+            json!({"project":project,"policy":policy.unwrap().id,"expires_at":auth::now() + 600});
+        let made = json_as(&self.f, &format!("/v1/orgs/{org}/tokens"), &self.admin, new).await;
+        let made: Value = serde_json::from_str(&made.2).unwrap();
+        made["token"].as_str().unwrap().into()
+    }
+    async fn build_sends(&self, token: &str, name: &str, body: Vec<u8>) -> (u16, Value) {
+        let (org, project) = (self.f.orgs[0], self.f.objects[0][0]);
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/v1/orgs/{org}/projects/{project}/scripts?name={name}&origin=Build"
+            ))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body))
+            .unwrap();
+        let answer = self.f.router.clone().oneshot(request).await.unwrap();
+        let status = answer.status().as_u16();
+        let body = answer.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
     async fn status(&self, id: Uuid) -> Value {
         settle(&self.f, &self.jo, id).await["status"].clone()
     }
@@ -262,6 +288,7 @@ async fn at_pol_07_a_wrong_policy_for_programs_stops_only_programs() {
     let policies = format!("/v1/orgs/{org}/projects/{project}/policies");
     let made = json_as(&s.f, &policies, &s.admin, new).await;
     assert_eq!(made.0, 201, "{}", made.2);
+    let token = s.token("kind-review").await;
     for (n, name) in ["kind-typo", "kind-nobody", "kind-test"]
         .into_iter()
         .enumerate()
@@ -275,10 +302,21 @@ async fn at_pol_07_a_wrong_policy_for_programs_stops_only_programs() {
             n > 0,
             "{name}"
         );
-        let exe = s.sends("Tool.exe", &program(n as u8)).await;
-        let settled = settle(&s.f, &s.author, exe).await;
-        assert_eq!(settled["status"], "failed", "{name}");
-        assert_eq!(settled["failure"], "intake_policy_invalid");
+        // It would only fail after it's been checked, so it isn't taken, from a person or from a build.
+        let exe = program(n as u8);
+        let sent = upload_from(&s.f, &s.author, FROM, &[("Tool.exe", &exe)]).await;
+        assert_eq!(sent.0, 422, "{name}");
+        let why = "Programs for this project can\u{2019}t be signed yet. An administrator still has to make one of the project\u{2019}s policies.";
+        assert!(sent.2.contains(why), "{}", sent.2);
+        let (status, answer) = s.build_sends(&token, "Tool.exe", exe).await;
+        assert_eq!(status, 422);
+        assert_eq!(
+            (
+                &answer["code"],
+                answer["error"].as_str().unwrap().starts_with(why)
+            ),
+            (&json!("not_set_up"), true)
+        );
         let script = s.sends("Change.ps1", format!("RISKY {n}").as_bytes()).await;
         assert_eq!(s.status(script).await, "awaiting_approval");
         assert_eq!(s.approves(&s.jo, script).await, "signed");
@@ -376,18 +414,8 @@ async fn at_pol_07_a_build_cant_choose_an_easier_rule() {
             ("Read.ps1", b"Get-Date".to_vec(), "signed"),
             ("Tool.exe", program(n as u8), "awaiting_approval"),
         ] {
-            let request = Request::builder()
-                .method("POST")
-                .uri(format!(
-                    "/v1/orgs/{org}/projects/{project}/scripts?name={name}&origin=Build"
-                ))
-                .header("authorization", format!("Bearer {token}"))
-                .body(Body::from(body))
-                .unwrap();
-            let answer = s.f.router.clone().oneshot(request).await.unwrap();
-            assert_eq!(answer.status(), 202);
-            let body = answer.into_body().collect().await.unwrap().to_bytes();
-            let sent: Value = serde_json::from_slice(&body).unwrap();
+            let (answer, sent) = s.build_sends(token, name, body).await;
+            assert_eq!(answer, 202);
             let id = sent["id"].as_str().unwrap().parse().unwrap();
             assert_eq!(s.status(id).await, status, "{name}");
             if status != "signed" {

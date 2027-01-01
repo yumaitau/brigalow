@@ -36,6 +36,7 @@ use brigalow_store::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
@@ -101,6 +102,17 @@ impl Binding {
             programs: self.programs,
             without_review: self.without_review,
         }
+    }
+    /// The ones that files of this kind can need, or all of them.
+    fn needs(&self, kind: Option<Kind>) -> impl Iterator<Item = (&str, Uses)> {
+        let wanted = move |(name, uses): &(&str, Uses)| match uses.automatic {
+            true => {
+                self.without_review != WithoutReview::Nothing
+                    && kind.is_none_or(|k| k == Kind::Script)
+            }
+            false => kind.is_none_or(|k| self.reviewed_under(k) == *name),
+        };
+        self.uses().into_iter().filter(wanted)
     }
     /// The policies that new uploads use, each of them once, and what for.
     fn uses(&self) -> Vec<(&str, Uses)> {
@@ -503,6 +515,14 @@ pub(crate) enum Stops {
     Ended,
     /// Nobody can say whether its certificate was revoked. Files wait, and nothing is lost.
     Unknown,
+    /// Somebody turned the key off where it's kept, such as in Azure. Files wait here too.
+    KeptOff,
+}
+impl Stops {
+    /// Whether files only wait until it's put right.
+    pub(crate) fn waits(self) -> bool {
+        matches!(self, Self::Unknown | Self::KeptOff)
+    }
 }
 /// A policy whose key doesn't sign.
 #[derive(Debug, Clone)]
@@ -513,10 +533,10 @@ pub(crate) struct Silent {
     pub why: Stops,
 }
 /// A warning for people before they upload.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct NoKey {
-    pub heading: &'static str,
-    pub why: &'static str,
+    pub heading: Cow<'static, str>,
+    pub why: Cow<'static, str>,
     /// What to do about it.
     pub then: &'static str,
 }
@@ -542,17 +562,7 @@ fn needed<'a>(
     let (mut used, mut found, mut stops) = (0, vec![], vec![]);
     let here = |b: &&Binding| b.org == org && project.is_none_or(|p| b.project == p);
     for b in bindings.iter().filter(here) {
-        for (name, uses) in b.uses() {
-            let wanted = match uses.automatic {
-                true => {
-                    b.without_review != WithoutReview::Nothing
-                        && kind.is_none_or(|k| k == Kind::Script)
-                }
-                false => kind.is_none_or(|k| b.reviewed_under(k) == name),
-            };
-            if !wanted {
-                continue;
-            }
+        for (name, uses) in b.needs(kind) {
             used += 1;
             let of = |s: &&Silent| s.project == b.project && s.policy == name;
             if let Some(silent) = stopped.iter().find(of) {
@@ -580,7 +590,7 @@ fn needed<'a>(
 }
 /// What that means for everybody, and whether files only wait.
 fn heading(Needed { used, found, only }: &Needed) -> Option<(&'static str, bool)> {
-    let waiting = found.iter().filter(|s| s.why == Stops::Unknown).count();
+    let waiting = found.iter().filter(|s| s.why.waits()).count();
     let dead = found.len() - waiting;
     Some(match (dead, waiting) {
         (0, 0) => return None,
@@ -613,6 +623,9 @@ fn no_key_notice(
     let any = |which: &[Stops]| needed.found.iter().any(|s| which.contains(&s.why));
     // Whoever turned it off, and why, is for the people who look after keys.
     let why = match (any(&[Stops::Off, Stops::Revoked]), any(&[Stops::Ended])) {
+        _ if waits && any(&[Stops::KeptOff]) => {
+            "The signing key has been turned off where your organisation keeps it."
+        }
         _ if waits => "Brigalow can\u{2019}t tell whether a signing certificate was revoked.",
         (_, false) => "Your organisation has turned off a signing key.",
         (false, _) => "A signing certificate has expired.",
@@ -621,8 +634,8 @@ fn no_key_notice(
         }
     };
     Some(NoKey {
-        heading,
-        why,
+        heading: heading.into(),
+        why: why.into(),
         then: match needed.only {
             _ if waits => STILL_UPLOAD,
             Some(_) => WAIT_WITH_THOSE,
@@ -687,9 +700,10 @@ async fn stopped(state: &AppState, org: Uuid) -> Result<Vec<Silent>> {
     let said = crate::revocation::said(state, &tenant, org, &active).await?;
     let why = |key: &Uuid| {
         let of = |set: &std::collections::HashSet<Uuid>| set.contains(key);
-        match (of(&said.revoked), of(&said.unknown)) {
-            (true, _) => Stops::Revoked,
-            (_, true) => Stops::Unknown,
+        match (of(&said.revoked), of(&said.kept_off), of(&said.unknown)) {
+            (true, ..) => Stops::Revoked,
+            (_, true, _) => Stops::KeptOff,
+            (.., true) => Stops::Unknown,
             _ => Stops::Ended,
         }
     };
@@ -722,6 +736,156 @@ async fn stopped(state: &AppState, org: Uuid) -> Result<Vec<Silent>> {
     });
     Ok(all.collect())
 }
+/// Whether uploads can use this policy for that.
+pub(crate) fn fits(policy: &Policy, uses: Uses) -> bool {
+    policy.purpose == Purpose::Intake && (!uses.by_a_person() || policy.approval.is_some())
+}
+/// A project that people can upload to, and that can't sign everything yet because nobody has made what the settings name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unready {
+    pub project: Uuid,
+    /// The policies that aren't there, or that uploads can't use.
+    pub policies: Vec<String>,
+    /// It has no key yet either, and a policy needs one.
+    pub needs_key: bool,
+    /// Nothing at all can be signed there, or nothing of the kind that was asked about.
+    pub nothing: bool,
+}
+impl Unready {
+    /// Who has to do what, for the start of a sentence.
+    pub(crate) fn who(&self) -> &'static str {
+        match (self.needs_key, self.policies.len()) {
+            (true, _) => "A key custodian has to add the project\u{2019}s signing key, and then an administrator has to make its policies.",
+            (false, 1) => "An administrator still has to make one of the project\u{2019}s policies.",
+            (false, _) => "An administrator still has to make the project\u{2019}s policies.",
+        }
+    }
+}
+fn unready(
+    bindings: &[Binding],
+    (project, kind): (Option<Uuid>, Option<Kind>),
+    policies: &[Policy],
+    with_a_key: &[Uuid],
+) -> Vec<Unready> {
+    let here = |b: &&Binding| project.is_none_or(|p| b.project == p);
+    let look = |b: &Binding| {
+        let needs: Vec<_> = b.needs(kind).collect();
+        let there = |name: &str, uses: Uses| {
+            let named = |p: &&Policy| p.project == b.project && p.name == name;
+            policies.iter().filter(named).any(|p| fits(p, uses))
+        };
+        let missing = needs.iter().filter(|(name, uses)| !there(name, *uses));
+        let missing: Vec<String> = missing.map(|(name, _)| (*name).to_string()).collect();
+        (!missing.is_empty()).then(|| Unready {
+            project: b.project,
+            nothing: missing.len() == needs.len(),
+            policies: missing,
+            needs_key: !with_a_key.contains(&b.project),
+        })
+    };
+    bindings.iter().filter(here).filter_map(look).collect()
+}
+/// The projects with a key that uploads could use.
+async fn with_a_key(tenant: &brigalow_store::Whole) -> Result<Vec<Uuid>> {
+    let active = tenant.active_keys().await?.into_iter();
+    let active = active.filter(|k| k.key.purpose == Purpose::Intake);
+    Ok(active.map(|k| k.project).collect())
+}
+/// Which of these projects can't sign everything yet.
+pub(crate) async fn not_ready(
+    state: &AppState,
+    org: Uuid,
+    theirs: impl Fn(Uuid) -> bool,
+) -> Result<Vec<Unready>> {
+    let bindings = state.intake.iter().flat_map(|s| s.bindings());
+    let bindings: Vec<Binding> = bindings
+        .filter(|b| b.org == org && theirs(b.project))
+        .cloned()
+        .collect();
+    let tenant = state.store.whole(org, Why::Keys);
+    let found = unready(&bindings, (None, None), &tenant.policies().await?, &[]);
+    if found.is_empty() {
+        return Ok(found);
+    }
+    let keys = with_a_key(&tenant).await?;
+    let known = |u: Unready| Unready {
+        needs_key: !keys.contains(&u.project),
+        ..u
+    };
+    Ok(found.into_iter().map(known).collect())
+}
+/// Why a file of this kind can't be taken for a project yet. It would be checked and maybe approved, and then end with nothing to show
+/// for it. So whoever sends it hears now, and keeps the file. A build sends it again the next time it runs.
+async fn too_early(
+    state: &AppState,
+    org: Uuid,
+    project: Uuid,
+    kind: Kind,
+) -> Result<Option<String>> {
+    let Some(binding) = state.intake.as_ref().and_then(|s| s.binding(org, project)) else {
+        return Ok(None);
+    };
+    let tenant = state.store.whole(org, Why::Keys);
+    let mut policies = vec![];
+    for (name, _) in binding.needs(Some(kind)) {
+        policies.extend(tenant.policy_named(project, name).await?);
+    }
+    let one = std::slice::from_ref(binding);
+    let found = unready(one, (None, Some(kind)), &policies, &[]).pop();
+    let Some(mut found) = found.filter(|u| u.nothing) else {
+        return Ok(None);
+    };
+    found.needs_key = !with_a_key(&tenant).await?.contains(&project);
+    // The other kinds may well be signed already, if this one has a policy of its own.
+    let which = match kind {
+        Kind::Macros if binding.macro_policy.is_some() => "Office macros",
+        Kind::Program if binding.program_policy.is_some() => "Programs",
+        _ => "Files",
+    };
+    Ok(Some(format!(
+        "{which} for this project can\u{2019}t be signed yet. {} Send it again after that.",
+        found.who()
+    )))
+}
+/// When uploads are refused until a project is set up.
+pub(crate) const NOT_TAKEN: &str = "Brigalow doesn\u{2019}t take them until that\u{2019}s done. Ask your administrator when it will be ready.";
+/// What people read before they upload, if their project isn't ready. `names` has each project's name.
+fn not_yet(of: usize, unready: &[Unready], names: &[(Uuid, String)]) -> Option<NoKey> {
+    let first = unready.first()?;
+    let nothing = unready.iter().all(|u| u.nothing);
+    let heading = match nothing {
+        true if unready.len() == of => "Files can\u{2019}t be signed here yet".into(),
+        true => {
+            let which = unready.iter().map(|u| u.project);
+            let which = crate::teams::named(names, which);
+            format!("Files for {which} can\u{2019}t be signed yet").into()
+        }
+        false => "Some files can\u{2019}t be signed yet".into(),
+    };
+    let why = match unready {
+        [one] => one.who(),
+        _ if unready.iter().any(|u| u.needs_key) => {
+            "Key custodians and administrators still have to set up signing for these projects."
+        }
+        _ => "An administrator still has to make the policies of these projects.",
+    };
+    let why: Cow<'static, str> = match (of, unready) {
+        // With several projects to choose from, they have to know which one it's about.
+        (2.., [_]) if !nothing => {
+            let name = crate::teams::named(names, [first.project]);
+            format!("This is about {name}. {why}").into()
+        }
+        _ => why.into(),
+    };
+    Some(NoKey {
+        heading,
+        why,
+        then: match nothing {
+            true => NOT_TAKEN,
+            false => WAIT,
+        },
+    })
+}
 /// What to tell people before they upload, if a key that uploads need can't sign.
 pub(crate) async fn no_key(
     state: &AppState,
@@ -753,14 +917,34 @@ async fn no_key_for(
     }
     if crate::manage::setup(state, org).await?.is_some() {
         return Ok(Some(NoKey {
-            heading: "Signing isn\u{2019}t set up yet",
-            why: "Brigalow has no working key or signing policies, so nothing can be signed.",
+            heading: "Signing isn\u{2019}t set up yet".into(),
+            why: "Brigalow has no working key or signing policies, so nothing can be signed."
+                .into(),
             then: WAIT,
         }));
     }
     let stopped = stopped(state, org).await?;
     let of = (project, kind);
-    Ok(no_key_notice(&bindings, org, of, &stopped))
+    let stopped = no_key_notice(&bindings, org, of, &stopped);
+    let tenant = state.store.whole(org, Why::Keys);
+    let mut missing = unready(&bindings, of, &tenant.policies().await?, &[]);
+    if missing.is_empty() {
+        return Ok(stopped);
+    }
+    let keys = with_a_key(&tenant).await?;
+    missing
+        .iter_mut()
+        .for_each(|u| u.needs_key = !keys.contains(&u.project));
+    let names = tenant.projects().await?;
+    let yet = not_yet(bindings.len(), &missing, &names);
+    Ok(match (stopped, yet) {
+        // A key that's off is the bigger news, and they need to know both.
+        (Some(one), Some(other)) => Some(NoKey {
+            why: format!("{} {}. {}", one.why, other.heading, other.why).into(),
+            ..one
+        }),
+        (one, other) => one.or(other),
+    })
 }
 /// The same for people who look after keys and policies, with which key it is and why.
 pub(crate) async fn halt(state: &AppState, p: &Principal) -> Result<Option<Halt>> {
@@ -1016,6 +1200,8 @@ pub(crate) enum Refused {
     Spent(u32),
     /// The last version of it in this folder is still being checked or reviewed.
     Undecided,
+    /// Nobody has set up signing for the project yet. Nothing is wrong with the file.
+    TooEarly(String),
     /// It isn't their fault, and trying again might work.
     Broken,
 }
@@ -1027,7 +1213,7 @@ impl From<String> for Refused {
 impl Refused {
     fn message(self) -> String {
         match self {
-            Self::Because(why) => why,
+            Self::Because(why) | Self::TooEarly(why) => why,
             Self::Full => "You have 50 files waiting. Try again when some have finished.".into(),
             Self::Spent(gb) => spent(gb),
             Self::Broken | Self::Undecided => "The upload could not be saved. Try again.".into(),
@@ -1054,6 +1240,10 @@ pub(crate) async fn accept(
 ) -> std::result::Result<Accepted, Refused> {
     if let Some(reason) = refusal(name, takes_in(state, p.org_id, project)) {
         return Err(reason.into());
+    }
+    let early = too_early(state, p.org_id, project, intake::kind(name)).await;
+    if let Some(why) = early.map_err(|_| Refused::Broken)? {
+        return Err(Refused::TooEarly(why));
     }
     let service = state.intake.as_ref();
     let gb_a_day = service.map_or(intake::GB_A_DAY, |s| s.gb_a_day);
@@ -3838,9 +4028,15 @@ async fn upload_api(
             Err(refused) => {
                 // A pipeline has to tell "not this file" from "not yet". It goes on asking after "too many requests", and a
                 // day is too long for that, so the daily limit isn't one of those. It has a code of its own instead.
-                let code = matches!(refused, Refused::Spent(_)).then_some("daily_limit");
+                let code = match refused {
+                    Refused::Spent(_) => Some("daily_limit"),
+                    Refused::TooEarly(_) => Some("not_set_up"),
+                    _ => None,
+                };
                 let status = match refused {
-                    Refused::Because(_) | Refused::Spent(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                    Refused::Because(_) | Refused::Spent(_) | Refused::TooEarly(_) => {
+                        StatusCode::UNPROCESSABLE_ENTITY
+                    }
                     Refused::Full => StatusCode::TOO_MANY_REQUESTS,
                     Refused::Broken | Refused::Undecided => StatusCode::SERVICE_UNAVAILABLE,
                 };
@@ -4275,17 +4471,18 @@ mod tests {
                 policies.collect::<Vec<_>>()
             };
             let of = |why| no_key_notice(bindings, org, (project, None), &without(why));
-            let (off, ended) = (of(Stops::Off), of(Stops::Ended));
-            assert_eq!(off.map(|n| n.heading), ended.map(|n| n.heading));
+            let said = |n: Option<NoKey>| n.map(|n| (n.heading, n.why)).unzip();
+            let (off, why) = said(of(Stops::Off));
+            let (ended, expired) = said(of(Stops::Ended));
+            assert_eq!(off, ended);
             // Authors hear the same thing, whoever turned the key off.
-            let revoked = of(Stops::Revoked);
-            assert_eq!(off.map(|n| n.why), revoked.map(|n| n.why));
-            assert!(off.is_none_or(|n| n.why.contains("turned off")));
-            assert!(ended.is_none_or(|n| n.why == "A signing certificate has expired."));
-            off.map(|n| n.heading)
+            assert_eq!(why, said(of(Stops::Revoked)).1);
+            assert!(why.is_none_or(|why| why.contains("turned off")));
+            assert!(expired.is_none_or(|why| why == "A signing certificate has expired."));
+            off
         };
-        let nothing = Some("Nothing can be signed right now");
-        let some = Some("Some files can\u{2019}t be signed right now");
+        let nothing = Some(Cow::from("Nothing can be signed right now"));
+        let some = Some(Cow::from("Some files can\u{2019}t be signed right now"));
 
         // Empty bindings or another organisation never warn.
         assert_eq!(no_key_heading(&[], org, None, &[]), None);
@@ -4424,6 +4621,124 @@ mod tests {
         let some = no_key_notice(&own, org, (None, None), &off).unwrap();
         assert_eq!(some.heading, "Some files can\u{2019}t be signed right now");
         assert!(no_key_notice(&own, org, (None, Some(Kind::Program)), &off).is_none());
+    }
+    /// A key that's off where it's kept only holds files up, and nobody reads that it was Brigalow's or the authority's doing.
+    #[test]
+    fn a_key_that_is_off_where_its_kept_says_so() {
+        let one = two_projects(None).remove(0);
+        let off = |policy: &str, why| Silent {
+            project: one.project,
+            policy: policy.into(),
+            key: Uuid::from_u128(70),
+            why,
+        };
+        let both = ["auto", "review"].map(|p| off(p, Stops::KeptOff));
+        let bindings = std::slice::from_ref(&one);
+        let said = no_key_notice(bindings, one.org, (None, None), &both).unwrap();
+        assert_eq!(
+            said.heading,
+            "Files have to wait before they\u{2019}re signed"
+        );
+        assert!(said
+            .why
+            .contains("turned off where your organisation keeps it"));
+        assert_eq!(said.then, STILL_UPLOAD);
+        let halt = halt_notice(bindings, one.org, &both, &[]).unwrap();
+        assert!(halt.waits && halt.has(Stops::KeptOff) && halt.keys.len() == 1);
+        // One that's off for good is the bigger news.
+        let mixed = [off("auto", Stops::KeptOff), off("review", Stops::Off)];
+        assert!(!halt_notice(bindings, one.org, &mixed, &[]).unwrap().waits);
+    }
+    fn two_projects(program_policy: Option<&str>) -> Vec<Binding> {
+        let one = |project| Binding {
+            org: Uuid::from_u128(1),
+            project: Uuid::from_u128(project),
+            auto_policy: "auto".into(),
+            review_policy: "review".into(),
+            macro_policy: None,
+            program_policy: program_policy.map(Into::into),
+            macros: true,
+            programs: true,
+            without_review: WithoutReview::Plain,
+        };
+        vec![one(2), one(3)]
+    }
+    /// AT-TEAM-19: what's missing is counted for each project and each kind of file, and said to whoever can only wait.
+    #[test]
+    fn a_project_without_its_key_or_policies_isnt_ready() {
+        let [pay, fin] = [2, 3].map(Uuid::from_u128);
+        let policy = |project: Uuid, name: &str, approved: bool| Policy {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            project,
+            key: Uuid::from_u128(70),
+            purpose: Purpose::Intake,
+            claims: Default::default(),
+            algorithms: vec![],
+            timestamp: brigalow_core::policy::Timestamp::Disabled,
+            approval: approved.then(|| brigalow_core::approvals::Rule {
+                approvers: vec!["role:approver".into()],
+                required: 1,
+                ttl_seconds: 600,
+            }),
+            gates: vec![],
+            attestation: false,
+            attestation_key: None,
+            digest: Default::default(),
+        };
+        let both = two_projects(None);
+        let names = [(pay, "Payroll".to_string()), (fin, "Finance".to_string())];
+        let mut made = vec![policy(pay, "auto", false), policy(pay, "review", true)];
+        let found = unready(&both, (None, None), &made, &[pay]);
+        assert_eq!(
+            found,
+            [Unready {
+                project: fin,
+                policies: vec!["auto".into(), "review".into()],
+                needs_key: true,
+                nothing: true,
+            }]
+        );
+        // Somebody who can send to both reads which one it is. In the project itself, "here" is enough, and the other hears nothing.
+        let said = not_yet(2, &found, &names).unwrap();
+        assert_eq!(said.heading, "Files for Finance can\u{2019}t be signed yet");
+        assert!(said
+            .why
+            .starts_with("A key custodian has to add the project\u{2019}s signing key"));
+        assert!(said.then.contains("doesn\u{2019}t take them until"));
+        let here = not_yet(1, &unready(&both, (Some(fin), None), &made, &[pay]), &names);
+        assert_eq!(
+            here.unwrap().heading,
+            "Files can\u{2019}t be signed here yet"
+        );
+        assert!(unready(&both, (Some(pay), None), &made, &[pay]).is_empty());
+
+        // One without approvers doesn't count, and one that's there makes it "some".
+        made.extend([policy(fin, "auto", false), policy(fin, "review", false)]);
+        let found = unready(&both, (None, None), &made, &[pay, fin]);
+        assert_eq!(found[0].policies, ["review"]);
+        assert!(!found[0].nothing && !found[0].needs_key);
+        let said = not_yet(2, &found, &names).unwrap();
+        assert_eq!(said.heading, "Some files can\u{2019}t be signed yet");
+        let why = "This is about Finance. An administrator still has to make one of the project\u{2019}s policies.";
+        assert_eq!(said.why, why);
+        assert!(!said.why.contains("Payroll"));
+        made.push(policy(fin, "review", true));
+        assert!(unready(&both, (None, None), &made, &[pay, fin]).is_empty());
+        assert!(not_yet(2, &[], &names).is_none());
+
+        // With a policy of their own, only programs wait for it.
+        let own = two_projects(Some("programs"));
+        let program = unready(&own, (Some(pay), Some(Kind::Program)), &made, &[pay]);
+        assert!(program[0].nothing && program[0].policies == ["programs"]);
+        assert!(unready(&own, (Some(pay), Some(Kind::Script)), &made, &[pay]).is_empty());
+        let all = unready(&own, (Some(pay), None), &made, &[pay]);
+        assert!(!all[0].nothing);
+        // If a person approves everything, nobody needs the other policy.
+        let mut careful = two_projects(None);
+        careful[0].without_review = WithoutReview::Nothing;
+        let only = [policy(pay, "review", true)];
+        assert!(unready(&careful, (Some(pay), None), &only, &[pay]).is_empty());
     }
     #[test]
     fn at_pol_07_each_kind_of_file_has_the_policy_it_was_given() {

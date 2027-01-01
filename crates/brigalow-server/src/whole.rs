@@ -20,7 +20,7 @@ const USES: &[(&str, &str, usize)] = &[
     ("intake.rs", "Checking", 4),
     ("intake.rs", "Collected", 1),
     ("intake.rs", "History", 2),
-    ("intake.rs", "Keys", 1),
+    ("intake.rs", "Keys", 4),
     ("intake.rs", "SameBytes", 3),
     ("intake.rs", "WhoIsAsking", 2),
     ("keys.rs", "Keys", 1),

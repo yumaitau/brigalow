@@ -1806,7 +1806,7 @@ You're the new administrator, and nobody's left to ask. In about an hour, this t
 **If signing has stopped,** look in this order. Each step takes a minute:
 
 1. **Scripts.** If it says **Nothing can be signed right now**, it says why: a key that's off, or a certificate that's ended (SOP 8, or SOP 9 if someone turned it off on purpose).
-2. **Policies.** If it says **Uploads can't be signed until this is fixed**, it names the policy that's missing.
+2. **Policies.** If it says **Uploads can't be signed until this is fixed**, it names the policy that's missing. With several projects, it lists them under each project that isn't ready.
 3. The page of a file that failed. **Why** says which part didn't answer: the timestamp service, the sandbox or the signing service.
 4. `/healthz`. If it says `unavailable`, the database or the vault isn't answering. *When something goes wrong*, in the next guide, has the causes.
 
@@ -1971,6 +1971,8 @@ For the help desk. You need the computer, or someone at it, and the script's pat
 | One signed file can't be downloaded, and it says **Now blocked** | A threat list has named it, a daily check found something harmful, or someone stopped it. Its page says which | SOP 17 |
 | No signed files can be downloaded, and their pages say downloads **have stopped** | The key that signed them has been disabled | SOP 9 |
 | **Scripts** or **Folders** says **Nothing can be signed right now** (or **Some files can't be signed right now**) | A signing key uploads use has been turned off, or its certificate has expired. The page says which. An active key can't be given a new certificate | Replace the key (SOP 8 from step 3) |
+| **Scripts** or **Folders** says that files **can't be signed here yet**, and uploads are refused | The project's key or policies aren't there yet, or a policy has another name than the one in the settings | **Policies** says which project and what's missing. Guide 15 has the steps |
+| A key is **Off where it's kept** on **Keys**, and files of one project wait | Somebody turned it off in the vault, or deleted it there | See *A key that's off in the vault* below |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
 | **Not getting through** on the Email page, or **Can't update** on Threat lists | A changed permission, password or address | SOP 16 |
 | Several warnings in the log within seconds, each with **the database didn't answer** | The database restarted, often because Azure was updating it. People see **Brigalow isn't available just now** meanwhile | Nothing, if it stops within a few minutes. Brigalow carries on by itself. If it doesn't, look at the database in the Azure portal |
@@ -1987,11 +1989,30 @@ curl https://<your Brigalow address>/healthz
 | Answer | What it means |
 |---|---|
 | `"status":"ok"` | The database and the signing key both answer |
+| `"keys_off": 1` beside that | The site works, and one project's key is off in the vault. The number is how many. It's only there when there are any, so have your monitoring look for it |
 | `"status":"unavailable"` | One of them doesn't. If `/livez` still answers, Brigalow itself is running |
 
 Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity's permissions. Another is a database password that was changed in only one place: the log then says **database startup failed** and **it refused**. Run `deploy --stage passwords && source "$W/app-command"`, which sets it in both (SOP 18).
 
 **If the signing key can't be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. The site stays open, so people can sign in, upload, read, stop files and turn the key off. **It can't start without the vault, though.** If Azure restarts it in that time, the site is away until the vault answers, and then starts by itself. We've tried this with a stand-in for the vault, not by taking a real one away. A file that's approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn't finish**, and then it has to be uploaded and approved again. It's the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
+
+### A key that's off in the vault
+
+If several projects have keys and somebody turns one of them off in the vault, or deletes it there, **only that project stops.** The site stays open, and starts again after a restart or an upgrade. Nothing is ever signed with another project's key instead.
+
+| Who | What they see |
+|---|---|
+| People in that project | **Files have to wait before they're signed**, on **Scripts** and **Folders**. They can still upload, and their files are checked and reviewed as usual |
+| Administrators and key custodians | **Off where it's kept** beside the key on **Keys**, and a message on **Overview**, **Keys** and **Policies** |
+| People in other projects | Nothing |
+| Whoever runs the server | `"keys_off"` in the answer from `/healthz`, and **this key is off in the vault, or gone** in the log, with the key's name and its project |
+
+Brigalow notices when it next needs the key, or when `/healthz` gets to it. If your monitoring opens that address every minute, it gets to one key each time, so ten keys take about ten minutes.
+
+- **If it was a mistake,** turn it on again in the vault. You don't have to restart anything. Brigalow asks again within a minute, and signs what waits within about ten. Files that have waited for 24 hours say **Couldn't finish**, and have to be sent again.
+- **If it was on purpose,** choose **Disable key** in Brigalow too. Then the files that wait are closed, and nobody can download what it signed. Replace it with SOP 8.
+
+**Brigalow is as strict as before about everything else.** It doesn't start if only one project has keys and one of them is off, if no other project's key works, if a key is the wrong kind, or if the vault doesn't answer. We've tried this with a stand-in for the vault, and not in Azure.
 
 **With your own HSM,** Brigalow connects again by itself after the HSM restarts or the network breaks. That can take a few seconds after the HSM is back, and files that wait are signed within ten minutes. Sometimes **a person is needed: if the HSM refuses the PIN, or doesn't say why it didn't accept five logins in a row.** For a refused PIN, Brigalow tries it once and then stops, because more tries could lock the account. The log then says **the HSM didn't accept the login, so Brigalow has stopped trying**. Ask whoever runs the HSM what happened to the PIN, put the right one in the server's settings, and restart Brigalow after that and not before. When nobody knows why the logins failed, check the HSM first and then the PIN. **Stop Brigalow before anybody changes the PIN,** so that it never tries the old one. We've tried this with a software HSM, and not with any maker's.
 
@@ -2025,7 +2046,7 @@ One person can have different roles in different projects, such as Approver in P
 Do these in order. Whoever already works in Brigalow keeps their access until the last step.
 
 1. On **Overview**, choose **Create a project** and give it the team's name. Its page shows the project's ID.
-2. Choose names for its two policies, such as `payroll-auto` and `payroll-review`. Put the team's name in them: when one is missing, **Policies** shows only its name, and not which project it's for. The first is for files that are signed by themselves, and the second for files that need a person. Nobody makes them yet.
+2. Choose names for its two policies, such as `payroll-auto` and `payroll-review`. Put the team's name in them, so that nobody mixes them up. The first is for files that are signed by themselves, and the second for files that need a person. Nobody makes them yet.
 3. Give the project's ID and those names to whoever runs the server. They let people upload to the project, as in the table below, and Brigalow starts again.
 4. Have a key custodian add the project's key on **Keys** and give it a certificate (guide 4). Each team needs a key of its own, because a key belongs to one project. Then make the two policies on **Policies** with that key, and exactly the names from step 2 (guide 3). For the one that needs a person, **Anyone with the Approver role** is usually right. It means approvers in this project, and any for the whole organisation. If you name people instead, only approvers in this project can be chosen, so give them that role first (step 5).
 5. Give people their roles. Open **Users**, choose a name, and open **Roles in one project**. Tick what they need beside the project, and choose **Save access**. They're signed out, and it counts from their next sign-in. Give each team at least two approvers, because nobody can approve their own files, and somebody who can upload.
@@ -2056,9 +2077,11 @@ programs = false
 without_review = "plain"
 ```
 
-**Between steps 3 and 4, files for the new project can't be signed.** People there get no warning: their **Scripts** page looks ready, and what they send ends as **Couldn't finish**. So ask them to wait until you say it's ready. Meanwhile **Policies** says **Uploads can't be signed until this is fixed**, with the names of the policies it's waiting for. Other projects aren't affected.
+**Between steps 3 and 4, Brigalow doesn't take files for the new project.** They couldn't be signed, so it refuses them at once and keeps nothing. People there read **Files can't be signed here yet** on **Scripts** and **Folders**, and whether a key custodian or an administrator has to do something first. A build gets the same answer, and sends its files again the next time it runs. In a folder, they're listed as left out. People in other projects hear nothing, and their files are signed as usual.
 
-**If you use groups,** have them added in step 3 too, so that Brigalow starts again only once. People in them can upload from then on, so they have to wait as well.
+**Overview**, **Keys** and **Policies** tell you which projects aren't ready. **Policies** has the names of the policies that are missing, for each project. If only some are there, Brigalow takes files again: those that need the missing one end as **Couldn't finish**, and **Scripts** says that **some files can't be signed yet**.
+
+**If you use groups,** have them added in step 3 too, so that Brigalow starts again only once.
 
 ## Give roles with groups
 
@@ -2176,8 +2199,8 @@ Nothing changes for anybody until you give out the first role in a project. The 
 | Somebody in a team still sees other teams' files | They have a role for the whole organisation too | Open their page. **What their roles come to** says which one. Take it away, in the group if that's where it comes from |
 | **You don't have access yet**, and they were in a team yesterday | They left the group, or are in too many | Look at their page on **Users**. It says if their groups were left out |
 | **Nobody can upload to** a project **yet** | The server's settings don't name the project | Step 3 under *Set up a team* |
-| A team's files end as **Couldn't finish**, and **Policies** names a policy that's missing | Nobody has made it yet, or its name isn't exactly the one in the settings | Make it with that name, or have the name in the settings corrected |
-| **Policies** wants a policy that you've already made, or **Check who has these roles** shows an ID in place of a project's name | The settings have an ID that no project has | Compare it with the one on the project's page, and have whoever runs the server correct it |
+| **Files can't be signed here yet** or **Some files can't be signed yet**, and **Policies** names a policy that's missing | Nobody has made it yet, or its name isn't exactly the one in the settings | Make it with that name, or have the name in the settings corrected |
+| **Policies** says that **no project has the ID** in the settings, or **Check who has these roles** shows an ID in place of a project's name | The settings have an ID that no project has | Compare it with the one on the project's page, and have whoever runs the server correct it |
 | Nobody can approve a file | The project has no approver besides whoever sent it, or the policy names people who've left | Give somebody the role there. If the policy names people, make a new one (SOP 7) |
 | The server doesn't start, and the log names **human.group_projects** | A mistake in that entry. The message says what | Correct it. On Azure, the old copy keeps running until then. With Docker or Kubernetes, the site is away |
 | A key custodian was given **Approver** in a project, and can't approve | A custodian never uploads or approves, whatever other roles they have. It does show them that project's files | Give the role to somebody else |

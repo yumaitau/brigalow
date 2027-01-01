@@ -138,15 +138,20 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<serde_json::
         true
     };
     let healthy = state.store.healthy().await && backend_healthy;
+    // Somebody turned these off where they're kept, and the rest of the site works. Only how many: anybody can read this.
+    let off = state.keys.as_ref();
+    let off = off.map_or(0, |k| k.backend.off_where_kept().len());
+    let mut said = serde_json::json!({"status":if healthy{"ok"}else{"unavailable"},"mode":state.mode,"signing_available":signing_available && backend_healthy});
+    if off > 0 {
+        said["keys_off"] = off.into();
+    }
     (
         if healthy {
             StatusCode::OK
         } else {
             StatusCode::SERVICE_UNAVAILABLE
         },
-        Json(
-            serde_json::json!({"status":if healthy{"ok"}else{"unavailable"},"mode":state.mode,"signing_available":signing_available && backend_healthy}),
-        ),
+        Json(said),
     )
 }
 #[cfg(test)]

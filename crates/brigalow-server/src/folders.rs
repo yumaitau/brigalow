@@ -440,6 +440,8 @@ async fn put(
     // It's listed with the reason, and sent again next time, like anything else that was left out.
     let sent = sent.map_err(|e| match e {
         Refused::Spent(gb) => Refused::Because(intake::spent(gb)),
+        // It's listed as left out, with who has to do what. Sending the folder again later sends it again.
+        Refused::TooEarly(why) => Refused::Because(why),
         e => e,
     });
     match sent {
@@ -461,7 +463,9 @@ async fn put(
         }
         Err(Refused::Undecided) => answer("kept", "The version you sent before is still being checked or reviewed. Send this one once that\u{2019}s decided."),
         Err(Refused::Full | Refused::Spent(_)) => Err(WebError(StatusCode::TOO_MANY_REQUESTS)),
-        Err(Refused::Broken) => Err(WebError(StatusCode::SERVICE_UNAVAILABLE)),
+        Err(Refused::Broken | Refused::TooEarly(_)) => {
+            Err(WebError(StatusCode::SERVICE_UNAVAILABLE))
+        }
     }
 }
 // The same folders, for a script or a build system that signs in with a token. They follow the browser's rules, and

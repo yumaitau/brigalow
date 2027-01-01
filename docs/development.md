@@ -73,7 +73,7 @@ Provision a separate runtime login with membership in `brigalow_app`, no superus
 cargo run -p brigalow-server
 ```
 
-`GET /livez` checks process liveness. `GET /healthz` reports `status`, `mode` and `signing_available`; it always checks the database, and in production the HSM session or the key in Azure Key Vault. There is no debug/config endpoint. Tenant APIs require a valid session, scoped API token or verified workload identity. Shutdown handles SIGTERM and Ctrl-C. Runtime database failure returns 503. Logs accept application targets only; `RUST_LOG` cannot expose dependency debug output.
+`GET /livez` checks process liveness. `GET /healthz` reports `status`, `mode` and `signing_available`; it always checks the database, and in production the HSM session or the key in Azure Key Vault. `keys_off` is the number of connected keys that are off in the vault. It's only there when there are any, and `status` stays `ok` while another project's key works. There is no debug/config endpoint. Tenant APIs require a valid session, scoped API token or verified workload identity. Shutdown handles SIGTERM and Ctrl-C. Runtime database failure returns 503. Logs accept application targets only; `RUST_LOG` cannot expose dependency debug output.
 
 ## Audit format and limits
 
