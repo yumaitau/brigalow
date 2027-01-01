@@ -231,7 +231,8 @@ pub(crate) async fn a_folder_is_only_a_list(
     );
     // Whoever is given only this has to see that it isn't the whole folder.
     let name = headers["content-disposition"].to_str().unwrap();
-    assert!(name.contains("only%20"), "{name}");
+    assert!(name.contains("only%203%20of%2010%20"), "{name}");
+    let whole = name.to_string();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
     let mut inside = BTreeMap::new();
     for i in 0..zip.len() {
@@ -249,6 +250,13 @@ pub(crate) async fn a_folder_is_only_a_list(
             "Finance scripts/Print/Restart-Spooler.ps1"
         ]
     );
+    // A page that was opened before the reviewer decided has a link to the first ones only. Its download has them all.
+    let old = "from=Month%20end%2FGet-Total.ps1&to=Month%20end%2FOld%2FGet-Total.ps1";
+    let (_, headers, all) = fetch(f, author, &format!("{base}/signed?{old}")).await;
+    let called = headers["content-disposition"].to_str().unwrap();
+    assert_eq!(called, whole, "the same name for something else");
+    let all = zip::ZipArchive::new(std::io::Cursor::new(all)).unwrap();
+    assert_eq!(all.len(), 3);
     let alone = fetch(f, author, &format!("/orgs/{org}/scripts/{total}/download"))
         .await
         .2;

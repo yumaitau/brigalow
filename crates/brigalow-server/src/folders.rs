@@ -915,6 +915,31 @@ fn zips(ready: &[Ready], files: usize) -> Vec<Zip> {
     };
     parts.into_iter().map(zip).collect()
 }
+/// Which files go in a .zip, and what it's called. Both come from one look at the folder. `first` and `last` come from a
+/// page's link, and more may have been signed since that page was opened. So if everything fits in one download, it has
+/// everything. Otherwise its name says how many it has: a module only loads if all of it is signed, and whoever gets the
+/// file may never have seen the folder's page. `files` is how many there should be.
+fn to_send(
+    folder: &str,
+    ready: Vec<Ready>,
+    (first, last): (usize, usize),
+    files: usize,
+) -> (String, Vec<Ready>) {
+    let (first, last) = match zips(&ready, files).len() {
+        1 => (0, ready.len() - 1),
+        _ => (first, last),
+    };
+    let (n, signed) = (last - first + 1, ready.len());
+    let name = match n {
+        n if n < signed => {
+            let (from, to) = (first + 1, last + 1);
+            format!("{folder} - only {n} of {files} signed ({from} to {to}).zip")
+        }
+        n if n < files => format!("{folder} - only {n} of {files} signed.zip"),
+        _ => format!("{folder} - signed.zip"),
+    };
+    (name, ready.into_iter().skip(first).take(n).collect())
+}
 #[derive(Default, Deserialize)]
 struct PageQuery {
     #[serde(default)]
@@ -1298,17 +1323,8 @@ async fn signed(
     if first > last {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
-    // A module only loads if all of it is signed, and whoever gets this file may never have seen the folder's page.
     let all = wanted(&folder, &all_files);
-    let name = match ready.len() {
-        n if n < all => format!("{} - only {n} of {all} signed.zip", folder.name),
-        _ => format!("{} - signed.zip", folder.name),
-    };
-    let files: Vec<Ready> = ready
-        .into_iter()
-        .skip(first)
-        .take(last - first + 1)
-        .collect();
+    let (name, files) = to_send(&folder.name, ready, (first, last), all);
     let turn = intake::zip_turn(&state).await?;
     let (send, receive) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(2);
     let top = folder.name.clone();
@@ -1399,6 +1415,27 @@ mod tests {
         // A file as big as the limit still goes somewhere.
         let big = [file("a", ZIP_BYTES), file("b", 1), file("c", ZIP_BYTES)];
         assert_eq!(zips(&big, 3).len(), 3);
+    }
+    #[test]
+    fn the_name_of_a_download_is_about_what_is_in_it() {
+        let many = |n: usize| (0..n).map(|i| file(&format!("{i:03}.ps1"), 1)).collect();
+        let sent = |ready: usize, range, files| {
+            let (name, files) = to_send("Tools", many(ready), range, files);
+            (name, files.len())
+        };
+        assert_eq!(sent(5, (0, 4), 5), ("Tools - signed.zip".into(), 5));
+        let some = ("Tools - only 3 of 5 signed.zip".into(), 3);
+        assert_eq!(sent(3, (0, 2), 5), some);
+        // An older page's link, from before the first or the last ones were signed, or only one of them.
+        for old in [(0, 2), (2, 4), (1, 1)] {
+            assert_eq!(sent(5, old, 5), ("Tools - signed.zip".into(), 5));
+        }
+        assert_eq!(sent(3, (1, 2), 5), some);
+        // One of several never has the name of the whole folder, and no two have the same name.
+        let part = "Tools - only 250 of 600 signed (251 to 500).zip";
+        assert_eq!(sent(600, (250, 499), 600), (part.into(), 250));
+        let last = "Tools - only 50 of 600 signed (501 to 550).zip";
+        assert_eq!(sent(550, (500, 549), 600), (last.into(), 50));
     }
     #[test]
     fn a_spreadsheet_never_runs_a_file_name() {
