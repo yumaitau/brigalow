@@ -2048,6 +2048,56 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
             ),
         }
     }
+    // AT-OPS-07: the list of a release's files, signed with the real command, and checked with the ones in the guide.
+    let place = d.join("release");
+    std::fs::create_dir_all(place.join("brigalow-folder")).unwrap();
+    std::fs::copy(secrets.join("ca.crt"), place.join("publisher-root.pem")).unwrap();
+    let list = place.join("brigalow-folder/SHA256SUMS");
+    std::fs::write(&list, format!("{}  brigalow.tar\n", "0".repeat(64))).unwrap();
+    let mut command = std::process::Command::new(&binary);
+    command
+        .current_dir(&place)
+        .env("BRIGALOW_TOKEN", &token)
+        .args(["sign", "--server", &url, "--org", &org.to_string()])
+        .args(["--project", &project.to_string(), "--policy", "test"])
+        .args(["--format", "cms", "--ca-file", "publisher-root.pem"])
+        .args(["--output", "SHA256SUMS.p7s", "brigalow-folder/SHA256SUMS"]);
+    let result = tokio::task::spawn_blocking(move || command.output().unwrap())
+        .await
+        .unwrap();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{error}");
+    // That was one more request than the two below.
+    captured.lock().unwrap().pop();
+    let guide = include_str!("../../../docs/assurance/releases.md");
+    let guide = guide.split("### Check a signed version").nth(1).unwrap();
+    let blocks: Vec<_> = guide.split("```bash\n").skip(1).collect();
+    let step = |n: usize| blocks[n].split("```").next().unwrap().to_string();
+    let with_timestamp = step(2).replace("--json", "--tsa-ca-file publisher-root.pem --json");
+    let tools = format!(
+        "{}:{}",
+        binary.parent().unwrap().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let accepted = |script: &str| {
+        let mut shell = std::process::Command::new("sh");
+        shell.current_dir(&place).env("PATH", &tools);
+        let out = shell.args(["-e", "-c", script]).output().unwrap();
+        let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+        (out.status.success(), said)
+    };
+    for script in [step(0), step(2), with_timestamp.clone()] {
+        let (fine, said) = accepted(&script);
+        assert!(fine, "{script}: {said}");
+    }
+    assert!(accepted(&with_timestamp)
+        .1
+        .contains("timestamp_verified_at\": 1"));
+    std::fs::write(&list, "another list").unwrap();
+    for script in [step(0), step(2), with_timestamp] {
+        let (fine, said) = accepted(&script);
+        assert!(!fine, "{script}: {said}");
+    }
     let bodies = captured.lock().unwrap().clone();
     assert_eq!(bodies.len(), 2);
     for body in &bodies {

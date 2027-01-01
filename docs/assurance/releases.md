@@ -54,18 +54,118 @@ It writes one CycloneDX file for each image, and `images.json` with the exact im
 
 ## What this doesn't do
 
-- **It doesn't prove who published a version.** A signature would, and that needs a certificate that we don't have yet.
+- **It doesn't prove who published a version.** A signature would. The steps below are ready and tested, and we don't have a certificate to do them with.
 - **Two builds of one version aren't the same, byte for byte.** The packages and the time differ.
 - The commands for building are in the guide, so nobody else's computer takes part in your build, apart from the sources in [Connections](connections.md#while-you-install-or-upgrade).
 
 ## Where a signature would come from
 
-**Nothing below has been done for a real version.** Somebody first has to decide who signs, with which certificate, and where its key is. The steps are ready, and use only what Brigalow already has:
+**No version is signed yet.** Three things are still open: who signs, with which certificate, and where its key is. So you can't follow this section with a real version today.
 
-1. `scripts/offline.py pack` with `--inventory` makes everything a version needs in one folder: the images, the source, a list of what's in each image, and `SHA256SUMS` for all of it.
-2. `brig sign --format cms` signs `SHA256SUMS`. The key stays in the publisher's HSM, and the policy can ask for a second person and a timestamp. That gives `SHA256SUMS.p7s`, which goes next to the folder and not in it.
-3. Whoever gets it runs `brig verify --ca-file publisher-root.pem --signature SHA256SUMS.p7s SHA256SUMS`, then `offline.py check`. The root certificate has to come by another route.
+The steps themselves work. We tried them on 1 January 2027 with a throwaway certificate authority and a throwaway key in software, both made for the test. [What we tried](#what-we-tried) says exactly what.
+
+One signature covers everything. It's on `SHA256SUMS`, the list of every file in the folder that `scripts/offline.py pack` makes: the images, a list of what's in each, and the source. The signature is a file next to that folder, `SHA256SUMS.p7s`.
+
+### Check a signed version
+
+This is for whoever gets a version. You need OpenSSL 3.0 or later, `sha256sum` and Python 3.10 or later. **You don't need Brigalow.**
+
+Put these three in one place:
+
+| What | Where it comes from |
+| --- | --- |
+| The folder, here called `brigalow-folder` | The publisher |
+| `SHA256SUMS.p7s` | The publisher, with the folder |
+| `publisher-root.pem`, the publisher's root certificate | **Another route.** With it you get the fingerprint of the certificate that signs |
+
+**1. Check who signed the list.**
+
+```bash
+openssl cms -verify -binary -inform DER -in SHA256SUMS.p7s -content brigalow-folder/SHA256SUMS \
+  -CAfile publisher-root.pem -no-CApath -no-CAstore -purpose any -signer signer.pem -out /dev/null &&
+openssl x509 -in signer.pem -noout -subject -enddate -fingerprint -sha256
+```
+
+It has to say **CMS Verification successful**. Then compare the fingerprint with the one you were given. **If it's different, stop,** even though OpenSSL was satisfied. Anyone else with a certificate from the same authority gets that far too.
+
+Don't leave out `-no-CApath -no-CAstore`. Without them, OpenSSL also accepts every authority that your computer trusts.
+
+**2. Check the files.**
+
+```bash
+cd brigalow-folder
+sha256sum --check --strict SHA256SUMS
+python3 -I offline.py check .
+```
+
+Keep this order. `offline.py` is one of the files that the first command checks. The last line says which version it is, so make sure that it's the one you asked for. An older version has a good signature as well.
+
+If you already have a `brig` that you trust, it can do step 1. Compare the long code after `cert_sha256_hex` with the fingerprint. It's the same one, without colons:
+
+```bash
+brig verify --ca-file publisher-root.pem --signature SHA256SUMS.p7s --json brigalow-folder/SHA256SUMS
+```
+
+Don't use the `brig` from the version you're checking.
+
+**If you work from a clone,** compare its list with the signed one. Then [check your copy](#check-your-copy) against that list:
+
+```bash
+tar -xzOf brigalow-folder/source.tar.gz "brigalow-<version>/docs/releases/<version>/SHA256SUMS" | cmp - docs/releases/<version>/SHA256SUMS
+```
+
+| What you see | What to do |
+| --- | --- |
+| **CMS Verification failure**, with **certificate has expired** | The signature has no timestamp that OpenSSL can use. Use `brig verify` with `--tsa-ca-file` and the timestamp service's root certificate. Without a timestamp, ask for a newer signature |
+| **CMS Verification failure**, with anything else | The list changed, or somebody else signed it. Don't use the folder. Tell the publisher |
+| **unknown option** `-no-CAstore` | That's an older OpenSSL, or the one that comes with a Mac. Use OpenSSL 3.0 or later |
+| **FAILED** after a file's name | That file changed. Get the folder again |
+
+None of this says whether the certificate was revoked. Ask the publisher, or give `brig verify` the authority's list with `--crl-file`.
+
+The files inside the folder say `"signed": false`. They were written before anybody signed the list.
+
+### What we tried
+
+| What | How | Result |
+| --- | --- | --- |
+| The commands above, exactly as they're written, in an empty place with only those three things | `crates/brig/tests/release.rs`, with Brigalow's own signing code and a key in software | Accepted by OpenSSL and by `brig` |
+| `brig sign --format cms` with a running server, a database and a timestamp | `crates/brigalow-server/tests/identity.rs` | Accepted by the same commands |
+| A changed list, a changed file, a signer from another authority, and an expired certificate with no timestamp | The same tests | Refused |
+| Another signer from the same authority | The same tests | OpenSSL and `brig` accept it. **Only the fingerprint shows it** |
+| The command for the publisher, from start to finish | `scripts/test_release_command.py`, with stand-ins for Docker, Syft and `brig` | Works, and changes no tag |
+
+**We haven't tried** a key in an HSM, a certificate from a real authority, a policy that needs a second person, or a real version's folder.
 
 ## For whoever publishes a version
 
-After the last commit, and before the tag: `python3 scripts/release_files.py make`, commit `docs/releases/<version>`, then tag that commit. It refuses to write a version twice, or when something isn't saved. Read the code it prints to the people who ask for it, and never send it by the same route as the source.
+1. In the last commit, give the version its date in `docs/changes.md`, and set `released` in `docs/documents/documents.json`.
+2. Run `python3 scripts/release_files.py make`, and commit `docs/releases/<version>`. It refuses to write a version twice, or when something isn't saved.
+3. **Make a fresh clone of that commit.** See whether it's ready. This changes nothing, and lists what's missing:
+
+   ```bash
+   python3 scripts/release.py --context default --output ../release/brigalow-folder
+   ```
+
+4. Add `--pack` to pack the folder. That takes a while, and needs Docker and [Syft](https://github.com/anchore/syft). It ends with the command that signs the list. Add these to get that command complete:
+
+   | Option | What it is |
+   | --- | --- |
+   | `--server`, `--org`, `--project`, `--policy` | Where you sign, as for `brig sign` |
+   | `--ca-file` | The server's root certificate, if it's from your own authority |
+   | `--platform` | The servers it's for. It's `linux/amd64` if you leave it out |
+
+5. Whoever signs runs that command, with an API token in `BRIGALOW_TOKEN`. The key stays in the publisher's HSM. Let the policy ask for a second person and a timestamp. **Without a timestamp, the signature stops counting when the certificate ends.**
+6. Check the signature:
+
+   ```bash
+   python3 scripts/release.py --output ../release/brigalow-folder --root publisher-root.pem --signer "<fingerprint>"
+   ```
+
+   Add `--brig` with the path of a `brig` to check with that as well. It ends with the steps that a person does by hand: trying it on another computer, getting the owner's yes, and then the tag.
+
+**`release.py` never signs, tags, pushes or publishes, and it never needs a private key.** It stops if something isn't saved, if the version isn't the same everywhere, or if there's a tag already.
+
+Send the root certificate, the fingerprint and Git's code by another route than the folder.
+
+If nobody signs a version, it's published as before. Do steps 1 and 2, tag that commit, and read the code that `make` prints to the people who ask for it.
