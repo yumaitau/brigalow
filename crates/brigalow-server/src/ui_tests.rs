@@ -4322,6 +4322,14 @@ fn safety_messages_stay() {
         ),
         ("key-detail", "You can\u{2019}t turn it back on"),
         ("user", "stops them signing in again"),
+        (
+            "script-build-github",
+            "make one that isn\u{2019}t in the commit",
+        ),
+        (
+            "script-build-unknown",
+            "Brigalow doesn\u{2019}t know which one",
+        ),
         ("script-can-stop", "Copies already on computers still run"),
         ("script-can-stop", "You can\u{2019}t undo this"),
         (
