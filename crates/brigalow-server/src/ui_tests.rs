@@ -1592,7 +1592,10 @@ fn macros(kind: Sample, viewer: &str) -> PageTemplate {
                 "Private Sub OK_Click()\r\n    Me.Hide\r\nEnd Sub\r\n",
             )
     };
-    let file = file.build();
+    macros_in(kind, viewer, &file.build())
+}
+/// The same, with any code in the workbook.
+fn macros_in(kind: Sample, viewer: &str, file: &[u8]) -> PageTemplate {
     let (mut listed, _) = sample(kind);
     listed.intake.name = if kind == Sample::Blocked {
         "Stationery-Order.xlsm"
@@ -1601,7 +1604,7 @@ fn macros(kind: Sample, viewer: &str) -> PageTemplate {
     }
     .into();
     listed.intake.size = file.len();
-    let reading = Reading::of(&listed.intake.name, &file);
+    let reading = Reading::of(&listed.intake.name, file);
     if let Some(report) = listed.intake.report.as_mut() {
         report.detonation.completed = false;
         let more = brigalow_core::macros::review(&reading.text);
@@ -3258,6 +3261,8 @@ fn pages() -> Vec<(&'static str, String)> {
             render(macros(Sample::Waiting, "alex").render()),
         ),
         ("macro-own", render(macros(Sample::Waiting, "sam").render())),
+        ("macro-words-hidden", render(macro_words(HIDES).render())),
+        ("macro-words-nothing", render(macro_words(PLAIN).render())),
         (
             "installer-review",
             render(program("Example-Tools-Setup.msi", Sample::Waiting, "alex").render()),
@@ -4705,6 +4710,11 @@ fn safety_messages_stay() {
         ),
         ("downloads", "They may have shared it since"),
         ("macro-signed", "Use this copy, not the original"),
+        ("macro-review", "You still need to read the code."),
+        (
+            "macro-words-nothing",
+            "That doesn\u{2019}t mean the code does nothing",
+        ),
         ("installer-signed", "Use this copy, not the original"),
         ("threats", "copies already on computers still run"),
         ("request", "Checks before signing"),
@@ -4986,6 +4996,118 @@ fn guides_name_only_buttons_links_and_messages_that_exist() {
             rules.contains(message) && fixes.contains(message),
             "{message}"
         );
+    }
+}
+/// Code that hides some of what it does, and some that the rules know nothing about.
+const HIDES: &str = "Private Sub Workbook_Open()\r\n    Dim tool As Object, which As String\r\n    which = Range(\"B2\").Value\r\n    Set tool = CreateObject(which)\r\n    tool.Run Range(\"B3\").Value\r\n    Application.DisplayAlerts = False\r\n    Kill ThisWorkbook.Path & \"\\old.csv\"\r\n    MsgBox \"Help is at https://intranet.example.gov.au\"\r\nEnd Sub\r\n";
+const PLAIN: &str =
+    "Sub Total()\r\n    Range(\"A1\").Value = Range(\"A2\").Value + 1\r\nEnd Sub\r\n";
+fn macro_words(code: &str) -> PageTemplate {
+    let file = office::sample::Sample::new("xlsm", code).build();
+    macros_in(Sample::Waiting, "alex", &file)
+}
+/// The part of the page that says what the code can do.
+fn words_on(page: &str) -> &str {
+    let (_, after) = page.split_once("id=\"words\"").unwrap();
+    after.split("</section>").next().unwrap()
+}
+/// AT-MAC-06
+#[test]
+fn a_reviewer_reads_what_macros_can_do_before_the_code() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let review = page("macro-review");
+    let words = words_on(&review);
+    for text in [
+        "Run by itself when the file opens, going by its name: Workbook_Open: <a",
+        "Use Outlook, which can send email: <a",
+        "Use another Office program, or another copy of this one: Outlook: <a",
+        "Create, save or copy files: <a",
+        ">Reports, line 7</a>, <a",
+        "Looked for, and saw no sign of",
+        "starting programs, ",
+        "You still need to read the code.",
+        "What this can\u{2019}t see",
+    ] {
+        assert!(words.contains(text), "{text}: {words}");
+    }
+    assert!(!words.contains("may be incomplete"));
+    // It comes before the findings and the code, and each link goes to a line on the page.
+    let place = |text: &str| review.find(text).unwrap();
+    assert!(place("id=\"words\"") < place("id=\"found-heading\""));
+    assert!(place("id=\"words\"") < place("id=\"source-heading\""));
+    let links: Vec<_> = words.split("href=\"#").skip(1).collect();
+    assert!(links.len() > 4);
+    for link in links {
+        let id = link.split('"').next().unwrap();
+        assert!(review.contains(&format!("<li id=\"{id}\"")), "{id}");
+    }
+
+    let hidden = page("macro-words-hidden");
+    let words = words_on(&hidden);
+    let place = |text: &str| {
+        words
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {words}"))
+    };
+    assert!(place("This list may be incomplete,") < place("<dt>It can</dt>"));
+    for text in [
+        "works out which one as it runs: <a",
+        ">ThisWorkbook, line 4</a>",
+        "Delete files or folders: <a",
+        "Turn Office\u{2019}s own warnings on or off",
+        "Runs something, and the rules can\u{2019}t tell what",
+        "Mentions connecting to the internet or another computer, perhaps only in text",
+    ] {
+        place(text);
+    }
+
+    // Finding nothing isn't good news, and the page doesn't make it sound like that.
+    let nothing = page("macro-words-nothing");
+    assert!(words_on(&nothing).contains("That doesn\u{2019}t mean the code does nothing."));
+    assert!(!words_on(&page("macro-review")).contains("recognise anything"));
+    // Scripts and programs have none of this, and neither does a file whose code has gone.
+    for other in ["script-review", "program-review", "installer-signed"] {
+        assert!(!page(other).contains("id=\"words\""), "{other}");
+    }
+}
+/// AT-MAC-06: nobody can read it as leave to skip the code.
+#[test]
+fn what_macros_can_do_is_never_a_verdict() {
+    for name in [
+        "macro-review",
+        "macro-own",
+        "macro-words-hidden",
+        "macro-words-nothing",
+    ] {
+        let page = pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+        let words = words_on(&page);
+        let said = words.to_lowercase();
+        for judging in [
+            "safe",
+            "harmless",
+            "risk",
+            "trust",
+            "clean",
+            "no problems",
+            "score",
+            "looks fine",
+            "data-tone",
+            "class=\"badge",
+            "<svg",
+            "\u{2713}",
+            "\u{2714}",
+        ] {
+            assert!(!said.contains(judging), "{name}: {judging}");
+        }
+        for always in [
+            "You still need to read the code.",
+            "never run it",
+            "What this can\u{2019}t see",
+        ] {
+            assert!(words.contains(always), "{name}: {always}");
+        }
+        // It's never folded away, so the limits are read with the list.
+        assert!(!words.contains("<details") && !words.contains("<summary"));
     }
 }
 #[test]

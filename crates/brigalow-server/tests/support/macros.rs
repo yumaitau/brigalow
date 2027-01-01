@@ -43,6 +43,15 @@ pub(crate) async fn office_files_need_a_person(
     ] {
         assert!(review.contains(text), "{text}");
     }
+    // AT-MAC-06: the page and the API say the same about what the code can do, and only once it's been checked.
+    assert!(review.contains("What this code can do") && review.contains("recognise anything"));
+    let words = &settled["macros"];
+    assert_eq!(words["can"], json!([]));
+    let absent = words["looked_for_and_not_found"].as_array().unwrap();
+    assert!(absent.contains(&json!("starting programs")), "{words}");
+    for part in ["about", "may_be_incomplete", "cannot_tell", "cannot_see"] {
+        assert!(!words[part].is_null(), "{part}");
+    }
     // Reading it never means opening it: the download is text.
     let (_, headers, code) = fetch(f, reviewer, &format!("{path}/original")).await;
     let name = headers["content-disposition"].to_str().unwrap();
@@ -70,7 +79,13 @@ pub(crate) async fn office_files_need_a_person(
     let bad = "Sub Workbook_Open()\r\n  Shell \"powershell -enc SQBFAFgA\"\r\nEnd Sub\r\n";
     let bad = Sample::new("xlsm", bad).build();
     let blocked = id_from(&upload(f, author, &[("Order.xlsm", &bad)]).await.1);
-    assert_eq!(settle(f, author, blocked).await["status"], "blocked");
+    let stopped = settle(f, author, blocked).await;
+    assert_eq!(stopped["status"], "blocked");
+    let can = stopped["macros"]["can"].to_string();
+    assert!(
+        can.contains("Start another program") && can.contains("Workbook_Open"),
+        "{can}"
+    );
     let tenant = f.store.tenant(org);
     assert!(tenant.sign_request(blocked).await.unwrap().is_none());
     let html = page(author, format!("/orgs/{org}/scripts/{blocked}")).await;

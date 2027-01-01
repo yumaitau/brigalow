@@ -21,6 +21,7 @@ use axum::{
 use brigalow_core::{
     intake::{self, Intake, Kind, Route, Verdict, WithoutReview, MAX_PROGRAM_BYTES},
     keys::{KeyRecord, KeyState},
+    macros::summary,
     policy::{Format, Policy, RequestState, Submission},
     rbac::{Action, Principal, Role, Scope},
     similar::{self, Code},
@@ -2566,6 +2567,8 @@ pub(crate) struct PageTemplate {
     pub pages: Vec<SourcePage>,
     /// What this page shows, when that isn't the whole script.
     pub part: Option<String>,
+    /// What the code in an Office file can do, in a few plain words.
+    pub words: Option<crate::macro_words::Words>,
     /// What's different since the last version that was signed, if there is one.
     pub changes: Option<Changes>,
     pub refused: Option<TurnedDown>,
@@ -2645,6 +2648,8 @@ pub(crate) struct Reading {
     libraries: Vec<String>,
     /// One for each line. Empty for a script, where every line is code.
     spots: Vec<Spot>,
+    /// What the code in an Office file can do.
+    pub summary: Option<summary::Summary>,
 }
 impl Reading {
     /// Slow for a large Office file, so never call it on an async thread.
@@ -2689,6 +2694,8 @@ impl Reading {
                 spots[form..end].fill(Spot::Form { module: at });
             }
         }
+        let names = listing.modules.iter().map(|m| m.name.as_str());
+        let summary = Some(summary::of(&listing.text, names));
         let block = |m: &office::Module| Block {
             name: m.name.clone(),
             kind: m.label(name).into(),
@@ -2702,6 +2709,7 @@ impl Reading {
             facts: vec![],
             libraries: listing.libraries,
             spots,
+            summary,
         }
     }
     pub(crate) fn program(listing: program::Listing) -> Self {
@@ -2723,6 +2731,7 @@ impl Reading {
             facts: listing.facts,
             libraries: vec![],
             spots,
+            summary: None,
         }
     }
     async fn load(name: &str, content: Vec<u8>) -> Self {
@@ -3312,6 +3321,7 @@ pub(crate) fn view(
             .is_some_and(|r| r.antivirus.completed && r.antivirus.infected.is_none())
             && listed.deleted_at.is_none(),
         deleted: listed.deleted_at.map(When),
+        words: crate::macro_words::Words::of(reading, page),
         changes: None,
         refused: None,
         newer: None,
@@ -3766,6 +3776,32 @@ async fn known_api(
         .collect();
     Ok(Json(serde_json::json!({ "files": files })))
 }
+/// What the code in an Office file can do, once the checks have said what they found in it.
+async fn macro_words(
+    state: &AppState,
+    p: &Principal,
+    listed: &Listed,
+) -> Result<Option<Arc<serde_json::Value>>> {
+    let file = &listed.intake;
+    if intake::kind(&file.name) != Kind::Macros
+        || file.verdict.is_none()
+        || listed.deleted_at.is_some()
+    {
+        return Ok(None);
+    }
+    if let Some(known) = crate::macro_words::said(&file.name, &file.sha256) {
+        return Ok(Some(known));
+    }
+    let bytes = match content(state, p, file.id).await {
+        Ok(bytes) => bytes,
+        Err(WebError(StatusCode::GONE)) => return Ok(None),
+        Err(other) => return Err(other),
+    };
+    let (name, sha256) = (file.name.clone(), file.sha256.clone());
+    let work = move || crate::macro_words::answer(&name, &sha256, &bytes);
+    let answer = tokio::task::spawn_blocking(work).await;
+    answer.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
 async fn status_api(
     State(state): State<AppState>,
     Path((org, id)): Path<(Uuid, Uuid)>,
@@ -3783,6 +3819,7 @@ async fn status_api(
         .zip(outcome::fixes(&listed))
         .filter_map(|(r, fix)| Some(serde_json::json!({"rule":r.rule,"line":r.line,"fix":fix?})))
         .collect();
+    let macros = macro_words(&state, &p, &listed).await?;
     Ok(Json(serde_json::json!({
         "id": id,
         "name": listed.intake.name,
@@ -3801,6 +3838,8 @@ async fn status_api(
         },
         "blocked_since_signed": listed.blocked_since,
         "verdict": listed.intake.verdict,
+        // For an Office file whose code is still here: what it can do, in the same words as on its page.
+        "macros": macros,
         "fixes": fixes,
         "report": listed.intake.report,
         "failure": failure,

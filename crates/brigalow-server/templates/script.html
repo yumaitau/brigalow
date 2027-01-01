@@ -95,6 +95,7 @@
 <dl class="details">{% if let Some(origin) = &origin %}<dt>The uploader says</dt><dd><blockquote class="quote">{{ origin }}</blockquote></dd>{% endif %}{% if let Some(reference) = &reference %}<dt>Ticket, from the uploader</dt><dd>{{ reference }}</dd>{% endif %}{% for (name, value) in facts %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}<dt>Size of the file</dt><dd>{{ crate::intake::readable(*size) }}</dd><dt>SHA-256 of the original</dt><dd><code>{{ sha256 }}</code>{% if downloads %} The signed copy has a different one. It’s in <a href="/orgs/{{ shell.org }}/scripts/{{ id }}/downloads">who downloaded it</a>.{% endif %}</dd></dl>
 </section>
 {% endif %}
+{% if let Some(w) = &words %}{% include "_macro_words.html" %}{% endif %}
 {% if let Some(i) = &indicators %}
 {% if i.tone == "bad" %}<section class="panel" aria-labelledby="indicators-heading" data-tone="bad">
 <div class="panel-header"><h2 id="indicators-heading">{{ i.heading }}</h2></div>

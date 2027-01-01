@@ -15,6 +15,7 @@ mod help;
 pub mod intake;
 pub mod keys;
 mod log;
+mod macro_words;
 pub mod mail;
 pub mod manage;
 pub mod marking;

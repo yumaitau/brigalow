@@ -1,0 +1,1 @@
+<li>{{ line.says }}{% for (place, href) in &line.places %}{% if loop.first %}: {% else %}, {% endif %}<a href="{{ href }}">{{ place }}</a>{% endfor %}{% if line.more > 0 %}{% if line.places.is_empty() %} ({{ line.more }}){% else %} and {{ line.more }} more{% endif %}{% endif %}</li>

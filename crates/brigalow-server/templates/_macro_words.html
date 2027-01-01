@@ -1,0 +1,9 @@
+<section class="panel" id="words" aria-labelledby="words-heading">
+<div class="panel-header"><h2 id="words-heading">What this code can do</h2><p>{{ brigalow_core::macros::summary::ABOUT }}</p></div>
+{% if !w.hides.is_empty() %}<p class="panel-body"><b>This list may be incomplete,</b> because the code does these things:</p>
+<ul class="panel-body bullets">{% for line in &w.hides %}{% include "_macro_word.html" %}{% endfor %}</ul>{% endif %}
+<dl class="details"><dt>It can</dt><dd>{% if w.can.is_empty() %}{{ brigalow_core::macros::summary::NOTHING }}{% else %}<ul class="plain">{% for line in &w.can %}{% include "_macro_word.html" %}{% endfor %}</ul>{% endif %}</dd>
+{% if !w.unsure.is_empty() %}<dt>The rules can’t tell</dt><dd><ul class="plain">{% for line in &w.unsure %}{% include "_macro_word.html" %}{% endfor %}</ul></dd>{% endif %}
+{% if !w.absent.is_empty() %}<dt>Looked for, and saw no sign of</dt><dd>{{ w.absent }}. It could still do these in a way that the rules don’t know.</dd>{% endif %}
+<dt>What this can’t see</dt><dd><ul class="plain">{% for text in brigalow_core::macros::summary::UNSEEN %}<li>{{ text }}</li>{% endfor %}</ul></dd></dl>
+</section>
