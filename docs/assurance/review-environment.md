@@ -105,7 +105,7 @@ Tell the testers, so that they don't report these as findings about Brigalow:
 - The certificate's authority is a throwaway one, and its key is an ordinary file in `$W` until step 9 of the guide deletes it.
 - There are no timestamps, unless you added them.
 - Database backups are kept for 7 days, and logs have a daily limit, as in the template. The [hardening guide](hardening.md#4-the-installation) changes both.
-- Nothing limits what Brigalow connects to. We haven't built the design with a firewall.
+- Nothing limits what Brigalow connects to. The option that sends it through a firewall has never been deployed.
 - No Windows computers belong to it. A test of what Windows runs needs some of its own, set up as in the *Administrator Guide*, guide 9.
 
 ## B. Our own test suite
