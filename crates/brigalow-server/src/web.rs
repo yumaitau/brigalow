@@ -86,7 +86,7 @@ impl RouteKind {
         }
     }
 }
-// Router construction and cross-tenant test generation consume the same route registry.
+// Only tests go by these two now. The router has its own list, in `routes.rs`.
 pub const OBJECT_ROUTES: [(&str, RouteKind); 4] = [
     ("projects", RouteKind::Project),
     ("keys", RouteKind::Key),

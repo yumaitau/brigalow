@@ -11,11 +11,10 @@ use crate::{
 use askama::Template;
 use axum::{
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::{get, post},
-    Form, Json, Router,
+    Form, Json,
 };
 use brigalow_core::{
     intake::{
@@ -60,23 +59,26 @@ pub const API_NEW: &str = "/v1/orgs/{org}/projects/{id}/folders";
 pub const API_FOLDER: &str = "/v1/orgs/{org}/folders/{id}";
 pub const API_FILES: &str = "/v1/orgs/{org}/folders/{id}/files";
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(API_NEW, post(api_create))
-        .route(API_FOLDER, get(api_folder).post(api_progress))
-        .route(API_FILES, post(api_add))
-        .route("/orgs/{org}/folders", get(index).post(create))
-        .route("/orgs/{org}/folders/{id}", get(page).post(progress))
-        .route("/orgs/{org}/folders/{id}/sent", get(sent))
-        .route("/orgs/{org}/folders/{id}/now", get(now))
-        .route("/orgs/{org}/folders/{id}/check-again", post(check_again))
-        .route(
-            "/orgs/{org}/folders/{id}/files",
-            post(add).layer(DefaultBodyLimit::max(MAX_SCRIPT_BYTES + 65536)),
-        )
-        .route("/orgs/{org}/folders/{id}/report", get(report))
-        .route("/orgs/{org}/folders/{id}/signed", get(signed))
-        .route("/static/folder.js", get(script))
+#[rustfmt::skip]
+pub(crate) fn routes() -> Vec<crate::routes::Route> {
+    use crate::routes::{Route, Rule::{Many, Nothing, One}, Thing::{Folder, Project}};
+    vec![
+        Route::post(API_NEW, One(Project), api_create),
+        Route::get(API_FOLDER, One(Folder), api_folder),
+        Route::post(API_FOLDER, One(Folder), api_progress),
+        Route::post(API_FILES, One(Folder), api_add),
+        Route::get("/orgs/{org}/folders", Many, index),
+        Route::post("/orgs/{org}/folders", One(Project), create),
+        Route::get("/orgs/{org}/folders/{id}", One(Folder), page),
+        Route::post("/orgs/{org}/folders/{id}", One(Folder), progress),
+        Route::get("/orgs/{org}/folders/{id}/sent", One(Folder), sent),
+        Route::get("/orgs/{org}/folders/{id}/now", One(Folder), now),
+        Route::post("/orgs/{org}/folders/{id}/check-again", One(Folder), check_again),
+        Route::post("/orgs/{org}/folders/{id}/files", One(Folder), add).takes(MAX_SCRIPT_BYTES + 65536),
+        Route::get("/orgs/{org}/folders/{id}/report", One(Folder), report),
+        Route::get("/orgs/{org}/folders/{id}/signed", One(Folder), signed),
+        Route::get("/static/folder.js", Nothing, script),
+    ]
 }
 async fn script() -> impl IntoResponse {
     (

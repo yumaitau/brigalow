@@ -12,11 +12,10 @@ use crate::{
 use askama::Template;
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{Multipart, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::{get, post},
-    Json, Router,
+    Json,
 };
 use brigalow_core::{
     intake::{self, Intake, Kind, Route, Verdict, WithoutReview, MAX_PROGRAM_BYTES},
@@ -759,37 +758,28 @@ pub(crate) async fn names_reviewers(state: &AppState, org: Uuid) -> Result<bool>
     }
     Ok(false)
 }
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/orgs/{org}/scripts",
-            get(list)
-                .post(upload_form)
-                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 65536)),
-        )
-        .route("/orgs/{org}/scripts/{id}", get(page))
-        .route("/orgs/{org}/scripts/{id}/now", get(now_page))
-        .route("/static/waiting.js", get(waiting_js))
-        .route("/orgs/{org}/scripts/{id}/read", post(crate::again::read))
-        .route(
-            "/orgs/{org}/scripts/{id}/check-again",
-            post(crate::again::check_script),
-        )
-        .route(
-            "/orgs/{org}/scripts/{id}/downloads",
-            get(crate::downloads::page),
-        )
-        .route("/orgs/{org}/scripts/{id}/stop", post(crate::again::stop))
-        .route(
-            "/orgs/{org}/scripts/{id}/hold",
-            post(crate::retention::hold),
-        )
-        .route("/orgs/{org}/scripts/{id}/download", get(download_page))
-        .route("/orgs/{org}/scripts/{id}/original", get(original_page))
-        .route(UPLOAD, post(upload_api))
-        .route(KNOWN, post(known_api))
-        .route(STATUS, get(status_api))
-        .route(SIGNED, get(download_api))
+#[rustfmt::skip]
+pub(crate) fn routes() -> Vec<crate::routes::Route> {
+    use crate::routes::{Route, Rule::{Closed, Many, Nothing, One}, Thing::{File, Project}};
+    const MOST: usize = MAX_UPLOAD_BYTES + 65536;
+    vec![
+        Route::get("/orgs/{org}/scripts", Many, list).takes(MOST),
+        Route::post("/orgs/{org}/scripts", One(Project), upload_form).takes(MOST),
+        Route::get("/orgs/{org}/scripts/{id}", One(File), page),
+        Route::get("/orgs/{org}/scripts/{id}/now", One(File), now_page),
+        Route::get("/static/waiting.js", Nothing, waiting_js),
+        Route::post("/orgs/{org}/scripts/{id}/read", One(File), crate::again::read),
+        Route::post("/orgs/{org}/scripts/{id}/check-again", One(File), crate::again::check_script),
+        Route::get("/orgs/{org}/scripts/{id}/downloads", One(File), crate::downloads::page),
+        Route::post("/orgs/{org}/scripts/{id}/stop", One(File), crate::again::stop),
+        Route::post("/orgs/{org}/scripts/{id}/hold", Closed(crate::routes::ADMINISTRATOR), crate::retention::hold),
+        Route::get("/orgs/{org}/scripts/{id}/download", One(File), download_page),
+        Route::get("/orgs/{org}/scripts/{id}/original", One(File), original_page),
+        Route::post(UPLOAD, One(Project), upload_api),
+        Route::post(KNOWN, One(Project), known_api),
+        Route::get(STATUS, One(File), status_api),
+        Route::get(SIGNED, One(File), download_api),
+    ]
 }
 /// Reviewers and auditors see every upload; everyone else sees only their own.
 pub(crate) fn sees_all(p: &Principal) -> bool {
