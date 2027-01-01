@@ -410,6 +410,7 @@ mod tests {
     #[test]
     fn nobody_can_keep_others_out_by_starting_sign_ins() {
         let one = |started: u64, resume: bool| Pending {
+            fresh_since: None,
             org: Uuid::nil(),
             provider: "test".into(),
             browser_hash: String::new(),
