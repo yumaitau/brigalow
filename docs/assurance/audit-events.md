@@ -46,7 +46,7 @@ File contents, passwords, keys and tokens. File names, ticket numbers and reason
 
 ## Samples
 
-Made-up people, and real hashes: each `PrevHash` is the `EntryHash` of the one before. A test compares these with what Brigalow sends.
+Made-up people, and real hashes: each `PrevHash` is the `EntryHash` of the one before. A test checks the fields and the hashes. What's in `Details` is an example.
 
 <!-- samples -->
 ### Somebody signs in
@@ -180,9 +180,10 @@ Made-up people, and real hashes: each `PrevHash` is the `EntryHash` of the one b
   "ActorLogin": "alex@agency.example",
   "ActorName": "Alex Example",
   "Details": {
-    "decision": "approve"
+    "decision": "approve",
+    "reason": null
   },
-  "EntryHash": "1a78f3df3e40a789662d95e315e07522711197b6882b597130df1968070a88bc",
+  "EntryHash": "8535cefd6a6c4da044625e0c0f13dadb364505e5acf83250bb1fabc6ef56d18d",
   "Organisation": "5f0c0000-0000-4000-8000-000000000001",
   "PrevHash": "2dbc770b65e23bd4f34a6879c50823997b2c6de1e2e8d21ef80453f12b5643e6",
   "Product": "Brigalow",

@@ -1106,6 +1106,7 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
         .unwrap()
         .contains("unsafe-inline"));
     assert_eq!(h["x-content-type-options"], "nosniff");
+    assert_eq!(h["x-frame-options"], "DENY");
     assert_eq!(h["strict-transport-security"], "max-age=31536000");
     assert_eq!(h["cross-origin-opener-policy"], "same-origin");
     assert_eq!(h["cross-origin-resource-policy"], "same-origin");

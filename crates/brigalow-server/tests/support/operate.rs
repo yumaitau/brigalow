@@ -371,6 +371,12 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         404
     );
     let nobody = (String::new(), String::new());
+    for path in ["about", "about/notices"] {
+        let path = format!("/orgs/{org}/{path}");
+        let (status, page) = get(&f, &kim_session, &path).await;
+        assert!(status == 200 && page.contains("Apache License"), "{path}");
+        assert_eq!(get(&f, &nobody, &path).await.0, 401, "{path}");
+    }
     assert_eq!(get(&f, &nobody, &format!("/orgs/{org}/help")).await.0, 401);
 
     // Keys can't be reached this way, and nobody can change their own access.

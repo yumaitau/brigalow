@@ -527,7 +527,7 @@ mod tests {
                 "Alex",
                 "approval.decided",
                 file,
-                json!({"decision":"approve"}),
+                json!({"decision":"approve","reason":null}),
             ),
         ];
         let (mut previous, mut samples) = (brigalow_core::audit::GENESIS.to_string(), vec![]);

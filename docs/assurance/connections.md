@@ -12,7 +12,7 @@ What Brigalow 1.108 connects to, whether you can turn it off, and what stops if 
 | Azure's management address | Starting a sandbox for each script | On Azure | Uploads can't be checked |
 | The sandbox, inside the network | Sends the file, gets the result. **The sandbox itself can't connect to anything** | For uploads | The same |
 | Azure Monitor | The server's own log, and the vault's | On in the template | You lose those logs |
-| Your registry | The images you built | When Brigalow starts | It can't start again |
+| Your registry | The images you built | When Brigalow starts, and for every check | Uploads can't be checked, and Brigalow can't start again |
 | Timestamp service | Shows when a file was signed | Off at first | **Signatures stop working when the certificate ends** |
 | Azure Artifact Signing | Another way to sign. Closest region: Japan East | Off at first | Nothing else |
 | Microsoft Graph | Email | Off at first | Nobody gets emails or reminders |

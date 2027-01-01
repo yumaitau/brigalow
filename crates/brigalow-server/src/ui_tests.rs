@@ -3040,7 +3040,7 @@ fn pages() -> Vec<(&'static str, String)> {
         ("about", {
             let page = help::AboutTemplate { shell: developer("help"), built_from: Some("ec92fe23dfb1fbbdc0038bce23191657b1ee73d8") };
             let html = render(page.render());
-            assert!(html.contains(crate::VERSION) && html.contains("ec92fe23") && html.contains("/static/notices.txt"));
+            assert!(html.contains(crate::VERSION) && html.contains("ec92fe23") && html.contains("/about/notices\""));
             // Nobody has assessed it, and the page that says what it is mustn't leave that out.
             assert!(html.contains("None. Nobody outside the project has assessed or tested Brigalow"));
             html

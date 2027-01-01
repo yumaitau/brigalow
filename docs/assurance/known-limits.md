@@ -8,7 +8,7 @@ What Brigalow 1.108 doesn't do, and what that means for you. None of these has a
 - **No SCIM.** Brigalow hears about a change to a group when that person next signs in. Block people who leave in Brigalow itself (SOP 3).
 - **No session lock after 15 minutes, and signing out doesn't sign people out of your identity provider.** Lock the computer instead.
 - **It doesn't check how somebody signed in.** Your identity provider has to require multi-factor authentication.
-- **One person can do some things alone:** keys need one custodian, and policies, API tokens and roles need one administrator. Every administrator gets an email about most of them.
+- **One person can do some things alone:** keys need one custodian, and policies, API tokens and roles need one administrator. If email is on, every administrator hears about most of them.
 - **Brigalow can't tell that two accounts belong to one person,** or who wrote a file that came from a build or through an API token.
 
 ## Audit log
@@ -28,6 +28,7 @@ What Brigalow 1.108 doesn't do, and what that means for you. None of these has a
 
 - **No post-quantum algorithms, and no SHA-384 or SHA-512 signatures.**
 - TLS 1.2 is still accepted.
+- **It doesn't check whether a certificate was revoked.** Windows can, if your computers are set to. If your authority revokes the signing certificate, turn the key off (SOP 9).
 - **Releases aren't signed.** You build from source, and compare the version's code.
 
 ## Handling information

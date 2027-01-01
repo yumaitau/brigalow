@@ -32,7 +32,7 @@ This is why an organisation would use Brigalow. It gives Windows something to ch
 | Control | Brigalow | What it does | What you do | Evidence |
 | --- | --- | --- | --- | --- |
 | ism-1622: Constrained Language Mode | Supports | In our test with App Control, scripts it signed had full access, and others were restricted | Turn on App Control, which sets the mode | [App Control test](../proof/app-control/README.md) |
-| ism-1491, 1621, 1623 and 1624 | Agency's task | Nothing. Windows makes those logs | Set them in Group Policy or Intune | |
+| ism-1491, 1621, 1623 and 1624 | Agency's task | Nothing. These are Windows settings and logs | Set them in Group Policy or Intune | |
 
 ## Office macros
 
@@ -52,16 +52,16 @@ Brigalow has no passwords of its own. People sign in through your identity provi
 
 | Control | Brigalow | What it does | What you do | Evidence |
 | --- | --- | --- | --- | --- |
-| ism-1546: users are authenticated first | Supports | Every page and every API call needs a session, a token or a build's own identity | | AT-ID-01, AT-TEN-01 |
+| ism-1546: users are authenticated first | Supports | Every page and every API call needs a session, a token or a build's own identity, apart from signing in, health checks and the site's own pictures and styles | | AT-ID-01, AT-TEN-01 |
 | ism-0974, 1173, 1401, 1504 and 1505: multi-factor authentication | Agency's task | Accepts your provider's answer. It doesn't check how somebody signed in | Require it in your provider, for everyone who uses Brigalow | [Azure guide](../documents/source/azure/01-guide.md), section "Protect sign-in" |
 | ism-1682, 1872 and 2011: phishing-resistant | Agency's task | The same | The same | |
-| ism-1683: sign-in events are logged centrally | Partly supports | Logs who signed in, who was blocked and who had no role. Failed sign-ins are in your provider's log | Collect your provider's log too | AT-USR-01 |
+| ism-1683: multi-factor authentication events are logged | Agency's task | Logs who signed in, but can't tell whether they used multi-factor authentication | Collect your provider's log | |
 | ism-1403: lockout after five failures | Not applicable | It has no passwords to guess | Set it in your provider | |
 | ism-1559: password strength | Not applicable | The same | The same | |
 | ism-2044: no default credentials | Supports | There are none. The installation makes every secret it needs | Look after the private folder | [Azure guide](../documents/source/azure/01-guide.md), section "Where the passwords are" |
 | ism-2048: people can't change their own privileges | Supports | Nobody can change their own access, administrators included | Have at least two administrators | AT-USR-01 |
-| ism-2049: signing in again when privileges change | Supports | A change made in Brigalow ends that person's sessions at once. A change to a group counts within 5 minutes for approving and giving access on the website, and within an hour for the rest | Block people who leave in Brigalow, and not only in the group | AT-USR-01, AT-ID-08 |
-| ism-0430: access ends the same day | Partly supports | Blocking somebody closes every way in at once. There's no automatic link to your staff system | Follow SOP 3, which says how long each way in stays open | AT-USR-01 |
+| ism-2049: signing in again when privileges change | Partly supports | A change made in Brigalow ends that person's sessions at once. **After a change to a group, they aren't asked again straight away:** it counts within 5 minutes for approving and giving access on the website, and within an hour for the rest | Block people who leave in Brigalow, and not only in the group | AT-USR-01, AT-ID-08 |
+| ism-0430: access ends the same day | Partly supports | Blocking somebody ends their sessions and API tokens at once. A build that's trusted without a token stays open until you cut it off (SOP 27). There's no automatic link to your staff system | Follow SOP 3, which says how long each way in stays open | AT-USR-01 |
 | ism-1404 and 1648: access ends after 45 days without use | Partly supports | Lists how long ago each person signed in. It doesn't turn anyone off | Use that list in your access review (SOP 5) | AT-USR-01 |
 | ism-0428: session lock after 15 minutes, 12 hours at most | Partly supports | A session lasts one hour at most. **It doesn't lock after 15 minutes without activity** | Lock the computer's screen after 15 minutes | AT-WEB-01 |
 | ism-2063: cookie flags | Supports | `HttpOnly`, `Secure` and `SameSite=Strict` | | AT-WEB-01 |
@@ -69,7 +69,7 @@ Brigalow has no passwords of its own. People sign in through your identity provi
 | ism-2067: single logout | Partly supports | **Signing out ends the session in Brigalow only.** Your provider's own session goes on | Tell people to sign out of their account on a shared computer | |
 | ism-0408: logon banner | Agency's task | Has no banner of its own | Use your provider's sign-in page, such as company branding in Entra ID | |
 | ism-1611, 1612, 1614 and 1615: break glass accounts | Agency's task | Nothing special: such an account is an administrator like any other | Keep one in your provider, and test it | [Azure guide](../documents/source/azure/01-guide.md), section "Protect sign-in" |
-| ism-1613: their use is logged | Supports | Everything they do in Brigalow is logged | Set an alert for the account's name in your SIEM | AT-AUD-01 |
+| ism-1613: their use is logged | Supports | Their sign-ins, decisions, downloads and changes are logged. Pages they open aren't | Set an alert for the account's name in your SIEM | AT-AUD-01 |
 
 ## Logs
 
@@ -79,10 +79,11 @@ Brigalow has no passwords of its own. People sign in through your identity provi
 | ism-0585: what each event holds | Partly supports | Time, person, file and what happened. **It doesn't hold the network address or the computer** | Use your provider's sign-in log or your firewall's log for addresses | [Audit events](audit-events.md) |
 | ism-1910 and 2015: API calls are logged | Partly supports | Calls that change something are logged. Calls that only read aren't | | AT-AUD-01 |
 | ism-1911: errors and crashes are logged centrally | Partly supports | On Azure they go to your Log Analytics workspace. They aren't part of the audit feed | Keep that log too | |
-| ism-1405, 1984: a central log, encrypted on the way | Supports | Sends each entry to Sentinel, Splunk, or anything that takes syslog over TLS or HTTPS. It won't send without encryption | Connect it, and look at it | AT-SIEM-01 |
+| ism-1405: a central log | Supports | Sends each entry to Sentinel, Splunk, or anything that takes syslog over TLS or HTTPS | Connect it, and look at it | AT-SIEM-01 |
+| ism-1984: encrypted on the way, with approved cryptography | Partly supports | It won't send without TLS. It offers AES-GCM first, and also accepts ChaCha20-Poly1305 | Allow only AES-GCM at your SIEM | AT-SIEM-01 |
 | ism-1815 and 1985: logs are protected | Partly supports | The website can add entries and can't change or delete them. Each is linked to the one before. **Somebody who controls the database could rebuild the whole log,** and your SIEM's copy would show that | Keep that copy where Brigalow's operators can't change it | AT-AUD-01, AT-AUD-02 |
 | ism-2052: no sensitive data in logs | Partly supports | No file contents, tokens or keys. File names, ticket numbers and reasons are stored as people type them | Tell people what not to type | |
-| ism-0988: one accurate time | Supports | Every entry uses the database server's clock, in UTC. The overview warns if the web server's clock differs | | AT-AUD-01 |
+| ism-0988: one accurate time | Supports | Every entry uses the database server's clock, in UTC. The overview warns if the web server's clock differs | | `two_good_clocks_are_never_called_wrong` in the source |
 | ism-0580, 0582 and 1228 | Agency's task | Nothing | Your monitoring policy, and people who look | |
 
 ## Cryptography
@@ -91,9 +92,12 @@ The [cryptographic inventory](cryptography.md) has every use.
 
 | Control | Brigalow | What it does | What you do | Evidence |
 | --- | --- | --- | --- | --- |
-| ism-0471: approved algorithms only | Partly supports | RSA 3072, ECDSA P-256 and SHA-256 for everything it signs in production. It can also use Ed25519, which isn't used for any file it signs. We haven't confirmed whether ASD approves that one | Confirm the list with your assessor | [Inventory](cryptography.md) |
+| ism-0471: approved algorithms only | Partly supports | RSA 3072, ECDSA P-256 and SHA-256 for everything it signs in production. Its TLS connections also accept ChaCha20-Poly1305 and X25519. We haven't confirmed whether ASD approves those | Confirm the list with your assessor | [Inventory](cryptography.md) |
 | ism-0476: RSA of at least 2048 bits, preferably 3072 | Supports | The Azure installation only accepts 3072 | | [Inventory](cryptography.md) |
 | ism-1766: SHA-2 of at least 224 bits, preferably SHA-384 or SHA-512 | Supports | SHA-256. It can't use SHA-384 or SHA-512 yet | | [Inventory](cryptography.md) |
+| ism-2050: signatures are checked against a trust chain, and for revocation | Partly supports | Before it gives a file out, it checks the signature, the chain, the dates and the purpose. **It doesn't check whether a certificate was revoked** | If your authority revokes the certificate, turn the key off (SOP 9) | AT-SCR-02, [Inventory](cryptography.md) |
+| ism-0507: procedures for managing keys | Supports | Written procedures for making, replacing and stopping a key, which we've tried | Name the custodians, and make the procedures yours | SOPs 8 and 9, [key change](../proof/key-change/README.md) |
+| ism-1277: database traffic is encrypted | Supports | The site uses TLS and checks the server's certificate. On Azure, set-up jobs encrypt but don't check it | | [Connections](connections.md#inside-the-installation) |
 | ism-1139: only the latest TLS | Partly supports | **Accepts TLS 1.2 as well as 1.3,** because some services still need it | Refuse 1.2 at your own front door if you can | [Inventory](cryptography.md) |
 | ism-1369: AES-GCM for TLS | Partly supports | Offers it first. It also accepts ChaCha20-Poly1305 | | [Inventory](cryptography.md) |
 | ism-1552: HTTPS only | Supports | Browsers are told to use nothing else for a year | | AT-WEB-01 |
@@ -107,6 +111,9 @@ These are about Brigalow's own software.
 
 | Control | Brigalow | What it does | What you do | Evidence |
 | --- | --- | --- | --- | --- |
+| ism-2223: signing operations in a release process are logged and monitored | Supports | Logs each request, decision and signature, and sends them to your SIEM | Set alerts, and compare with the vault's own log (SOP 9) | AT-AUD-01, AT-SIEM-01 |
+| ism-2059: uploads limited to certain types, and scanned first | Partly supports | Takes only the types you allow, and scans each for malware before anyone can download it. **The file is in the database before the scan,** where nobody can open it | Rebuild the sandbox image often (SOP 12) | AT-SCR-08, AT-SCR-06 |
+| ism-1817, 1818, 2013 and 2014: API clients are authenticated and authorised | Supports | Every call that reads or changes something needs a session, a token or a build's identity, and the right role | | AT-TEN-01, AT-ID-01 |
 | ism-1796 and 1797: **your** programs, installers and updates are signed | Supports | Signs them, after a person has approved them | Use it in your build | AT-PRG-01 |
 | ism-1796 and 1797: **Brigalow's own** are signed or have checksums | Partly supports | You build it from source, and check the version's code with whoever supplied it. **Releases aren't signed, and have no checksum files yet** | Do that check every time | [Azure setup](../guides/azure-setup.md) |
 | ism-1730: software bill of materials | Partly supports | `Cargo.lock` lists every library with its checksum. There's no standard file to download yet | Make one from your own images, with a tool such as Syft | |

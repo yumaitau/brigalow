@@ -175,11 +175,15 @@ pub async fn about(
     let built_from = option_env!("BRIGALOW_COMMIT").filter(|c| !c.is_empty());
     html(AboutTemplate { shell, built_from }.render())
 }
-pub async fn notices() -> impl IntoResponse {
-    (
-        [("content-type", "text/plain; charset=utf-8")],
-        include_str!("../static/notices.txt"),
-    )
+/// It has the exact version of every library, so it's only for people who can sign in.
+pub async fn notices(
+    State(state): State<AppState>,
+    Path(org): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    reader(&state, &headers, org).await?;
+    let text = include_str!("../static/notices.txt");
+    Ok(([("content-type", "text/plain; charset=utf-8")], text).into_response())
 }
 pub(crate) fn index(shell: Shell, p: &Principal) -> IndexTemplate {
     let topics = TOPICS.iter().filter(|t| t.shown(&shell));

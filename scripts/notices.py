@@ -21,6 +21,7 @@ OURS = [
     ("UI SDK core 0.1.0-beta.6 (stylesheet)", "Apache-2.0", "https://github.com/vercel-labs/ui", "ui-sdk-LICENSE"),
     ("Geist 5.3.0 (font)", "OFL-1.1", "https://github.com/vercel/geist-font", "fonts/OFL-Geist.txt"),
     ("IBM Plex Mono 5.3.2 (font)", "OFL-1.1", "https://github.com/IBM/plex", "fonts/OFL.txt"),
+    ("The Rust standard library", "MIT OR Apache-2.0", "https://github.com/rust-lang/rust", "../../../../LICENSE"),
 ]
 
 
@@ -54,7 +55,11 @@ def notices():
     for p in shipped():
         who = f"{p['name']} {p['version']}"
         lines.append(f"{who} | {p['license'] or 'see its licence file'} | {p['repository'] or 'https://crates.io/crates/' + p['name']}")
-        files = sorted(f for f in pathlib.Path(p["manifest_path"]).parent.iterdir() if f.is_file() and f.name.upper().startswith(NAMES))
+        # Some carry other people's code in a folder of its own, with its own licence.
+        top = pathlib.Path(p["manifest_path"]).parent
+        files = sorted(f for f in top.rglob("*") if f.is_file() and f.name.upper().startswith(NAMES) and f.suffix in ("", ".md", ".txt", ".html")
+                       or f.is_file() and f.name.upper().startswith(("LICENSE-", "LICENCE-")) and f.suffix not in (".rs", ".py"))
+        files = [f for f in files if not {"tests", "benches", "examples", "fuzz"} & set(f.relative_to(top).parts[:-1])]
         for f in files:
             add(f.read_text(errors="replace"), who)
         if not files:
