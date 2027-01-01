@@ -15,7 +15,7 @@
 </section>{% endif %}
 {% if !gaps.is_empty() %}<section class="panel" data-tone="warn" aria-labelledby="gaps-heading"><div class="panel-header"><h2 id="gaps-heading">Check who has these roles</h2></div><ul class="panel-body bullets">{% for gap in gaps %}<li>{{ gap }}</li>{% endfor %}</ul></section>{% endif %}
 {% if !wide.is_empty() %}<details class="panel disclosure" id="everything"><summary><h2>{% let many = self.see_everything() %}{% if many == 1 %}1 person sees{% else %}{{ many }} people see{% endif %} every project’s files</h2></summary>
-<p class="panel-body">These people have a role for the whole organisation, so nothing keeps them to one project, whatever other roles they have. <strong>A team’s files are only kept apart from people who aren’t on this list.</strong> To take somebody off it, open their name and untick the role, or take them out of its group.</p>
+<p class="panel-body">These people have a role for the whole organisation. A role in one project never makes it smaller. <strong>Whoever sees every file isn’t kept apart from any team.</strong> To change that, open their name and untick the role, or take them out of its group.</p>
 <table class="table" data-even><thead><tr><th scope="col">Name</th><th scope="col">Role for the whole organisation</th><th scope="col">What they see</th></tr></thead>
 <tbody>{% for w in wide %}<tr><td data-label="Name"><span class="note"><a class="cell-link" href="/orgs/{{ shell.org }}/users/{{ w.key }}">{{ w.name }}</a><small>{{ w.login }}</small></span></td><td data-label="Role for the whole organisation">{{ w.roles }}</td><td data-label="What they see">{{ w.sees }}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
 <section class="panel" aria-labelledby="people-heading">

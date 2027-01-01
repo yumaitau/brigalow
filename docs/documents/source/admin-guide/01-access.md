@@ -2104,7 +2104,7 @@ You don't have to do it in one day. People who still have a role for the whole o
 
 ## Check that it works
 
-1. Open **Users**. Once there are teams, a line above the people says how many see every project's files. Open it. **Everybody on that list sees everything,** so only people who should be there are. Everybody with a role for the whole organisation is there, with what it lets them see.
+1. Open **Users**. Once there are teams, a line above the people says how many see every project's files. Open it. It has everybody with a role for the whole organisation, with what they see. **Whoever has "Every file, in every project" beside their name isn't kept apart from any team,** so check that each one should be there.
 2. Look at **Check who has these roles**. It says which projects have nobody who can approve, only one, or nobody who can upload.
 3. Choose **Filter** and a project. That's everybody with a role in it, and where each role comes from.
 4. Open one person's page. **What their roles come to** says in words which files they see.
@@ -2165,4 +2165,4 @@ Nothing changes for anybody until you give out the first role in a project. The 
 | **Nobody can upload to** a project **yet** | The server's settings don't name the project | Step 4 under *Set up a team* |
 | Nobody can approve a file | The project has no approver besides whoever sent it, or the policy names people who've left | Give somebody the role there. If the policy names people, make a new one (SOP 7) |
 | The server doesn't start, and the log names **human.group_projects** | A mistake in that entry. The message says what | Correct it. On Azure, the old copy keeps running until then. With Docker or Kubernetes, the site is away |
-| A key custodian was given **Approver** in a project, and can't approve | A custodian never uploads or approves, whatever other roles they have | Give the role to somebody else |
+| A key custodian was given **Approver** in a project, and can't approve | A custodian never uploads or approves, whatever other roles they have. It does show them that project's files | Give the role to somebody else |

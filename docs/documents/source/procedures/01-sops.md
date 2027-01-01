@@ -1649,7 +1649,7 @@ Brigalow asks the owners and writes down what they say. **It doesn't stop anythi
 
 **Check it worked**
 
-- On **Users**, open the line that says how many people see every project's files. Nobody from the team is there.
+- On **Users**, open the line that says how many people see every project's files. Nobody from the team has **Every file, in every project** beside their name.
 - **Check who has these roles** says nothing about the project.
 - Somebody from the team uploads a harmless script and gets it signed. Then they upload one that needs a person, and a colleague approves it.
 - They open the address of a file from another project. It says **Page not found**.
@@ -1726,6 +1726,6 @@ Brigalow asks the owners and writes down what they say. **It doesn't stop anythi
 
 **Check it worked.** **Users** has no line about people who see every project's files, and no section for groups of one project. On an older version, look at who's under **Waiting for access**. Those are the people who only had roles in projects.
 
-**If it goes wrong.** If the older version doesn't start, and the log says that the identity file has an unknown field, step 3 was missed.
+**If it goes wrong.** If the older version doesn't start and its log says **invalid identity configuration**, step 3 was missed. If it says **database startup failed**, it's on the newer database. It needs the copy from before the upgrade (SOP 14).
 
 **Record.** The change number, the spreadsheet, and who decided that people may see everything again.

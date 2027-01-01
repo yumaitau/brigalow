@@ -473,7 +473,7 @@ pub async fn list(
         _ => vec![],
     };
     let wide = match on && wanted.is_empty() {
-        true => teams::everywhere(&rows),
+        true => teams::everywhere(&rows, &names),
         false => vec![],
     };
     let rows = rows

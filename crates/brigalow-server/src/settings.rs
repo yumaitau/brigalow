@@ -87,6 +87,7 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
 }
 /// Keeps trying until it's written down.
 pub async fn note(state: AppState) {
+    crate::teams::check(&state).await;
     let mut orgs: BTreeSet<Uuid> = BTreeSet::new();
     orgs.extend(
         state

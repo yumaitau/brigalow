@@ -196,7 +196,6 @@ async fn run() -> Result<(), &'static str> {
             .map(|mailer| tokio::spawn(brigalow_server::mail::run(app.clone(), mailer.clone()))),
     );
     background.push(tokio::spawn(brigalow_server::settings::note(app.clone())));
-    background.push(tokio::spawn(brigalow_server::teams::check(app.clone())));
     if app.portal.revocation.is_some() {
         let authorities = identity.iter().flat_map(|i| &i.config.authorities);
         let orgs: std::collections::BTreeSet<_> = authorities.map(|a| a.org_id).collect();

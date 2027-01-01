@@ -562,7 +562,7 @@ fn users_with_teams(project: Option<Uuid>) -> users::ListTemplate {
         tokens: vec![],
         builds: vec![],
         project: project.map(|p| (p, "Payroll".into())),
-        wide: crate::teams::everywhere(&all),
+        wide: crate::teams::everywhere(&all, &names),
         groups: match project {
             Some(_) => vec![],
             None => vec![
@@ -584,7 +584,7 @@ fn the_users_pages_say_where_a_role_counts() {
         "Approver given in Brigalow, the rest managed in Microsoft Entra ID",
         "Approver, for the whole organisation",
         "Every file, in every project",
-        "Only their own files, but they can send for every project",
+        "Only their own files. They can send for every project",
         "Only one person can approve in Finance and Payroll",
         "No such project",
     ] {

@@ -38,7 +38,7 @@ pub mod sessions;
 pub mod settings;
 mod siem;
 pub mod signing;
-pub mod teams;
+mod teams;
 pub mod threats;
 pub mod timestamps;
 #[cfg(test)]

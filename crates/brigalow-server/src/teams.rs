@@ -155,7 +155,10 @@ pub(crate) fn means(user: &User, names: &Names) -> Vec<String> {
     if custodian {
         let nothing = [Role::Submitter, Role::Approver];
         if user.projects.iter().any(|r| nothing.contains(&r.role)) {
-            said.push("A key custodian can\u{2019}t upload or approve anything, so Submitter and Approver in a project do nothing for them.".into());
+            said.push(
+                "A key custodian can\u{2019}t upload or approve anything, in a project either."
+                    .into(),
+            );
         }
     } else if all.contains(&Role::Submitter) && inside {
         said.push("They can send files for every project, because they have Submitter for the whole organisation.".into());
@@ -174,9 +177,9 @@ pub(crate) fn to_you(said: &str) -> String {
         (" them ", " you "),
         ("for them.", "for you."),
     ];
-    words
-        .iter()
-        .fold(said.to_string(), |said, (them, you)| said.replace(them, you))
+    words.iter().fold(said.to_string(), |said, (them, you)| {
+        said.replace(them, you)
+    })
 }
 /// Somebody whom nothing keeps to one project.
 pub(crate) struct Wide {
@@ -186,11 +189,11 @@ pub(crate) struct Wide {
     pub roles: String,
     /// Whether that shows them every project's files.
     pub every_file: bool,
-    pub sees: &'static str,
+    pub sees: String,
 }
 /// Everybody with a role for the whole organisation, whoever sees the most first. Taking those roles away is the step that keeps
 /// teams apart, so the page has to say who's left.
-pub(crate) fn everywhere(users: &[User]) -> Vec<Wide> {
+pub(crate) fn everywhere(users: &[User], names: &Names) -> Vec<Wide> {
     let here = users
         .iter()
         .filter(|u| !u.access.blocked && !u.roles().is_empty());
@@ -198,6 +201,11 @@ pub(crate) fn everywhere(users: &[User]) -> Vec<Wide> {
         .map(|user| {
             let roles = user.roles();
             let every_file = !wide(user).is_empty();
+            // A role in a project can show them more than this one does.
+            let files = match seen_in(user) {
+                none if none.is_empty() => "Only their own files".into(),
+                some => format!("Files in {}, and their own", named(names, some)),
+            };
             Wide {
                 key: crate::auth::hash(&user.actor),
                 name: user.name.clone(),
@@ -205,11 +213,11 @@ pub(crate) fn everywhere(users: &[User]) -> Vec<Wide> {
                 roles: words(&roles),
                 every_file,
                 sees: if every_file {
-                    "Every file, in every project"
+                    "Every file, in every project".into()
                 } else if roles.contains(&Role::KeyCustodian) {
-                    "Every key, and no files but their own"
+                    format!("Every key. {files}")
                 } else {
-                    "Only their own files, but they can send for every project"
+                    format!("{files}. They can send for every project")
                 },
             }
         })
@@ -330,18 +338,18 @@ pub(crate) fn unknown(state: &AppState, org: Uuid, names: &Names) -> Vec<String>
     missing.iter().map(say).collect()
 }
 /// Says the same in the server's own log when it starts, for whoever just changed the settings.
-pub async fn check(state: AppState) {
+pub(crate) async fn check(state: &AppState) {
     let all = state.identity.iter().flat_map(|i| &i.config.authorities);
     let orgs: BTreeSet<Uuid> = all.map(|a| a.org_id).collect();
     for org in orgs {
-        if settings(&state, org).next().is_none() {
+        if settings(state, org).next().is_none() {
             continue;
         }
         let tenant = state.store.whole(org, brigalow_store::Why::Settings);
         let Ok(names) = tenant.projects().await else {
             continue;
         };
-        for (_, one) in settings(&state, org) {
+        for (_, one) in settings(state, org) {
             if !names.iter().any(|(id, _)| *id == one.project) {
                 tracing::warn!(%org, project = %one.project, "group_projects names a project that isn't here, so its group gives nobody a role");
             }
@@ -503,7 +511,10 @@ mod tests {
         let you: Vec<String> = means(&omar, &names()).iter().map(|m| to_you(m)).collect();
         let you = you.join(" ");
         assert!(you.starts_with("You see the files of every project, because you have"));
-        assert!(!you.contains("heir roles") && !you.contains("hem "), "{you}");
+        assert!(
+            !you.contains("heir roles") && !you.contains("hem "),
+            "{you}"
+        );
         // Sends for everything, and approves in one.
         let sam = person(
             "sam",
@@ -520,15 +531,30 @@ mod tests {
             &[Role::KeyCustodian],
             &[(Role::Approver, PAYROLL, false)],
         );
-        assert!(says(&cara).contains("do nothing for them") && !says(&cara).contains("can send"));
-        let all = everywhere(&[
-            sam,
-            cara,
-            omar,
-            person("kim", &[], &[(Role::Approver, PAYROLL, false)]),
-        ]);
-        let all: Vec<_> = all.iter().map(|w| (&*w.name, w.every_file)).collect();
-        assert_eq!(all, [("omar", true), ("sam", false), ("cara", false)]);
+        assert!(says(&cara).contains("upload or approve anything, in a project either"));
+        // It does show her that project's files.
+        assert!(says(&cara).contains("every file in Payroll") && !says(&cara).contains("can send"));
+        let all = everywhere(
+            &[
+                sam,
+                cara,
+                omar,
+                person("kim", &[], &[(Role::Approver, PAYROLL, false)]),
+            ],
+            &names(),
+        );
+        let all: Vec<_> = all.iter().map(|w| (&*w.name, &*w.sees)).collect();
+        assert_eq!(
+            all,
+            [
+                ("omar", "Every file, in every project"),
+                (
+                    "sam",
+                    "Files in Payroll, and their own. They can send for every project"
+                ),
+                ("cara", "Every key. Files in Payroll, and their own"),
+            ]
+        );
     }
     #[test]
     fn each_project_is_checked_for_who_can_work_in_it() {
