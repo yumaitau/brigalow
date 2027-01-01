@@ -156,7 +156,10 @@ fn at_ops_07_a_signed_release_is_checked_as_the_guide_says() {
     let (fine, said) = run(place, files, None);
     assert!(fine && said.contains("Brigalow 0.0-test"), "{said}");
     let (fine, said) = run(place, brig, None);
-    assert!(fine && said.contains(&publisher.fingerprint()), "{said}");
+    assert!(
+        fine && shown(&said).contains(&publisher.fingerprint()),
+        "{said}"
+    );
 
     // A changed file. The list and its signature are still good, and the second step finds it.
     std::fs::write(folder.join("brigalow.tar"), "another image").unwrap();

@@ -189,7 +189,7 @@ def main():
     if a.brig:
         words = [a.brig, "verify", "--ca-file", str(a.root), "--signature", str(signature), "--json", str(folder / "SHA256SUMS")]
         done = subprocess.run(words, capture_output=True, text=True)
-        if done.returncode or json.loads(done.stdout)["cert_sha256_hex"] != a.signer:
+        if done.returncode or fingerprint(json.loads(done.stdout)["cert_sha256_hex"]) != a.signer:
             raise SystemExit(f"OpenSSL accepts the signature, and brig doesn't. Don't publish this.\n{done.stderr.strip()}")
         print("brig accepts it too.")
     stamp = pathlib.Path(f"{signature}.tsr")

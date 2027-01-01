@@ -25,6 +25,9 @@ pathlib.Path(sys.argv[-1].split("=", 1)[1]).write_text('{{"components": []}}')
 BRIG = f"""#!{sys.executable}
 import os, subprocess, sys
 words = sys.argv[1:]
+if words[0] == "verify":
+    print(os.environ["BRIG_SAYS"])
+    sys.exit()
 assert words[0] == "sign" and words[words.index("--format") + 1] == "cms", words
 who = os.environ["SIGNS_AS"]
 subprocess.run(["openssl", "cms", "-sign", "-binary", "-outform", "DER", "-md", "sha256", "-in", words[-1], "-signer", who + ".pem",
@@ -62,6 +65,9 @@ class Release(unittest.TestCase):
         names = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=release_files.ROOT, check=True, capture_output=True, text=True).stdout
         cls.version = version = release_files.version()
         for name in filter(None, names.split("\0")):
+            # Nothing here looks at pictures or finished documents, and they're nearly all of the size.
+            if name.endswith((".png", ".pdf", ".docx", ".mp4", ".gif", ".jpg", ".wav", ".mp3")):
+                continue
             if (release_files.ROOT / name).is_file() and not name.startswith(f"{release_files.RELEASES}{version}/"):
                 (cls.source / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(release_files.ROOT / name, cls.source / name)
@@ -162,6 +168,12 @@ class Release(unittest.TestCase):
         inside = subprocess.run(["tar", "-xzOf", self.folder / "source.tar.gz", f"brigalow-{self.version}/{name}"], check=True, capture_output=True).stdout
         self.assertEqual(inside, (self.source / name).read_bytes())
         self.assertIn("add --root and --signer", self.release(fine=False))
+        # brig writes a fingerprint with colons and capitals, as OpenSSL does.
+        with_brig = ("--root", str(self.keys / "root.pem"), "--signer", self.fingerprint(), "--brig", "brig")
+        self.env["BRIG_SAYS"] = json.dumps({"verified": True, "cert_sha256_hex": self.fingerprint()})
+        self.assertIn("brig accepts it too", self.release(*with_brig))
+        self.env["BRIG_SAYS"] = json.dumps({"verified": True, "cert_sha256_hex": self.fingerprint("colleague")})
+        self.assertIn("and brig doesn't", self.release(*with_brig, fine=False))
 
         # A file that changed, and then a list that was changed to match it.
         file, listed = self.folder / "brigalow.tar", self.folder / "SHA256SUMS"

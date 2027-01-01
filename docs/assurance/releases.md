@@ -100,7 +100,7 @@ python3 -I offline.py check .
 
 Keep this order. `offline.py` is one of the files that the first command checks. The last line says which version it is, so make sure that it's the one you asked for. An older version has a good signature as well.
 
-If you already have a `brig` that you trust, it can do step 1. Compare the long code after `cert_sha256_hex` with the fingerprint. It's the same one, without colons:
+If you already have a `brig` that you trust, it can do step 1. Compare the fingerprint after `cert_sha256_hex`, in the same way:
 
 ```bash
 brig verify --ca-file publisher-root.pem --signature SHA256SUMS.p7s --json brigalow-folder/SHA256SUMS
@@ -130,8 +130,10 @@ The files inside the folder say `"signed": false`. They were written before anyb
 | What | How | Result |
 | --- | --- | --- |
 | The commands above, exactly as they're written, in an empty place with only those three things | `crates/brig/tests/release.rs`, with Brigalow's own signing code and a key in software | Accepted by OpenSSL and by `brig` |
+| The same signature, on clean Linux computers (containers) with no network and no Brigalow | By hand, on Debian 13 with OpenSSL 3.5. On Debian 12 with OpenSSL 3.0, which had no Python, so without `offline.py` | Accepted. Refused after the list changed |
 | `brig sign --format cms` with a running server, a database and a timestamp | `crates/brigalow-server/tests/identity.rs` | Accepted by the same commands |
 | A changed list, a changed file, a signer from another authority, and an expired certificate with no timestamp | The same tests | Refused |
+| A signature with a timestamp, after the certificate ended | The server test, with a later date | Accepted by Brigalow's own check with the timestamp service's root certificate, and refused without it |
 | Another signer from the same authority | The same tests | OpenSSL and `brig` accept it. **Only the fingerprint shows it** |
 | The command for the publisher, from start to finish | `scripts/test_release_command.py`, with stand-ins for Docker, Syft and `brig` | Works, and changes no tag |
 
@@ -139,7 +141,7 @@ The files inside the folder say `"signed": false`. They were written before anyb
 
 ## For whoever publishes a version
 
-1. In the last commit, give the version its date in `docs/changes.md`, and set `released` in `docs/documents/documents.json`.
+1. In the last commit, give the version its date in `docs/changes.md`, and set `released` in `docs/documents/documents.json`, and put the version after `git checkout` in the [Azure guide](../guides/azure-setup.md) and in SOP 14's source.
 2. Run `python3 scripts/release_files.py make`, and commit `docs/releases/<version>`. It refuses to write a version twice, or when something isn't saved.
 3. **Make a fresh clone of that commit.** See whether it's ready. This changes nothing, and lists what's missing:
 

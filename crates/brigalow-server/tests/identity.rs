@@ -2093,6 +2093,27 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     assert!(accepted(&with_timestamp)
         .1
         .contains("timestamp_verified_at\": 1"));
+    // After the certificate ends, the signature only counts with its timestamp.
+    {
+        use brigalow_crypto::verify::{parse_anchors, verify_detached_cms_with, VerifyOptions};
+        let root = parse_anchors(&std::fs::read(secrets.join("ca.crt")).unwrap()).unwrap();
+        let (list, signed) = (
+            std::fs::read(&list).unwrap(),
+            std::fs::read(place.join("SHA256SUMS.p7s")).unwrap(),
+        );
+        let at = |time, tsa_anchors| {
+            let options = VerifyOptions {
+                tsa_anchors,
+                detached_timestamp: None,
+            };
+            verify_detached_cms_with(&list, &signed, &root, time, &options)
+        };
+        let now = u64::try_from(auth::now()).unwrap();
+        let ends = at(now, None).unwrap().not_after;
+        let later = u64::try_from(ends).unwrap() + 86_400;
+        assert!(at(later, None).is_err());
+        assert!(at(later, Some(&root[..])).is_ok());
+    }
     std::fs::write(&list, "another list").unwrap();
     for script in [step(0), step(2), with_timestamp] {
         let (fine, said) = accepted(&script);
