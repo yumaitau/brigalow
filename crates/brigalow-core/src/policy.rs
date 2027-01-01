@@ -95,6 +95,11 @@ impl Policy {
                         .get("ref_protected")
                         .is_some_and(|v| v == "true"))
     }
+    /// Whether a request may use this hash. It has to be the policy's own. Macros under a policy for uploads are the one
+    /// exception, because they always use SHA-256.
+    pub fn accepts(&self, hash: DigestAlgorithm) -> bool {
+        hash == self.digest || self.purpose == Purpose::Intake && hash.is_usual()
+    }
     pub fn authorise(
         &self,
         key: &KeyRecord,
@@ -252,6 +257,33 @@ mod tests {
         assert!(!policy.valid());
         policy.algorithms = vec![Algorithm::P256, Algorithm::Rsa3072];
         assert!(policy.valid());
+        // Another hash is for uploads, with an RSA key and no build record. Nothing else can be sent with it.
+        for hash in [DigestAlgorithm::Sha384, DigestAlgorithm::Sha512] {
+            assert!(policy.accepts(DigestAlgorithm::Sha256) && !policy.accepts(hash));
+            let rsa = Policy {
+                digest: hash,
+                purpose: Purpose::Intake,
+                algorithms: vec![Algorithm::Rsa3072],
+                ..policy.clone()
+            };
+            assert!(rsa.valid() && rsa.accepts(hash) && rsa.accepts(DigestAlgorithm::Sha256));
+            let wrong = [
+                Policy {
+                    purpose: Purpose::Test,
+                    ..rsa.clone()
+                },
+                Policy {
+                    algorithms: vec![Algorithm::P256],
+                    ..rsa.clone()
+                },
+                Policy {
+                    attestation: true,
+                    attestation_key: Some(Uuid::new_v4()),
+                    ..rsa.clone()
+                },
+            ];
+            assert!(wrong.iter().all(|p| !p.valid()));
+        }
 
         let mut submission = Submission {
             request_id: Uuid::new_v4(),

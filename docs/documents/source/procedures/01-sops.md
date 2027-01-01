@@ -759,7 +759,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    - **If one says Yes,** the old version can't start on this database, so don't try. Go back to a copy of the database from before the upgrade. Restore it to the time you noted before you upgraded and move to it, as in SOP 15. Before 1.83, Brigalow can't mark the move in its own audit log, so write it in your change record. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.
 
 ::: good
-We did both on Azure on 29 December 2026. The upgrade took 3 minutes, and the site answered every check while it ran. Going back to the earlier version, on another copy of the database, took 6.
+We did both on Azure on 29 December 2026. The upgrade took 3 minutes, and the site answered every check while it ran. Going back to the earlier version, on another copy of the database, took 6. On 1 January 2027 we upgraded from 1.105 to 1.114, which changes the database, in 4 minutes. The site answered all the time, and nothing was lost.
 :::
 
 **Record.** The change number, both versions, and the result of each check.

@@ -207,6 +207,22 @@ async fn at_azs_01_replaced_certificates_are_pinned_to_one_profile_and_root() {
     let policy = json_as(&f, &format!("/v1/orgs/{org}/projects/{project}/policies"), &admin, json!({"name":"managed","key":id,"purpose":"test","claims":{},"algorithms":["rsa3072"],"timestamp":"required"})).await;
     assert_eq!(policy.0, 201, "{}", policy.2);
     let policy = serde_json::from_str::<Value>(&policy.2).unwrap()["id"].clone();
+    // Microsoft's service is only asked for SHA-256. The same policy without another hash is fine.
+    let uploads = Uuid::new_v4();
+    let keys = format!("/v1/orgs/{org}/projects/{project}/keys");
+    let key =
+        json!({"remote_key":uploads,"algorithm":"rsa3072","purpose":"intake","offline":false});
+    assert_eq!(json_as(&f, &keys, &custodian, key).await.0, 201);
+    for name in ["certificate", "activate"] {
+        let path = format!("/v1/orgs/{org}/keys/{uploads}/{name}");
+        assert_eq!(json_as(&f, &path, &custodian, json!({})).await.0, 200);
+    }
+    for (digest, status) in [("sha384", 422), ("sha256", 201)] {
+        let body = json!({"name":"managed-uploads","key":uploads,"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"required","digest":digest});
+        let policies = format!("/v1/orgs/{org}/projects/{project}/policies");
+        let made = json_as(&f, &policies, &admin, body).await;
+        assert_eq!(made.0, status, "{digest} {}", made.2);
+    }
     let content = b"signed by a managed profile";
     let digest = {
         use sha2::Digest;

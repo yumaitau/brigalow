@@ -92,7 +92,7 @@ The [cryptographic inventory](cryptography.md) has every use.
 
 | Control | Brigalow | What it does | What you do | Evidence |
 | --- | --- | --- | --- | --- |
-| ism-0471: approved algorithms only | Partly supports | RSA 3072 or ECDSA P-256, with SHA-256, SHA-384 or SHA-512, for everything it signs in production. Its TLS connections also accept ChaCha20-Poly1305 and X25519. We haven't confirmed whether ASD approves those | Confirm the list with your assessor | [Inventory](cryptography.md) |
+| ism-0471: approved algorithms only | Partly supports | RSA 3072 or ECDSA P-256 with SHA-256 for everything it signs in production. With RSA, a policy can ask for SHA-384 or SHA-512 for uploaded files. Its TLS connections also accept ChaCha20-Poly1305 and X25519. We haven't confirmed whether ASD approves those | Confirm the list with your assessor | [Inventory](cryptography.md) |
 | ism-0476: RSA of at least 2048 bits, preferably 3072 | Supports | The Azure installation only accepts 3072 | | [Inventory](cryptography.md) |
 | ism-1766: SHA-2 of at least 224 bits, preferably SHA-384 or SHA-512 | Supports | SHA-256 unless you choose another. A policy can use SHA-384 or SHA-512 for scripts, programs and installers, with an RSA key. Macros, timestamps and the audit log use SHA-256 | Decide which hash you want, and make your policies with it | AT-POL-05, [Inventory](cryptography.md) |
 | ism-2050: signatures are checked against a trust chain, and for revocation | Partly supports | Before it gives a file out, it checks the signature, the chain, the dates and the purpose. **It doesn't check whether a certificate was revoked** | If your authority revokes the certificate, turn the key off (SOP 9) | AT-SCR-02, [Inventory](cryptography.md) |

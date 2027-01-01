@@ -5,6 +5,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | Folder | What’s in it |
 |----|----|
 | `trial-installation` | A whole installation by the guide, with recovery, on one page |
+| `clean-install` | A second installation by the guide, a restore, and an upgrade from 1.105 |
 | `windows-lab` | The five computers, with pictures of each result |
 | `folders` | Sending a whole folder |
 | `key-change` | Replacing the signing key without stopping |

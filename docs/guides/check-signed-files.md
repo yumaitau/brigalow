@@ -21,11 +21,13 @@ If the file is good, you'll see who signed it:
 Verified PowerShell Authenticode signature
   Subject:   CN=Example Code Signing,O=Example
   Issuer:    CN=Example Code Signing Root,O=Example
-  Algorithm: Rsa3072
+  Algorithm: Rsa3072 with SHA-256
   Timestamp: there is one, but it wasn't checked. Add --tsa-ca-file to check it
   SHA-256:   6d0c...
 This doesn't check whether the certificate has been revoked.
 ```
+
+The last line with a number is the file's own SHA-256. `Algorithm` says which hash the signature uses, and that can be SHA-384 or SHA-512 if the policy asked for it.
 
 **Read the Subject line.** The check passes for anything your certificate authority issued a signing certificate for, so make sure it's the publisher you expected.
 

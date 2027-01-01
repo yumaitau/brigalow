@@ -32,7 +32,7 @@ Cover these points in order:
 ## 9.4 To a security assessor
 
 - Keys are RSA 3072-bit, made in Azure Key Vault Premium’s HSM and marked non-exportable. Brigalow’s own identity can read and sign with them, and nothing else.
-- Scripts, programs and installers get standard Microsoft Authenticode signatures with SHA-256. Windows and `osslsigncode` both verify them. An installer’s signature also covers the names, sizes and times of the parts inside it.
+- Scripts, programs and installers get standard Microsoft Authenticode signatures, with SHA-256 unless the policy asks for SHA-384 or SHA-512. Windows and `osslsigncode` both verify them. An installer’s signature also covers the names, sizes and times of the parts inside it.
 - Office macros get Microsoft’s newest macro signature, called V3. Office 2024 accepts them, with its strictest macro settings on.
 - Nobody can approve their own upload. People who manage keys can’t upload or approve.
 - A missing or incomplete check never leads to a signature.

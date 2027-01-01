@@ -28,7 +28,7 @@ What Brigalow 1.115 doesn't do, and what that means for you. None of these has a
 
 ## Cryptography and releases
 
-- **Some things only use SHA-256.** Those are Office macros, timestamps, the audit log, the fingerprints of files, and anything signed with an ECDSA key or Azure Artifact Signing. A policy can use SHA-384 or SHA-512 for the rest. We haven't tried App Control with files signed that way.
+- **Some things only use SHA-256.** A policy can use SHA-384 or SHA-512 for uploaded scripts, programs and installers, with an RSA key of your own. Everything else stays on SHA-256: Office macros, what a pipeline signs by its hash, build records, timestamps, the audit log, the fingerprints of files, and anything signed with an ECDSA key or Azure Artifact Signing. We haven't tried App Control with files signed that way.
 - **No post-quantum algorithms.** There's [a plan](../decisions/0020-post-quantum.md) that depends on Microsoft, the HSM makers and certificate authorities.
 - TLS 1.2 is still accepted.
 - **It doesn't check whether a certificate was revoked.** Windows can, if your computers are set to. If your authority revokes the signing certificate, turn the key off (SOP 9).

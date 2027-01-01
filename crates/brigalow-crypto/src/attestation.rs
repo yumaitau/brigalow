@@ -20,6 +20,10 @@ pub fn provenance(backend: &dyn KeyBackend, key: &Key, request: &SignRequest) ->
     let repository = claim("repository")?;
     let commit = claim("sha")?;
     let workflow = claim("workflow")?;
+    // The record calls it SHA-256, so it has to be one.
+    if !request.submission.digest_alg.is_usual() {
+        return Err(Error::Algorithm);
+    }
     let digest = request
         .submission
         .digest

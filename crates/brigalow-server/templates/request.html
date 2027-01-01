@@ -18,7 +18,7 @@
 </div>
 <section class="panel" aria-labelledby="details-heading">
 <div class="panel-header"><h2 id="details-heading">Details</h2></div>
-<dl class="details"><dt>Requested by</dt><dd>{{ requester }}</dd><dt>SHA-256 of the file</dt><dd><code>{{ digest }}</code></dd><dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><code>{{ key_id }}</code>, {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}<p class="hint">This is how your organisation set up the key. It doesn’t mean every computer trusts it.</p></dd><dt>Request ID</dt><dd><code>{{ id }}</code></dd></dl>
+<dl class="details"><dt>Requested by</dt><dd>{{ requester }}</dd>{% if !is_script %}<dt>SHA-256 of the file</dt><dd><code>{{ digest }}</code></dd>{% endif %}<dt>Policy</dt><dd>{{ policy_name }}</dd><dt>Key</dt><dd><code>{{ key_id }}</code>, {{ algorithm }}</dd><dt>Trust</dt><dd>{{ trust }}<p class="hint">This is how your organisation set up the key. It doesn’t mean every computer trusts it.</p></dd><dt>Request ID</dt><dd><code>{{ id }}</code></dd></dl>
 </section>
 <section class="panel" aria-labelledby="gates-heading">
 <div class="panel-header"><h2 id="gates-heading">Checks before signing</h2><p>{% if gates.is_empty() %}None are set up for this policy.{% else %}These run once it’s approved. If one doesn’t pass, the file isn’t signed.{% endif %}</p></div>

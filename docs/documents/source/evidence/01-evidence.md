@@ -298,11 +298,12 @@ We then opened the `.zip` on Windows 11, with only signed scripts allowed. All f
 
 # What we tested in Azure
 
-These were done from 23 to 29 December 2026, in Azure Australia East.
+These were done from 23 December 2026 to 1 January 2027, in Azure Australia East.
 
 | What we did | What happened |
 |---|---|
 | Installed it by the *Azure Deployment Guide*, used it as a client would, broke it and deleted it, on 29 December 2026 | A working site in 28 minutes. An upgrade, a move to a restored database, going back to an earlier version, a lost signing key and a site that isn't on the internet all worked. `docs/proof/trial-installation` has each test, what we fixed, and what it didn't cover |
+| Installed 1.114 by the guide again, restored its database, and upgraded a 1.105 site with its data, on 1 January 2027 | 28 minutes to install, 9 to restore and check, and 4 to upgrade. The site answered all 105 checks during the upgrade. Signed files, the audit log and a waiting script were unchanged. `docs/proof/clean-install` says what it didn't cover |
 | Signed scripts and an ordinary file with an HSM key | OpenSSL, `osslsigncode` and Windows accepted them |
 | Sent a fingerprint straight to the script key, skipping the checks | Refused |
 | Installed Brigalow from nothing, with only our scripts | Ready in about 17 minutes. No password was typed, shown or saved |
@@ -825,6 +826,7 @@ Everything here is in the repository, in `docs/proof`. Each folder has a `README
 | Folder | What's in it |
 |---|---|
 | `trial-installation` | A whole installation by the guide, with recovery, on one page |
+| `clean-install` | A second installation by the guide, a restore, and an upgrade from 1.105 |
 | `windows-lab` | The five computers, with pictures of each result |
 | `folders` | Sending a whole folder |
 | `key-change` | Replacing the signing key without stopping |

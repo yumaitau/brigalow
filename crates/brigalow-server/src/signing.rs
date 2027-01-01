@@ -134,7 +134,8 @@ pub async fn submit(
     headers: HeaderMap,
     Json(input): Json<Submission>,
 ) -> Result<(StatusCode, Json<SignRequest>)> {
-    if !input.valid() {
+    // Only a policy for uploads can use another hash, and nobody sends a hash for those.
+    if !input.valid() || !input.digest_alg.is_usual() {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let tenant = state.store.tenant(org);
@@ -697,7 +698,10 @@ async fn unchanged(
     };
     let same =
         serde_json::to_value(&request.policy).ok() == serde_json::to_value(Some(&policy)).ok();
-    if !same || request.key.as_ref().map(|k| k.key.id) != Some(policy.key) {
+    if !same
+        || request.key.as_ref().map(|k| k.key.id) != Some(policy.key)
+        || !policy.accepts(request.submission.digest_alg)
+    {
         return Ok(Still::Changed);
     }
     // Whoever sent it took it back, or a reviewer said no. Either is final.

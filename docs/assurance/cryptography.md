@@ -6,7 +6,7 @@ How Brigalow 1.115 uses cryptography. It answers ism-2083. Brigalow has no crypt
 
 | Purpose | Algorithm | Done by | Where the key is | Who changes it |
 | --- | --- | --- | --- | --- |
-| Signing files, on Azure | RSA 3072 (PKCS #1 v1.5, as Authenticode needs) with SHA-256. A policy can choose SHA-384 or SHA-512 for scripts, programs and installers. Macros always get SHA-256 | Azure Key Vault Premium, in its HSM | In the HSM. It can't be exported | A key custodian, with a new key and certificate ([SOP 8](../documents/Brigalow-Standard-Operating-Procedures.pdf)) |
+| Signing files, on Azure | RSA 3072 (PKCS #1 v1.5, as Authenticode needs) with SHA-256. A policy can choose SHA-384 or SHA-512 for uploaded scripts, programs and installers. Macros, and what a pipeline signs by its hash, always get SHA-256 | Azure Key Vault Premium, in its HSM | In the HSM. It can't be exported | A key custodian, with a new key and certificate ([SOP 8](../documents/Brigalow-Standard-Operating-Procedures.pdf)) |
 | Signing files, with your own HSM | RSA 3072, with the same choice, or ECDSA P-256 with SHA-256 | Your HSM, through PKCS #11 | In the HSM, marked as not extractable | The same |
 | Signing files, with Azure Artifact Signing (optional) | RSA 3072 with SHA-256 | Microsoft's service. Japan East is the closest region | With Microsoft | Microsoft, about once a day |
 | Checking a signature before giving the file out | The same, and the certificate chain | `rsa` 0.10.0, `p256` 0.14.0, `rustls-webpki` 0.103 | Public keys only | |
@@ -35,7 +35,7 @@ How Brigalow 1.115 uses cryptography. It answers ism-2083. Brigalow has no crypt
 
 **No.** A file's signature only helps if Windows can check it, and Brigalow only signs with keys in an HSM. Azure Key Vault doesn't offer ML-DSA keys for use yet, though Microsoft has published a preview of the interface. Recent Windows is reported to sign with ML-DSA, and we haven't tried it. Brigalow's list of algorithms is fixed in its source, so adding one is a new version and not a setting. [The plan](../decisions/0020-post-quantum.md) has the order, and what each step waits for.
 
-ism-1917 asks for ML-DSA-87, ML-KEM-1024, SHA-384, SHA-512 and AES-256 by 2030. A policy can already ask for SHA-384 or SHA-512 in signatures, except for macros. Timestamps, the audit log and the fingerprints of files still use SHA-256. Put the rest in your transition plan (ism-2073), and keep timestamps on, because they show that a signature was made before an algorithm became weak.
+ism-1917 asks for ML-DSA-87, ML-KEM-1024, SHA-384, SHA-512 and AES-256 by 2030. A policy can already ask for SHA-384 or SHA-512 in the signatures of uploaded scripts, programs and installers. Everything else still uses SHA-256. Put the rest in your transition plan (ism-2073), and keep timestamps on, because they show that a signature was made before an algorithm became weak.
 
 ## What to check in your own installation
 

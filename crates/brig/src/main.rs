@@ -249,6 +249,7 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             "cert_sha256_hex": verified.cert_sha256_hex,
             "not_after": verified.not_after,
             "algorithm": format!("{:?}", verified.algorithm),
+            "hash": verified.hash.name(),
             "has_timestamp": verified.has_timestamp,
             "timestamp_verified_at": verified.timestamp_verified_at,
             "tsa_subject": verified.tsa_subject,
@@ -274,11 +275,12 @@ fn verify_artifact(args: &[std::ffi::OsString]) -> Result<String, String> {
             ""
         };
         Ok(format!(
-            "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?}\n  Timestamp: {}\n  SHA-256:   {}{covers}\nThis doesn\u{2019}t check whether the certificate has been revoked.",
+            "Verified {} signature\n  Subject:   {}\n  Issuer:    {}\n  Algorithm: {:?} with {}\n  Timestamp: {}\n  SHA-256:   {}{covers}\nThis doesn\u{2019}t check whether the certificate has been revoked.",
             verified.kind.label(),
             verified.subject,
             verified.issuer,
             verified.algorithm,
+            verified.hash.name(),
             ts_line,
             verified.artifact_sha256
         ))

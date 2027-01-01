@@ -47,10 +47,10 @@ pub(crate) async fn a_policy_chooses_the_hash(
     assert_eq!(page.matches("and macros with SHA-256.").count(), 2);
     assert!(page.contains("Signs with SHA-384") && page.contains("Signs with SHA-512"));
 
-    let chosen = service.bindings.iter().cloned().map(|b| Binding {
+    let chosen = service.bindings.iter().map(|b| Binding {
         auto_policy: "hash-auto".into(),
         review_policy: "hash-review".into(),
-        ..b
+        ..b.clone()
     });
     let chosen = Service {
         bindings: std::sync::Arc::new(chosen.collect()),

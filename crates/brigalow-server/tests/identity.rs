@@ -1854,6 +1854,12 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
             .0,
         422
     );
+    // A sender can't choose another hash than the policy's, even one that a policy for uploads may use.
+    let mut longer = input(policy.id);
+    longer["digest_alg"] = json!("sha384");
+    longer["digest"] = json!(vec![7; 48]);
+    let refused = request(&f, "POST", &submit, None, Some(&token), None, longer).await;
+    assert_eq!(refused.0, 400, "{}", refused.2);
     let replay = input(policy.id);
     assert_eq!(
         request(

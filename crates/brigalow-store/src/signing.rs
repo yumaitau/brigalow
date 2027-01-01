@@ -541,6 +541,8 @@ impl Tenant {
                     || policy.key != key_id
                 {
                     request.failure = Some("key_binding".into());
+                } else if !policy.accepts(request.submission.digest_alg) {
+                    request.failure = Some("algorithm".into());
                 } else {
                     request.failure = policy.authorise(&key.0, p, lab).err();
                 }
