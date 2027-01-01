@@ -65,7 +65,7 @@ Never let production computers trust the test certificate. Anyone who can get a 
 | | Key Vault HSM key (default) | Azure Artifact Signing (optional) |
 |---|---|---|
 | Where it signs | Australia | Overseas. Japan East is the closest region |
-| What leaves Australia | Nothing, unless you add timestamps | Fingerprints, never files |
+| What signing sends outside Australia | Nothing, unless you add timestamps | Fingerprints, never files |
 | Certificate | From your own authority. You renew it | From Microsoft, replaced about once a day |
 | Works with `AllSigned` | Yes | Not practically |
 | Works with App Control | Yes | Yes |
@@ -105,7 +105,7 @@ Use the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculato
 | Internet | Key Vault | any | **No** |
 | Brigalow | Entra ID, Azure, data collection endpoint | 443 | Yes |
 | Brigalow | Microsoft Graph, your threat feeds, build systems and webhook, if you use them | 443 | Yes |
-| Brigalow | The timestamp service | 80 or 443 | Yes |
+| Brigalow | The timestamp service, if you use one. HTTPS only | 443 | Yes |
 | Brigalow | Anywhere else | any | Yes. The template doesn't limit it. A firewall can (section 11) |
 
 ## Azure permissions

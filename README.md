@@ -371,7 +371,7 @@ cargo test --locked --workspace
 scripts/e2e.sh --context orbstack
 ```
 
-The full suite makes a throwaway database, HSM, sign-in service and timestamp service with new passwords and keys, runs everything against them, then removes them. It doesn't contact a CA or a real signing service. GitHub's computers run all of this before every release. See [local development](docs/development.md).
+The full suite makes a throwaway database, HSM, sign-in service and timestamp service with new passwords and keys, runs everything against them, then removes them. It doesn't contact a CA or a real signing service. GitHub's computers run all of this before a change reaches `main`. See [local development](docs/development.md).
 
 To check an audit log you've downloaded:
 

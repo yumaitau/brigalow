@@ -1,6 +1,6 @@
 # The short version
 
-**It works from start to finish.** Five people used Brigalow on five Windows computers to upload, check, approve, sign, share and run real files. Windows ran the signed ones. With the right settings, it refused the unsigned and altered ones.
+**It works from start to finish.** We used Brigalow with five test accounts on five Windows computers, to upload, check, approve, sign, share and run real files. Windows ran the signed ones. With the right settings, it refused the unsigned and altered ones.
 
 | Question | Answer | More in |
 |---|---|---|
@@ -11,7 +11,7 @@
 | Does it work on Windows 11 and in PowerShell 7? | Yes, but PowerShell 7 needs its own setting, and 7.7.1 has a fault | Section 7 |
 | Do signed files survive being downloaded and saved? | Downloaded, yes. **Saving a signed script in some editors can break it** | Section 7 |
 | Does it run in Azure, in Australia, with the key in an HSM? | Yes | Section 10 |
-| Do the automated tests pass? | Yes. There are more than 300, and all have to pass before every release | Section 11 |
+| Do the automated tests pass? | Yes. There are more than 300, and all have to pass before a change is accepted | Section 11 |
 | What happens when someone attacks it or gets it wrong? | We've tried six times, and fixed what we found. Some of it could have let a file be signed when it shouldn't have been. Each one is listed | Section 12 |
 | Has an outside company tested its security? | **No** | Section 14 |
 
@@ -21,7 +21,7 @@
 
 # How we tested on Windows
 
-On 24 December 2026 (Australian time), we built a small Windows network in Azure and gave five people their own accounts. They used the live test site in Azure Australia East, which signs with a key in Azure Key Vault's HSM. The network and the accounts have since been deleted.
+On 24 December 2026 (Australian time), we built a small Windows network in Azure, with accounts for five made-up people. **We ran those accounts ourselves, mostly with scripts. No real staff took part, so this shows that Brigalow and Windows work, and not how people get on with them.** The accounts used the live test site in Azure Australia East, which signs with a key in Azure Key Vault's HSM. The network and the accounts have since been deleted.
 
 | Computer | Used for | Person |
 |---|---|---|
@@ -50,7 +50,7 @@ The pictures here show Brigalow as it looked during these tests. It has looked d
 
 ## Getting access
 
-Each person signed in with their own password and authenticator code. At first, Brigalow let nobody in except Priya.
+Each account signed in with its own password and authenticator code. At first, Brigalow let nobody in except Priya.
 
 ![Kim has signed in, but nobody has given them a role](../proof/windows-lab/no-access.png)
 
@@ -334,7 +334,7 @@ These were done from 23 to 29 December 2026, in Azure Australia East.
 
 # What the automated tests cover
 
-There are more than 300. GitHub's computers run them before every release, and all have to pass. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
+There are more than 300. GitHub's computers run them before a change is accepted, and all have to pass. They run against a real database, a software HSM and a test sign-in service. The list is in `docs/acceptance-tests.md` in the repository.
 
 | Area | Examples |
 |---|---|
@@ -404,7 +404,7 @@ On 30 December we did it a third time, with jobs that come up months after an in
 | Dodging that check: an extra field, an address written differently, a different sign-in header | All refused, and nothing was saved. **An earlier draft let all three through,** which our reviewer found before release. Each action now checks for itself |
 | Approving in two tabs at once while access was being checked | One was signed. The other said it probably wasn't saved, and it wasn't. Tabs that were already open went on working |
 | An approver blocked before the second approval | The file wasn't signed |
-| An administrator with a second account, who gave each one a role and approved their own script | **It was signed.** Nothing here can tell that two accounts are one person. The log shows each step and can't be changed, and now every administrator gets an email |
+| An administrator with a second account, who gave each one a role and approved their own script | **It was signed.** Nothing here can tell that two accounts are one person. The log shows each step, and nobody can change it through Brigalow. Now every administrator gets an email too |
 | The same administrator trying to weaken the rules: a policy with the same name, one that needs nobody, their own roles, signing with the scripts key directly | Refused. With the server's settings changed too, risky scripts still weren't signed |
 | Two approvals and a rejection at the same moment, six times | Each ended one way: signed with two approvals, or rejected |
 | Swapping one file's stored signature for another's, with the website's database password | Brigalow wouldn't hand out the file. The database refused changes to files, decisions and the log |

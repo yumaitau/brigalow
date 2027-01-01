@@ -41,7 +41,7 @@ Their browser goes to your sign-in page and comes straight back, usually without
 - Until their session ends, someone who's lost a group role can still read what they could before. **Only sign them out** ends that.
 - If your sign-in asks for a second factor every time, reviewers will be asked more often.
 - Decisions through the API need a sign-in from the last five minutes too. The answer is 428 without one. The Azure CLI often reuses an older one, so decide on the website.
-- The API's own routes for keys, policies and API tokens don't ask again, because the installation uses them before anyone can sign in to the website. They still need the right role, and none of them gets a file past a reviewer.
+- The API's own routes for keys, policies and API tokens don't ask again, because the installation uses them before anyone can sign in to the website. They still need the right role. None of them gets an uploaded file past a reviewer. **Signing a fingerprint is different:** an administrator can make a policy for it that needs no approval, and Brigalow never sees that file. Leave keys for fingerprints turned off if you don't use them.
 - What someone sent waits for up to 15 minutes while they sign in. If they start again in another tab, only the latest one is kept.
 
 ## When a file needs two approvals
@@ -362,7 +362,7 @@ The key can't be copied out of the HSM, but someone who took over the server cou
 
 ![The audit log and its copies](diagrams/audit-chain.png)
 
-Every important action adds an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes, exports and build pipelines that were refused. For a program or installer, the upload's entry includes what the uploader said about where it came from. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
+These actions add an entry: sign-ins, uploads, results, decisions, downloads, access changes, key changes, exports and build pipelines that were refused. Someone who signs in but is blocked, or has no role yet, gets one too. **Opening a page, a sign-in that failed for another reason, and most refused actions don't.** Your sign-in service has its own log of sign-ins. Entries don't say which network address somebody used. For a program or installer, the upload's entry includes what the uploader said about where it came from. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
 
 ![The Audit log page](images/audit-log.png)
 

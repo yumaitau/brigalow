@@ -291,7 +291,9 @@ fn the_version_people_see_is_the_one_in_the_documents() {
     let changes = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/changes.md");
     let changes = std::fs::read_to_string(changes).unwrap();
     assert!(changes.contains(&format!("\n| {} |", crate::VERSION)));
-    // Whoever follows these gets the version they're reading about.
+    // Whoever follows these gets a version they can fetch: the newest with a tag, which can be older than this one.
+    let released = documents["common"]["released"].as_str().unwrap();
+    assert!(changes.contains(&format!("\n| {released} |")));
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
     for guide in [
         "guides/azure-setup.md",
@@ -304,7 +306,7 @@ fn the_version_people_see_is_the_one_in_the_documents() {
             .map(|t| t.split(['`', '\n', ' ']).next().unwrap())
             .collect();
         assert!(
-            !told.is_empty() && told.iter().all(|v| *v == crate::VERSION),
+            !told.is_empty() && told.iter().all(|v| *v == released),
             "{guide}: {told:?}"
         );
     }

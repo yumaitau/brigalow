@@ -134,7 +134,7 @@ Open **Audit log** as the administrator.
 ![Everything that just happened](images/audit-log.png)
 
 ::: say
-"Everything we just did is here: who uploaded, what the checks said, who approved and when. If anyone changes it, that shows, and your security team gets a copy in Sentinel as it happens."
+"Everything we just did is here: who uploaded, what the checks said, who approved and when. Entries are linked, so a change shows when you compare it with the copy that goes to your security team in Sentinel."
 :::
 
 ## Three more minutes: Office macros
@@ -196,7 +196,7 @@ If someone asks what happens on the computer, say that Windows runs unsigned pro
 # Questions they'll ask
 
 **Has it been tested?**
-Yes, from start to finish on a real Azure site. Five people used it on five Windows Server 2025 computers to upload, review, sign, share and run scripts, a workbook, a program and an installer. All 431 log entries reached Microsoft Sentinel unchanged. We've also practised restoring the database. *Test Evidence* has the results.
+Yes, from start to finish on a real Azure site. We used it with five test accounts on five Windows Server 2025 computers, to upload, review, sign, share and run scripts, a workbook, a program and an installer. All 431 log entries reached Microsoft Sentinel unchanged. We've also practised restoring the database. *Test Evidence* has the results.
 
 Signed files also worked on Windows 11 and in PowerShell 7.6. Macros ran in Office 2024, and in Excel in Microsoft 365 Apps. We haven't finished testing Word and PowerPoint there, and we haven't tested heavy use. Nobody outside the project has tested its security yet, so arrange that before you rely on it.
 
