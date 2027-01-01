@@ -441,13 +441,13 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
             .collect();
         assert_eq!(moved, [["priya"], ["newcomer"]][turn]);
         let asked = tenant.approvers().await.unwrap();
-        assert_eq!(asked.contains(&"priya".to_string()), turn == 1);
+        assert_eq!(asked.everybody().any(|a| a == "priya"), turn == 1);
         if turn == 0 {
             tenant
                 .queue_mail(
                     &format!("test:moved:{turn}"),
                     "priya",
-                    "test",
+                    brigalow_store::mail::Kind::Test,
                     "priya",
                     &json!({}),
                 )
@@ -545,7 +545,13 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
         ),
     ] {
         tenant
-            .queue_mail(&format!("late:{kind}"), "priya", kind, &subject, &details)
+            .queue_mail(
+                &format!("late:{kind}"),
+                "priya",
+                brigalow_store::mail::Kind::parse(kind).unwrap(),
+                &subject,
+                &details,
+            )
             .await
             .unwrap();
     }
@@ -564,7 +570,13 @@ async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() 
     // Once it's back on hold, there's nothing to tell.
     let details = json!({"name":"Evidence.ps1","by":"drew","reason":"Case closed","ends":week_ago + 86_400,"changed_at":week_ago});
     tenant
-        .queue_mail("late:again", "priya", "hold", &file.to_string(), &details)
+        .queue_mail(
+            "late:again",
+            "priya",
+            brigalow_store::mail::Kind::Hold,
+            &file.to_string(),
+            &details,
+        )
         .await
         .unwrap();
     sqlx::query("INSERT INTO brigalow.file_holds (org_id,intake_id,held,reason,changed_by) VALUES ($1,$2,true,'Reopened','priya')")
@@ -1130,7 +1142,13 @@ async fn at_mail_02_email_can_come_from_another_tenant() {
                 .await
                 .unwrap();
             tenant
-                .queue_mail(reason, who, "test", who, &json!({}))
+                .queue_mail(
+                    reason,
+                    who,
+                    brigalow_store::mail::Kind::Test,
+                    who,
+                    &json!({}),
+                )
                 .await
                 .unwrap();
         }
@@ -2141,7 +2159,14 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         let details =
             json!({"by":"priya","name":"release","project":project,"approvals":approvals});
         let id = Uuid::new_v4().to_string();
-        mail::tell_administrators(&state, org, "policy-new", &id, &details).await;
+        mail::tell_administrators(
+            &state,
+            org,
+            brigalow_store::mail::Kind::PolicyNew,
+            &id,
+            &details,
+        )
+        .await;
     }
     // One that still waits for a second administrator, and one that was confirmed before the message went.
     let (waits, confirmed) = (Uuid::new_v4(), Uuid::new_v4());
@@ -2156,14 +2181,35 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         .unwrap();
     for (id, name) in [(waits, "waits"), (confirmed, "second-look")] {
         let details = json!({"by":"priya","name":name,"project":"Payroll","approvals":1});
-        mail::tell_administrators(&state, org, "policy-waiting", &id.to_string(), &details).await;
+        mail::tell_administrators(
+            &state,
+            org,
+            brigalow_store::mail::Kind::PolicyWaiting,
+            &id.to_string(),
+            &details,
+        )
+        .await;
     }
     let details = json!({"by":"priya","confirmed_by":"jo","name":"second-look","project":"Payroll","approvals":1});
     let id = confirmed.to_string();
-    mail::tell_administrators(&state, org, "policy-new", &id, &details).await;
+    mail::tell_administrators(
+        &state,
+        org,
+        brigalow_store::mail::Kind::PolicyNew,
+        &id,
+        &details,
+    )
+    .await;
     let details = json!({"by":"priya","project":"Payroll","policy":"release","ends":now - 5});
     let id = Uuid::new_v4().to_string();
-    mail::tell_administrators(&state, org, "token-new", &id, &details).await;
+    mail::tell_administrators(
+        &state,
+        org,
+        brigalow_store::mail::Kind::TokenNew,
+        &id,
+        &details,
+    )
+    .await;
     mailer.deliver(&state, &tenant, 0).await.unwrap();
     let sent = outside.sent()[before..].to_vec();
     let priya = sent.iter().find(|m| m.0 == "priya@example.test").unwrap();

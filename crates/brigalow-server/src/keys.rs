@@ -114,7 +114,8 @@ pub async fn generate(
     Json(input): Json<Generate>,
 ) -> Result<(StatusCode, Json<KeyRecord>)> {
     let p = authenticate(&state, &headers, org, None, true).await?;
-    let tenant = state.store.tenant(org);
+    crate::web::within_reach(&p, project)?;
+    let tenant = state.store.acting_for(&p);
     if tenant.project_name(project).await?.is_none() {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
@@ -204,11 +205,12 @@ pub async fn mutate(
     operation: Operation,
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
     let p = authenticate(&state, &headers, org, None, true).await?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::Keys);
     let mut record = tenant
         .key(id)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    crate::web::within_reach(&p, record.project)?;
     if !p.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }

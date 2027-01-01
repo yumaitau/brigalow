@@ -98,7 +98,7 @@ pub async fn note(state: AppState) {
         for org in std::mem::take(&mut orgs) {
             if let Err(error) = state
                 .store
-                .tenant(org)
+                .whole(org, brigalow_store::Why::Settings)
                 .note_rules(&rules(&state, org))
                 .await
             {
@@ -151,9 +151,10 @@ pub(crate) fn without_a_person(
     }
 }
 /// Who approved something with a role they'd only just been given, or that was soon taken away again. An administrator can make a
-/// friend an approver for ten minutes, and otherwise nothing about the file would say so. It's a fact and not a verdict: new
-/// approvers have a first week too.
+/// friend an approver for ten minutes, and otherwise nothing about the file would say so. A role in another project has nothing to do
+/// with it. It's a fact and not a verdict: new approvers have a first week too.
 pub(crate) fn short_lived(
+    project: Uuid,
     changes: &[RoleChange],
     approvals: &[(&str, i64)],
     people: &crate::people::People,
@@ -163,6 +164,7 @@ pub(crate) fn short_lived(
         let theirs: Vec<_> = changes
             .iter()
             .filter(|c| c.actor == **who && c.had != c.has)
+            .filter(|c| c.project.is_none_or(|p| p == project))
             .collect();
         // Times are whole seconds, so one in the same second as the approval counts for whichever side makes sense.
         let from = theirs.iter().rposition(|c| c.has && c.at <= *approved);
@@ -361,6 +363,7 @@ mod tests {
             had,
             has,
             block: false,
+            project: None,
         };
         let day = 86_400;
         let t = 100 * day;
@@ -376,7 +379,7 @@ mod tests {
             change("back", t - 4 * day, true, false),
             change("late", t + 8 * day, true, false),
         ];
-        let said = |who: &str| short_lived(&all, &[(who, t)], &people).pop();
+        let said = |who: &str| short_lived(Uuid::nil(), &all, &[(who, t)], &people).pop();
         let fred = said("fred").unwrap();
         assert!(
             fred.contains("1 minute before") && fred.contains("taken away 10 minutes after"),
@@ -390,7 +393,9 @@ mod tests {
             .contains("lost the Approver role in Brigalow 3 hours after"));
         // All in one second, as a program would do it.
         let quick = [change("bot", t, false, true), change("bot", t, true, false)];
-        let bot = short_lived(&quick, &[("bot", t)], &people).pop().unwrap();
+        let bot = short_lived(Uuid::nil(), &quick, &[("bot", t)], &people)
+            .pop()
+            .unwrap();
         assert!(
             bot.contains("given the Approver role in Brigalow less than a minute before")
                 && bot.contains("taken away"),
@@ -402,7 +407,9 @@ mod tests {
             ..change("vic", at, had, has)
         };
         let blocked = [block(t - 60, false, true), block(t + 60, true, false)];
-        let vic = short_lived(&blocked, &[("vic", t)], &people).pop().unwrap();
+        let vic = short_lived(Uuid::nil(), &blocked, &[("vic", t)], &people)
+            .pop()
+            .unwrap();
         assert!(
             vic.contains("was unblocked 1 minute before")
                 && vic.contains("They were blocked 1 minute after"),
@@ -413,9 +420,18 @@ mod tests {
             assert_eq!(said(who), None, "{who}");
         }
         assert_eq!(
-            short_lived(&all, &[("fred", t), ("nora", t)], &people).len(),
+            short_lived(Uuid::nil(), &all, &[("fred", t), ("nora", t)], &people).len(),
             2
         );
+        // A role in another project has nothing to do with this file.
+        let (payroll, finance) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let there = RoleChange {
+            project: Some(payroll),
+            ..change("zoe", t - 60, false, true)
+        };
+        let there = std::slice::from_ref(&there);
+        assert_eq!(short_lived(payroll, there, &[("zoe", t)], &people).len(), 1);
+        assert!(short_lived(finance, there, &[("zoe", t)], &people).is_empty());
     }
     #[test]
     fn each_rule_that_changed_is_named() {

@@ -269,7 +269,13 @@ async fn stop(
             let reason = format!("key-revoked:{id}:{}", user.actor);
             let none = serde_json::json!({});
             tenant
-                .queue_mail(&reason, &user.actor, "key-revoked", &subject, &none)
+                .queue_mail(
+                    &reason,
+                    &user.actor,
+                    brigalow_store::mail::Kind::KeyRevoked,
+                    &subject,
+                    &none,
+                )
                 .await?;
         }
     }
@@ -430,7 +436,7 @@ pub async fn watch(state: AppState, orgs: Vec<Uuid>) {
     loop {
         every.tick().await;
         for org in &orgs {
-            let tenant = state.store.tenant(*org);
+            let tenant = state.store.whole(*org, brigalow_store::Why::Certificates);
             let Ok(keys) = tenant.active_keys().await else {
                 continue;
             };

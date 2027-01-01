@@ -113,6 +113,7 @@ Most keys have one certificate that a custodian imports. Azure Artifact Signing 
 - API tokens: for systems without OIDC. Hashed at rest, scoped to one project and one policy, mandatory expiry.
 - Tenancy: `org_id` on every tenant table, enforced in the store layer and tested by cross-tenant access tests on every endpoint.
 - Routes: `brigalow-server/src/routes.rs` has every address, with a rule for what it may show: nothing about files, one thing by its ID, a list or a count, or closed to people who only have roles in projects. Uploads and folders keep their part of the list beside their handlers. To add an address, add a line with its rule. The tests then ask for it, and say what else they need to know (AT-TEN-02).
+- Projects: somebody can have roles in single projects. Each transaction says how far it reaches, and a rule on every table with files in it leaves out the rest. What's only right when nothing is left out, such as whether a file was stopped, is asked for the whole organisation, with a reason ([decision 0023](decisions/0023-teams.md)).
 
 ## Configuration and secrets
 

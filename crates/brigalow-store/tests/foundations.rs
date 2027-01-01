@@ -507,7 +507,15 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
     }
     for (name, login) in [(new.1, Some(new.1)), ("0a1b2c3d-4e5\u{2026}", None)] {
         search_tenant
-            .remember_sign_in(who, name, false, login, &[], false, i64::from(i32::MAX))
+            .remember_sign_in(
+                who,
+                name,
+                false,
+                login,
+                (&[], &[]),
+                false,
+                i64::from(i32::MAX),
+            )
             .await
             .unwrap();
     }
@@ -1227,7 +1235,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
             .queue_mail(
                 &format!("alice-{i}"),
                 "alice",
-                "review",
+                brigalow_store::mail::Kind::Review,
                 &format!("req-a-{i}"),
                 &serde_json::json!({}),
             )
@@ -1239,7 +1247,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
             .queue_mail(
                 &format!("bob-{i}"),
                 "bob",
-                "review",
+                brigalow_store::mail::Kind::Review,
                 &format!("req-b-{i}"),
                 &serde_json::json!({}),
             )

@@ -139,7 +139,34 @@ impl Admin {
         })
     }
     pub async fn migrate(&self) -> Result<(), Error> {
-        Ok(MIGRATOR.run(&self.pool).await?)
+        MIGRATOR.run(&self.pool).await?;
+        self.fill_in_senders().await
+    }
+    /// Says who sent each request from before migration 0043. That means unpacking every record, which takes half a minute for
+    /// 100,000 of them, and signing would wait for all of it if it were part of the migration. So it comes after, a few at a time.
+    /// Everything works before it's done, only slower for people with roles in projects. If it's interrupted, the next run
+    /// carries on.
+    async fn fill_in_senders(&self) -> Result<(), Error> {
+        let mut after = (Uuid::nil(), Uuid::nil());
+        loop {
+            let last: Option<(Uuid, Uuid)> = sqlx::query_as(
+                "WITH batch AS (
+                     SELECT org_id, id FROM brigalow.sign_requests WHERE sender IS NULL AND record IS NOT NULL AND (org_id, id) > ($1, $2)
+                     ORDER BY org_id, id LIMIT 200),
+                 done AS (
+                     UPDATE brigalow.sign_requests r SET sender=r.record->>'requester' FROM batch
+                     WHERE r.org_id=batch.org_id AND r.id=batch.id)
+                 SELECT org_id, id FROM batch ORDER BY org_id DESC, id DESC LIMIT 1",
+            )
+            .bind(after.0)
+            .bind(after.1)
+            .fetch_optional(&self.pool)
+            .await?;
+            match last {
+                Some(last) => after = last,
+                None => return Ok(()),
+            }
+        }
     }
     /// Same UUID/name is idempotent; conflicts never rename an existing tenant.
     pub async fn create_org(&self, org_id: Uuid, name: &str) -> Result<bool, Error> {

@@ -22,7 +22,7 @@ use brigalow_core::{
     keys::{KeyRecord, KeyState},
     macros::summary,
     policy::{Format, Policy, RequestState, Submission},
-    rbac::{Action, Principal, Role, Scope},
+    rbac::{Action, Principal, Scope},
     similar::{self, Code},
     Purpose,
 };
@@ -31,7 +31,7 @@ use brigalow_store::{
     again::Which,
     folders::{Place, Source},
     intake::{display_state, Group, Listed},
-    within, PATIENCE,
+    within, Why, PATIENCE,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -419,8 +419,17 @@ pub fn enabled(state: &AppState, org: Uuid) -> bool {
 }
 /// What any project here takes, besides scripts.
 pub(crate) fn takes(state: &AppState, org: Uuid) -> Takes {
+    takes_where(state, org, |_| true)
+}
+/// The same, for the projects that this person has a role in.
+pub(crate) fn takes_for(state: &AppState, p: &Principal) -> Takes {
+    takes_where(state, p.org_id, |project| {
+        p.allows_in(Action::Read, project)
+    })
+}
+fn takes_where(state: &AppState, org: Uuid, theirs: impl Fn(Uuid) -> bool) -> Takes {
     let bindings = state.intake.iter().flat_map(|s| s.bindings.iter());
-    let mine = bindings.filter(|b| b.org == org);
+    let mine = bindings.filter(|b| b.org == org && theirs(b.project));
     let none = Takes {
         without_review: WithoutReview::Nothing,
         ..Takes::default()
@@ -440,16 +449,22 @@ pub(crate) fn takes_in(state: &AppState, org: Uuid, project: Uuid) -> Takes {
 pub(crate) fn takes_uploads(state: &AppState, org: Uuid, project: Uuid) -> bool {
     service(state).is_ok_and(|s| s.binding(org, project).is_some())
 }
-/// Every project here that files can be uploaded to, with its name.
-pub(crate) async fn projects(state: &AppState, org: Uuid) -> Result<Vec<(Uuid, String)>> {
-    let tenant = state.store.tenant(org);
+/// Every project that files can be uploaded to, with its name. Somebody with roles in projects only hears about the ones where
+/// they may upload.
+pub(crate) async fn projects(state: &AppState, p: &Principal) -> Result<Vec<(Uuid, String)>> {
+    let tenant = state.store.acting_for(p);
     let mut projects = vec![];
-    for b in service(state)?.bindings.iter().filter(|b| b.org == org) {
+    let theirs = |b: &&Binding| b.org == p.org_id && uploads_to(p, b.project);
+    for b in service(state)?.bindings.iter().filter(theirs) {
         if let Some(name) = tenant.project_name(b.project).await? {
             projects.push((b.project, name));
         }
     }
     Ok(projects)
+}
+/// Whether this person's pages talk about uploading to a project. It doesn't say that they may: an auditor reads about it too.
+fn uploads_to(p: &Principal, project: Uuid) -> bool {
+    p.in_projects.is_empty() || p.allows_in(Action::Submit, project)
 }
 /// The policies that uploads use now.
 pub(crate) fn policies_in_use(state: &AppState, org: Uuid) -> Vec<InUse> {
@@ -649,7 +664,7 @@ fn halt_notice(
 }
 /// The policies whose key doesn't sign, and why. Only what uploads use is looked into.
 async fn stopped(state: &AppState, org: Uuid) -> Result<Vec<Silent>> {
-    let (tenant, now) = (state.store.tenant(org), crate::auth::now());
+    let (tenant, now) = (state.store.whole(org, Why::Keys), crate::auth::now());
     let active = tenant.active_keys().await?;
     let said = crate::revocation::said(state, &tenant, org, &active).await?;
     let why = |key: &Uuid| {
@@ -692,26 +707,30 @@ async fn stopped(state: &AppState, org: Uuid) -> Result<Vec<Silent>> {
 /// What to tell people before they upload, if a key that uploads need can't sign.
 pub(crate) async fn no_key(
     state: &AppState,
-    org: Uuid,
+    p: &Principal,
     project: Option<Uuid>,
 ) -> Result<Option<NoKey>> {
-    no_key_for(state, org, project, None).await
+    no_key_for(state, p, project, None).await
 }
 /// The same for one kind of file, or for all of them.
 async fn no_key_for(
     state: &AppState,
-    org: Uuid,
+    p: &Principal,
     project: Option<Uuid>,
     kind: Option<Kind>,
 ) -> Result<Option<NoKey>> {
     let Some(service) = state.intake.as_ref() else {
         return Ok(None);
     };
-    if !service
-        .bindings
-        .iter()
-        .any(|b| b.org == org && project.is_none_or(|p| b.project == p))
-    {
+    let org = p.org_id;
+    // A key in somebody else's project is none of their business, and doesn't stop them.
+    let theirs = |b: &&Binding| match project {
+        Some(project) => b.project == project,
+        None => uploads_to(p, b.project),
+    };
+    let bindings = service.bindings.iter().filter(|b| b.org == org);
+    let bindings: Vec<Binding> = bindings.filter(theirs).cloned().collect();
+    if bindings.is_empty() {
         return Ok(None);
     }
     if crate::manage::setup(state, org).await?.is_some() {
@@ -723,17 +742,22 @@ async fn no_key_for(
     }
     let stopped = stopped(state, org).await?;
     let of = (project, kind);
-    Ok(no_key_notice(&service.bindings, org, of, &stopped))
+    Ok(no_key_notice(&bindings, org, of, &stopped))
 }
 /// The same for people who look after keys and policies, with which key it is and why.
-pub(crate) async fn halt(state: &AppState, org: Uuid) -> Result<Option<Halt>> {
+pub(crate) async fn halt(state: &AppState, p: &Principal) -> Result<Option<Halt>> {
+    let org = p.org_id;
     let Some(service) = state.intake.as_ref().filter(|_| enabled(state, org)) else {
         return Ok(None);
     };
-    let stopped = stopped(state, org).await?;
+    let theirs = |project| crate::manage::may_see_in(p, project);
+    let bindings = service.bindings.iter().filter(|b| theirs(b.project));
+    let bindings: Vec<Binding> = bindings.cloned().collect();
+    let mut stopped = stopped(state, org).await?;
+    stopped.retain(|s| theirs(s.project));
     let lists = state.portal.revocation.as_ref();
     let lists = lists.map(|l| l.names()).unwrap_or_default();
-    Ok(halt_notice(&service.bindings, org, &stopped, &lists))
+    Ok(halt_notice(&bindings, org, &stopped, &lists))
 }
 /// Uploads hold a lot of memory while they're read, so they take turns.
 pub(crate) async fn turn(state: &AppState) -> Result<tokio::sync::SemaphorePermit<'_>> {
@@ -746,9 +770,10 @@ pub(crate) async fn zip_turn(state: &AppState) -> Result<tokio::sync::OwnedSemap
     turn.map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))
 }
 /// Whether some files go to particular people instead of anyone with the Approver role.
-pub(crate) async fn names_reviewers(state: &AppState, org: Uuid) -> Result<bool> {
-    let tenant = state.store.tenant(org);
-    let in_use = policies_in_use(state, org).into_iter();
+pub(crate) async fn names_reviewers(state: &AppState, p: &Principal) -> Result<bool> {
+    let tenant = state.store.acting_for(p);
+    let in_use = policies_in_use(state, p.org_id).into_iter();
+    let in_use = in_use.filter(|(project, ..)| p.allows_in(Action::Read, *project));
     for (project, name, _) in in_use.filter(|(.., uses)| uses.by_a_person()) {
         let policy = tenant.policy_named(project, &name).await?;
         let rule = policy.and_then(|p| p.approval);
@@ -781,26 +806,22 @@ pub(crate) fn routes() -> Vec<crate::routes::Route> {
         Route::get(SIGNED, One(File), download_api),
     ]
 }
-/// Reviewers and auditors see every upload; everyone else sees only their own.
-pub(crate) fn sees_all(p: &Principal) -> bool {
-    p.human
-        && p.roles.iter().any(|r| {
-            matches!(
-                r,
-                Role::OrgAdmin | Role::ProjectAdmin | Role::Approver | Role::Auditor
-            )
-        })
+/// Whose uploads to list for this person: only their own, unless they see what others sent too. With a role in a project, the
+/// database leaves out the other projects.
+pub(crate) fn whose(p: &Principal) -> Option<&str> {
+    (!p.sees_others()).then_some(p.actor.as_str())
 }
+/// One upload, for somebody who may see it: whoever sent it, and the reviewers, auditors and administrators of its project.
 pub(crate) async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Listed> {
     let mut listed = state
         .store
-        .tenant(p.org_id)
+        .acting_for(p)
         .intake_only(id)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     crate::again::mark(state, p.org_id, std::iter::once(&mut listed)).await?;
     if !p.permits_scope(listed.intake.project, None)
-        || !(sees_all(p) || listed.intake.principal.actor == p.actor)
+        || !(p.sees_all_in(listed.intake.project) || listed.intake.principal.actor == p.actor)
     {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
@@ -832,14 +853,14 @@ async fn now_page(
 ) -> Result<String> {
     service(&state)?;
     let session = web::session(&state, &by_itself(&headers), org).await?;
-    if !session.principal.allows(Action::Read) {
+    if !session.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     Ok(now_says(&visible(&state, &session.principal, id).await?))
 }
 /// The file itself. Check that this person can see it first.
 async fn content(state: &AppState, p: &Principal, id: Uuid) -> Result<Vec<u8>> {
-    let found = state.store.tenant(p.org_id).intake(id).await?;
+    let found = state.store.acting_for(p).intake(id).await?;
     let (_, content) = found.ok_or(WebError(StatusCode::NOT_FOUND))?;
     content.ok_or(WebError(StatusCode::GONE))
 }
@@ -1039,7 +1060,7 @@ pub(crate) async fn accept(
     }
     let access = state
         .store
-        .tenant(p.org_id)
+        .acting_for(p)
         .access(p.credential_owner.as_ref().unwrap_or(&p.actor))
         .await
         .map_err(|_| Refused::Broken)?;
@@ -1066,7 +1087,7 @@ pub(crate) async fn accept(
         name: name.into(),
         sha256: format!("{:x}", Sha256::digest(&content)),
         size: content.len(),
-        principal: p.clone(),
+        principal: p.as_sender(project),
         state: intake::State::Scanning,
         report: None,
         verdict: None,
@@ -1080,7 +1101,7 @@ pub(crate) async fn accept(
     };
     state
         .store
-        .tenant(p.org_id)
+        .acting_for(p)
         .create_intake(&record, &content, place, gb_a_day)
         .await
         .map_err(|e| match e {
@@ -1109,7 +1130,7 @@ pub async fn resume(state: &AppState, org: Uuid) -> std::result::Result<(), brig
     let Some(service) = &state.intake else {
         return Ok(());
     };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Checking);
     let working = service.working();
     tenant.keep_intakes(&working).await?;
     for (record, folder) in tenant.take_over(&working).await? {
@@ -1136,7 +1157,8 @@ pub async fn let_go(state: &AppState) {
     service.windows.close();
     let orgs: std::collections::BTreeSet<_> = service.bindings.iter().map(|b| b.org).collect();
     for org in orgs {
-        if state.store.tenant(org).let_go(&working).await.is_err() {
+        let tenant = state.store.whole(org, Why::Checking);
+        if tenant.let_go(&working).await.is_err() {
             tracing::warn!(
                 "files being checked weren't handed over; they'll be picked up in two minutes"
             );
@@ -1181,7 +1203,7 @@ async fn process(
 ) -> std::result::Result<(), brigalow_store::Error> {
     use brigalow_store::Error;
     let service = state.intake.as_ref().ok_or(Error::Invalid)?.clone();
-    let tenant = state.store.tenant(record.principal.org_id);
+    let tenant = state.store.whole(record.principal.org_id, Why::Checking);
     let places = places(
         intake::kind(&record.name),
         record.size,
@@ -1572,7 +1594,7 @@ pub(crate) async fn new_unread(
     seen: &str,
 ) -> Result<bool> {
     let listed = visible(state, p, id).await?;
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let content = match content(state, p, id).await {
         Ok(content) => content,
         Err(WebError(StatusCode::GONE)) => return Ok(false),
@@ -1678,10 +1700,10 @@ pub(crate) async fn same_code(
     lines: &str,
     longest: std::time::Duration,
 ) -> Result<SameCode> {
-    if !sees_all(p) {
+    let listed = visible(state, p, id).await?;
+    if !p.sees_all_in(listed.intake.project) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    let listed = visible(state, p, id).await?;
     let name = listed.intake.name.clone();
     let content = content(state, p, id).await?;
     let _alone = tokio::time::timeout(A_LOOK, LOOKING.acquire())
@@ -1723,7 +1745,7 @@ pub(crate) async fn same_code(
     };
     let some_lines = !lines.is_empty();
     let until = tokio::time::Instant::now() + longest;
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let all = tenant.signed_code().await?;
     let (mut files, mut cut) = (vec![], all.len() >= brigalow_store::register::MOST_CODE);
     for some in all.chunks(200) {
@@ -1808,7 +1830,7 @@ async fn submit(
         // The name decides the kind, but the file had to be one of that kind to be taken. See `artifact::check`.
         _ => binding.reviewed_under(intake::kind(&record.name)),
     };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Checking);
     let policy = tenant
         .policy_named(record.project, name)
         .await
@@ -1905,11 +1927,11 @@ pub(crate) async fn signed(
     id: Uuid,
     ticket: Option<&str>,
 ) -> Result<(String, Vec<u8>)> {
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let listed = visible(state, p, id).await?;
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let request = tenant
         .sign_request(id)
         .await?
@@ -1953,7 +1975,8 @@ pub(crate) async fn signed(
         .await?;
     // Builds collect the same copy again and again. Someone downloading it from the site is done with ours.
     if !p.human {
-        tenant.collected(id).await?;
+        let kept = state.store.whole(p.org_id, Why::Collected);
+        kept.collected(id).await?;
     }
     Ok((listed.intake.name, bytes))
 }
@@ -2025,7 +2048,7 @@ pub(crate) fn involved(listed: &Listed) -> Vec<&str> {
 }
 async fn people_in(state: &AppState, p: &Principal, listed: &[Listed]) -> Result<People> {
     let actors = listed.iter().flat_map(involved);
-    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors).await?)
+    Ok(People::load(&state.store.acting_for(p), &p.actor, actors).await?)
 }
 /// The newest uploads, for the overview.
 pub(crate) struct Summary {
@@ -2033,11 +2056,11 @@ pub(crate) struct Summary {
     pub recent: Vec<Row>,
 }
 pub(crate) async fn summary(state: &AppState, p: &Principal) -> Result<Summary> {
-    let all = sees_all(p);
+    let all = p.sees_others();
     let mut listed = state
         .store
-        .tenant(p.org_id)
-        .intakes((!all).then_some(p.actor.as_str()), None, None)
+        .acting_for(p)
+        .intakes(whose(p), None, None)
         .await?;
     crate::again::mark(state, p.org_id, listed.iter_mut()).await?;
     let people = people_in(state, p, &listed[..listed.len().min(5)]).await?;
@@ -2224,13 +2247,13 @@ async fn render_list(
     endings: &[Uuid],
 ) -> Result<Html<String>> {
     let p = &session.principal;
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
-    let projects = projects(state, org).await?;
-    let all = sees_all(p);
-    let whose = (!all).then_some(p.actor.as_str());
+    let tenant = state.store.acting_for(p);
+    let projects = projects(state, p).await?;
+    let all = p.sees_others();
+    let whose = whose(p);
     let wanted = (!search.is_empty()).then_some(search);
     let mut listed = tenant.intakes(whose, wanted, show.group()).await?;
     let sizes = tenant.group_sizes(whose, wanted).await?;
@@ -2251,10 +2274,10 @@ async fn render_list(
     let busy = sizes.iter().any(|(g, n)| *g == Group::Busy && *n > 0);
     let filters = filters(&sizes, show);
     let only = tenant.access(&p.actor).await?.file_types;
-    let (takes, accept) = choices(takes(state, org), only.as_deref());
-    let can_upload = p.allows(Action::Submit) && !projects.is_empty();
+    let (takes, accept) = choices(takes_for(state, p), only.as_deref());
+    let can_upload = p.allows_somewhere(Action::Submit) && !projects.is_empty();
     let no_key = match can_upload {
-        true => no_key(state, org, None).await?,
+        true => no_key(state, p, None).await?,
         false => None,
     };
     Ok(Html(
@@ -2345,7 +2368,7 @@ async fn upload_form(
     service(&state)?;
     web::check_origin(&state, &headers)?;
     let session = web::session(&state, &headers, org).await?;
-    if !session.principal.allows(Action::Submit) {
+    if !session.principal.allows_somewhere(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let _turn = turn(&state).await?;
@@ -2382,6 +2405,7 @@ async fn upload_form(
     web::csrf(&session, csrf.as_deref())?;
     let project = project
         .filter(|p| service(&state).is_ok_and(|s| s.binding(org, *p).is_some()))
+        .filter(|project| session.principal.allows_in(Action::Submit, *project))
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     let mut errors = vec![];
     if too_many {
@@ -2854,8 +2878,8 @@ fn stop_and_care<'a>(
         // The question a reviewer is asked has its own button.
         let asked = page.news.as_ref().is_some_and(|n| n.can_stop);
         if (shown_signed(listed) || page.waits) && !asked {
-            let owner = state.store.tenant(p.org_id).owners(&[id]).await?;
-            let owner = owner.get(&id).and_then(|(owner, _)| owner.as_deref());
+            let owner = state.store.acting_for(p).owners(&[id]).await?;
+            let owner = owner.get(&id).and_then(|o| o.owner.as_deref());
             let (what, maker) = (
                 (listed.intake.project, page.kind),
                 from.credential_owner.as_deref(),
@@ -2864,9 +2888,86 @@ fn stop_and_care<'a>(
                 crate::again::may_stop(state, p, what, &from.actor, maker, owner).await?;
         }
         if outcome::state(listed) == "signed" {
-            let care = crate::owners::view(state, p, id, &from.actor, current).await?;
+            let care =
+                crate::owners::view(state, p, id, (listed.intake.project, &from.actor), current)
+                    .await?;
             page.care = care.map(Box::new);
         }
+        Ok(())
+    })
+}
+/// What the log says about a file that this person sees: the rules it was signed under, and why a rejection was taken back. Apart
+/// from `page`, like the part above.
+fn history<'a>(
+    state: &'a AppState,
+    p: &'a Principal,
+    listed: &'a Listed,
+    rules: bool,
+    page: &'a mut PageTemplate,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+    Box::pin(async move {
+        let (org, id) = (p.org_id, listed.intake.id);
+        let (tenant, now) = (state.store.acting_for(p), crate::auth::now());
+        if rules {
+            // About this file's own rules and approvers, which they see here anyway.
+            let log = state.store.whole(org, Why::History);
+            if let Some((request, name)) = listed
+                .request
+                .as_ref()
+                .and_then(|r| Some((r, r.policy.clone()?)))
+            {
+                let approvers = request.approval.iter().flat_map(|a| &a.rule.approvers);
+                let people = People::load(&tenant, &p.actor, approvers.map(String::as_str)).await?;
+                let at = listed.checked_at.unwrap_or(listed.created_at);
+                let rules = crate::settings::rules_until(&log, org, at).await?;
+                let without = crate::settings::without_a_person(&rules, listed.intake.project, at);
+                page.rules = Some((
+                    name,
+                    crate::settings::approvals_needed(request.approval.as_ref(), &people),
+                    without,
+                ));
+                let today = [(0, crate::settings::rules(state, org))];
+                let today = crate::settings::without_a_person(&today, listed.intake.project, now);
+                page.rules_now = today.filter(|today| without.is_some_and(|then| then != *today));
+                let approvals = crate::register::approvals(listed);
+                if !approvals.is_empty() {
+                    let changes = crate::settings::role_changes(&log, org).await?;
+                    let who = changes
+                        .iter()
+                        .flat_map(|c| [c.actor.as_str(), c.by.as_str()]);
+                    let people = People::load(&tenant, &p.actor, who).await?;
+                    page.short_lived = crate::settings::short_lived(
+                        listed.intake.project,
+                        &changes,
+                        &approvals,
+                        &people,
+                    );
+                }
+            }
+        }
+        let mistaken = |r: &brigalow_store::approvals::Progress| {
+            r.failure.as_deref() == Some(brigalow_core::policy::MISTAKEN)
+        };
+        if listed.request.as_ref().is_some_and(mistaken) {
+            let log = state.store.whole(org, Why::History);
+            page.why_mistaken = log.why_mistaken(id).await?;
+        }
+        Ok(())
+    })
+}
+/// The stopped file that this one has all the code of, for a reviewer.
+fn like<'a>(
+    state: &'a AppState,
+    p: &'a Principal,
+    listed: &'a Listed,
+    page: &'a mut PageTemplate,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+    Box::pin(async move {
+        let Ok(bytes) = content(state, p, listed.intake.id).await else {
+            return Ok(());
+        };
+        let all = state.store.whole(p.org_id, Why::SameBytes);
+        page.like = like_a_stopped_one(&all, &listed.intake, &bytes).await?;
         Ok(())
     })
 }
@@ -2879,14 +2980,16 @@ async fn page(
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
     let p = &session.principal;
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let listed = visible(&state, p, id).await?;
+    // Whether they see what others sent for this project.
+    let staff = p.sees_all_in(listed.intake.project);
     let people = people_in(&state, p, std::slice::from_ref(&listed)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
     let now = crate::auth::now();
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     let name = &listed.intake.name;
     // A program was read when it was checked, so its page never needs the file.
     let reading = match intake::kind(name) {
@@ -2917,7 +3020,7 @@ async fn page(
     if outcome::lost_its_key(&listed)
         && no_key_for(
             &state,
-            org,
+            p,
             Some(listed.intake.project),
             Some(intake::kind(name)),
         )
@@ -2936,7 +3039,7 @@ async fn page(
         let before = crate::changes::before(&state, p, &listed, reading, query.page.max(1));
         page.remember(before.await?);
     }
-    if sees_all(p) && outcome::state(&listed) == "awaiting_approval" {
+    if staff && outcome::state(&listed) == "awaiting_approval" {
         if let Some((other, who, at)) = tenant.same_from_another(id).await? {
             let blocked = crate::again::blocked(&state, org, &[other]).await?;
             if blocked.is_empty() {
@@ -2945,7 +3048,7 @@ async fn page(
             }
         }
     }
-    if sees_all(p) && outcome::state(&listed) == "awaiting_approval" {
+    if staff && outcome::state(&listed) == "awaiting_approval" {
         let by = loaded_by(&tenant, &listed.intake).await?;
         let by = by
             .into_iter()
@@ -2967,10 +3070,8 @@ async fn page(
         }
     }
     // Worked out again each time, because the other one may have been stopped while this one was waiting.
-    if sees_all(p) && outcome::state(&listed) == "awaiting_approval" {
-        if let Ok(bytes) = content(&state, p, id).await {
-            page.like = like_a_stopped_one(&tenant, &listed.intake, &bytes).await?;
-        }
+    if staff && outcome::state(&listed) == "awaiting_approval" {
+        like(&state, p, &listed, &mut page).await?;
     }
     if outcome::state(&listed) == "awaiting_approval" {
         // Whoever may see this one may see that one: it's from the same person, for the same project.
@@ -2991,7 +3092,7 @@ async fn page(
         page.sent_since = newer.map(|n| (n.id, When(n.at)));
     }
     let signed = outcome::state(&listed) == "signed";
-    page.same_code = signed && sees_all(p) && page.kind != Kind::Program && page.deleted.is_none();
+    page.same_code = signed && staff && page.kind != Kind::Program && page.deleted.is_none();
     let feeds = crate::threats::of(&state.portal.threats, org);
     if let Some(verdict) = &listed.intake.verdict {
         let known = crate::threats::explain(&feeds, &tenant, &verdict.reasons).await?;
@@ -3011,7 +3112,7 @@ async fn page(
         page.stop();
     }
     if signed {
-        match crate::folders::need(&state, org, &listed).await? {
+        match crate::folders::need(&state, p, &listed).await? {
             Some(crate::folders::Need::Older) => {
                 let one = vec![(id, listed.intake.name.clone(), listed.deleted_at.is_some())];
                 let link = format!("/orgs/{org}/scripts/{id}/check-again");
@@ -3023,42 +3124,7 @@ async fn page(
             None => {}
         }
     }
-    if signed && sees_all(p) {
-        if let Some((request, name)) = listed
-            .request
-            .as_ref()
-            .and_then(|r| Some((r, r.policy.clone()?)))
-        {
-            let approvers = request.approval.iter().flat_map(|a| &a.rule.approvers);
-            let people = People::load(&tenant, &p.actor, approvers.map(String::as_str)).await?;
-            let at = listed.checked_at.unwrap_or(listed.created_at);
-            let rules = crate::settings::rules_until(&tenant, org, at).await?;
-            let without = crate::settings::without_a_person(&rules, listed.intake.project, at);
-            page.rules = Some((
-                name,
-                crate::settings::approvals_needed(request.approval.as_ref(), &people),
-                without,
-            ));
-            let today = [(0, crate::settings::rules(&state, org))];
-            let today = crate::settings::without_a_person(&today, listed.intake.project, now);
-            page.rules_now = today.filter(|today| without.is_some_and(|then| then != *today));
-            let approvals = crate::register::approvals(&listed);
-            if !approvals.is_empty() {
-                let changes = crate::settings::role_changes(&tenant, org).await?;
-                let who = changes
-                    .iter()
-                    .flat_map(|c| [c.actor.as_str(), c.by.as_str()]);
-                let people = People::load(&tenant, &p.actor, who).await?;
-                page.short_lived = crate::settings::short_lived(&changes, &approvals, &people);
-            }
-        }
-    }
-    let mistaken = |r: &brigalow_store::approvals::Progress| {
-        r.failure.as_deref() == Some(brigalow_core::policy::MISTAKEN)
-    };
-    if listed.request.as_ref().is_some_and(mistaken) {
-        page.why_mistaken = tenant.why_mistaken(id).await?;
-    }
+    history(&state, p, &listed, signed && staff, &mut page).await?;
     if let Some(look) = tenant.last_look(id).await? {
         page.steps[1].again = Some((When(look.at), look.finished));
     }
@@ -3076,7 +3142,7 @@ async fn page(
     }
     let mut current = !page.now_blocked();
     if signed {
-        let mine = (!sees_all(p)).then_some(p.actor.as_str());
+        let mine = (!staff).then_some(p.actor.as_str());
         let on_lists = crate::again::listed(&state, org).await?;
         if let Some(v) = tenant.versions(&[id], mine, &on_lists).await?.remove(&id) {
             current &= v.current();
@@ -3091,7 +3157,7 @@ async fn page(
         }
     }
     stop_and_care(&state, p, &listed, current, &mut page).await?;
-    if session.principal.allows(Action::Audit) {
+    if p.allows_in(Action::Audit, listed.intake.project) {
         page.downloads = outcome::state(&listed) == "signed";
         page.hold = crate::retention::holds(&tenant, &session.principal.actor, Some(id))
             .await?
@@ -3569,7 +3635,7 @@ async fn original_page(
     service(&state)?;
     let session = web::session(&state, &headers, org).await?;
     let p = &session.principal;
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let listed = visible(&state, p, id).await?;
@@ -3589,7 +3655,7 @@ async fn original_page(
     let content = content(&state, p, id).await?;
     state
         .store
-        .tenant(org)
+        .acting_for(p)
         .record(
             &p.actor,
             "script.read",
@@ -3642,10 +3708,10 @@ async fn upload_api(
     body: Body,
 ) -> Result<Response> {
     let p = caller(&state, &headers, org, Some(project), true).await?;
-    if !takes_uploads(&state, org, project) || !p.permits_scope(project, None) {
+    if !takes_uploads(&state, org, project) || !reaches(&p, project) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !p.allows(Action::Submit) {
+    if !p.allows_in(Action::Submit, project) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let _turn = turn(&state).await?;
@@ -3685,6 +3751,10 @@ async fn upload_api(
         },
     )
 }
+/// Whether somebody may hear that this project is here. In a team, that takes a role in it.
+pub(crate) fn reaches(p: &Principal, project: Uuid) -> bool {
+    p.permits_scope(project, None) && (!p.only_in_projects() || p.allows_in(Action::Read, project))
+}
 /// A whole request, once whoever sent it is known. Nothing is kept for anyone else.
 pub(crate) async fn read(body: Body, most: usize) -> Result<Vec<u8>> {
     let bytes = axum::body::to_bytes(body, most).await;
@@ -3710,7 +3780,7 @@ async fn scope(state: &AppState, org: Uuid, binding: Option<&Binding>) -> Result
     let Some(b) = binding else { return Ok(None) };
     Ok(state
         .store
-        .tenant(org)
+        .whole(org, Why::WhoIsAsking)
         .policy_named(b.project, &b.auto_policy)
         .await?
         .map(|p| Scope {
@@ -3724,11 +3794,12 @@ async fn api_principal(
     org: Uuid,
     id: Uuid,
 ) -> Result<Principal> {
-    let listed = state.store.tenant(org).intake_only(id).await?;
+    let unknown = state.store.whole(org, Why::WhoIsAsking);
+    let listed = unknown.intake_only(id).await?;
     let project = listed.map(|l| l.intake.project);
     let p = caller(state, headers, org, project, false).await?;
     service(state)?;
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     Ok(p)
@@ -3753,10 +3824,10 @@ async fn known_api(
     Json(wanted): Json<Wanted>,
 ) -> Result<Json<serde_json::Value>> {
     let p = caller(&state, &headers, org, Some(project), true).await?;
-    if !takes_uploads(&state, org, project) || !p.permits_scope(project, None) {
+    if !takes_uploads(&state, org, project) || !reaches(&p, project) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     if wanted.files.len() > 500 {
@@ -3764,7 +3835,7 @@ async fn known_api(
     }
     let (names, sha256): (Vec<_>, Vec<_>) =
         wanted.files.into_iter().map(|f| (f.name, f.sha256)).unzip();
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&p);
     let mut sent = tenant
         .already_sent(project, &p.actor, &names, &sha256)
         .await?;

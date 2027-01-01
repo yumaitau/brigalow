@@ -634,397 +634,11 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         assert_eq!(fetch(&f, &reviewer, &path).await.0, 200, "{path}");
     }
 
-    // AT-SCR-09: a pipeline's risky script waits for a person, and its token can then fetch it.
-    let bearer = |token: &str, method: &str, path: String, body: &'static [u8]| {
-        let request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("authorization", format!("Bearer {token}"))
-            .body(Body::from(body))
-            .unwrap();
-        f.router.clone().oneshot(request)
-    };
-    let mut tokens = vec![];
-    for policy in [ids[0], ids[1], f.objects[0][2]] {
-        let issued = json_as(
-            &f,
-            &format!("/v1/orgs/{org}/tokens"),
-            &admin,
-            json!({"project":project,"policy":policy,"expires_at":auth::now() + 600}),
-        )
-        .await;
-        assert_eq!(issued.0, 201, "{}", issued.2);
-        let issued: Value = serde_json::from_str(&issued.2).unwrap();
-        tokens.push(issued["token"].as_str().unwrap().to_string());
-    }
-    for (token, script, expected) in [
-        (
-            &tokens[0],
-            &b"RISKY from a pipeline"[..],
-            "awaiting_approval",
-        ),
-        (&tokens[1], b"harmless from a pipeline", "signed"),
-        // Another policy's token can't borrow the portal's key.
-        (&tokens[2], b"wrong token", "failed"),
-    ] {
-        let upload = format!("/v1/orgs/{org}/projects/{project}/scripts?name=Pipeline.ps1");
-        let sent = bearer(token, "POST", upload, script).await.unwrap();
-        assert!(sent.status().is_success());
-        let sent = sent.into_body().collect().await.unwrap().to_bytes();
-        let sent: Value = serde_json::from_slice(&sent).unwrap();
-        assert_eq!(sent["warnings"], json!([]));
-        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
-        assert_eq!(settle(&f, &reviewer, id).await["status"], expected);
-        let signed = || format!("/v1/orgs/{org}/scripts/{id}/signed");
-        if expected == "awaiting_approval" {
-            let early = bearer(token, "GET", signed(), b"").await.unwrap();
-            assert_eq!(early.status(), 409);
-            let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
-            let done = json_as(&f, &decide, &reviewer, json!({"decision":"approve"})).await;
-            assert!(done.0.is_success(), "{}", done.2);
-            assert_eq!(settle(&f, &reviewer, id).await["status"], "signed");
-        }
-        let fetched = bearer(token, "GET", signed(), b"").await.unwrap();
-        let wanted = if expected == "failed" { 409 } else { 200 };
-        assert_eq!(fetched.status(), wanted);
-        // A build that collects its copy starts the time it's kept again. A person downloading one doesn't.
-        let collected = |id: Uuid| {
-            sqlx::query_scalar::<_, bool>("SELECT collected_at IS NOT NULL FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2")
-                .bind(org)
-                .bind(id)
-                .fetch_one(&f.admin)
-        };
-        assert_eq!(collected(id).await.unwrap(), wanted == 200);
-        assert!(!collected(signed_id).await.unwrap());
-    }
-
-    folders::a_token_can_send_one(&f, [&tokens[1], &tokens[0]], &reviewer).await;
-
-    // AT-SCR-10: a pipeline hears about line endings when it uploads, and the script is still signed as it is.
-    for (name, script, codes) in [
-        ("Linux.ps1", &b"Get-Date\n"[..], vec!["unix-line-endings"]),
-        (
-            "Mixed.psm1",
-            b"Get-Date\r\nGet-Date\n",
-            vec!["unix-line-endings"],
-        ),
-        ("Windows.ps1", b"Get-Date\r\n", vec![]),
-    ] {
-        let upload = format!("/v1/orgs/{org}/projects/{project}/scripts?name={name}");
-        let sent = bearer(&tokens[1], "POST", upload, script).await.unwrap();
-        assert_eq!(sent.status(), 202);
-        let sent = sent.into_body().collect().await.unwrap().to_bytes();
-        let sent: Value = serde_json::from_slice(&sent).unwrap();
-        let warnings = sent["warnings"].as_array().unwrap();
-        let said: Vec<_> = warnings
-            .iter()
-            .map(|w| w["code"].as_str().unwrap())
-            .collect();
-        assert_eq!(said, codes, "{name}");
-        assert!(warnings.iter().all(|w| w["message"]
-            .as_str()
-            .unwrap()
-            .contains("Windows line endings")));
-        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
-        assert_eq!(settle(&f, &reviewer, id).await["status"], "signed");
-        let signed = format!("/v1/orgs/{org}/scripts/{id}/signed");
-        let signed = bearer(&tokens[1], "GET", signed, b"").await.unwrap();
-        let signed = signed.into_body().collect().await.unwrap().to_bytes();
-        assert!(signed.starts_with(script));
-    }
-
-    // AT-SCR-11: a build system's own short-lived identity works instead of an API token.
-    let claims = |repository: &str, branch: &str, pipeline: &str| {
-        json!({"aud":format!("brigalow:{org}"),"repository":repository,
-            "ref":format!("refs/heads/{branch}"),"sub":pipeline,"run_id":"4242"})
-    };
-    let address = |name: &str| format!("/v1/orgs/{org}/projects/{project}/scripts?name={name}");
-    let ours = claims(
-        "acme/scripts",
-        "main",
-        "repo:acme/scripts:ref:refs/heads/main",
-    );
-    for (name, script, expected, signed) in [
-        (
-            "Identity.ps1",
-            &b"harmless with an identity"[..],
-            "signed",
-            200,
-        ),
-        (
-            "Risky.ps1",
-            b"RISKY with an identity",
-            "awaiting_approval",
-            409,
-        ),
-    ] {
-        let expires = auth::now() + 5;
-        let mut brief = ours.clone();
-        brief["exp"] = json!(expires);
-        let brief = mint(&f, brief, false, "RS256").await;
-        let sent = bearer(&brief, "POST", address(name), script).await;
-        let sent = sent.unwrap();
-        assert_eq!(sent.status(), 202, "{name}");
-        let sent = sent.into_body().collect().await.unwrap().to_bytes();
-        let sent: Value = serde_json::from_slice(&sent).unwrap();
-        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
-        assert_eq!(settle(&f, &reviewer, id).await["status"], expected);
-        // The first one runs out, which doesn't stop the signing. A new one carries on from there.
-        while auth::now() <= expires {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        let status = || format!("/v1/orgs/{org}/scripts/{id}");
-        let copy = || format!("/v1/orgs/{org}/scripts/{id}/signed");
-        let late = bearer(&brief, "GET", status(), b"").await.unwrap();
-        assert_eq!(late.status(), 401);
-        let fresh = mint(&f, ours.clone(), false, "RS256").await;
-        let found = bearer(&fresh, "GET", status(), b"").await.unwrap();
-        let found = found.into_body().collect().await.unwrap().to_bytes();
-        let found: Value = serde_json::from_slice(&found).unwrap();
-        assert_eq!(found["status"], expected);
-        let found = bearer(&fresh, "GET", copy(), b"").await.unwrap();
-        assert_eq!(found.status(), signed, "{name}");
-        if signed == 200 {
-            let found = found.into_body().collect().await.unwrap().to_bytes();
-            assert!(found.starts_with(script));
-            // A later run finds it already signed and sends nothing, so the log is all that says it has a copy.
-            let mut later = ours.clone();
-            later["run_id"] = json!("4343");
-            let later = mint(&f, later, false, "RS256").await;
-            // It says what it's for, and nothing it says there can stop it. An older server ignores that.
-            for ticket in ["CHG%2042%0A%E2%80%8B", "%0A", "x&more=1"] {
-                let path = format!("{}?reference={ticket}", copy());
-                let again = bearer(&later, "GET", path, b"").await.unwrap();
-                assert_eq!(again.status(), 200, "{ticket}");
-            }
-            let log = f
-                .store
-                .whole(org, brigalow_store::Why::Tests)
-                .audit_page(0, 1000)
-                .await
-                .unwrap();
-            let runs: Vec<_> = log
-                .iter()
-                .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
-                .map(|e| e.details["run_id"].as_str().unwrap_or("none"))
-                .collect();
-            assert_eq!(runs, ["4242", "4343", "4343", "4343"]);
-            let tickets: Vec<_> = log
-                .iter()
-                .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
-                .map(|e| e.details["reference"].as_str().unwrap_or("none"))
-                .collect();
-            assert_eq!(tickets, ["none", "CHG 42", "none", "x"]);
-            // Somebody who starts from the ticket finds it.
-            let found = html(&admin, format!("/orgs/{org}/audit?q=CHG%2042")).await;
-            assert!(found.contains("Ticket CHG 42. Run 4343"));
-            let page = html(&admin, format!("/orgs/{org}/scripts/{id}/downloads")).await;
-            assert!(page.contains(", run 4343, for ticket CHG 42</td>"));
-        }
-        // Another trusted pipeline can't see it.
-        let other = claims(
-            "acme/scripts",
-            "main",
-            "repo:acme/scripts:environment:other",
-        );
-        let other = mint(&f, other, false, "RS256").await;
-        for path in [status(), copy()] {
-            let hidden = bearer(&other, "GET", path, b"").await.unwrap();
-            assert_eq!(hidden.status(), 404);
-        }
-    }
-    // AT-SCR-21: a build asks what it's already sent, so nothing goes twice and nobody approves the same version twice.
-    let known = |who: Value, project: Uuid, files: Value| {
-        let f = &f;
-        async move {
-            let token = mint(f, who, false, "RS256").await;
-            let request = Request::builder()
-                .method("POST")
-                .uri(format!("/v1/orgs/{org}/projects/{project}/scripts/known"))
-                .header("authorization", format!("Bearer {token}"))
-                .header("content-type", "application/json")
-                .body(Body::from(json!({ "files": files }).to_string()))
-                .unwrap();
-            let answer = f.router.clone().oneshot(request).await.unwrap();
-            let status = answer.status().as_u16();
-            let body = answer.into_body().collect().await.unwrap().to_bytes();
-            let body: Value = serde_json::from_slice(&body).unwrap_or_default();
-            let mut files: Vec<(String, String)> = body["files"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|f| {
-                    (
-                        f["name"].as_str().unwrap().into(),
-                        f["status"].as_str().unwrap().into(),
-                    )
-                })
-                .collect();
-            files.sort();
-            (status, files)
-        }
-    };
-    let one = |name: &str, content: &[u8]| json!({"name":name,"sha256":format!("{:x}", Sha256::digest(content))});
-    let files = json!([
-        one("Identity.ps1", b"harmless with an identity"),
-        one("Risky.ps1", b"RISKY with an identity"),
-        one("Risky.ps1", b"RISKY and changed"),
-        one("Renamed.ps1", b"harmless with an identity"),
-    ]);
-    let found = |name: &str, status: &str| (name.to_string(), status.to_string());
-    assert_eq!(
-        known(ours.clone(), project, files.clone()).await,
-        (
-            200,
-            vec![
-                found("Identity.ps1", "signed"),
-                found("Risky.ps1", "awaiting_approval")
-            ]
-        )
-    );
-    // Two jobs of one build sent the same file at the same moment. Whichever a reviewer approves, the build has its copy.
-    let mut twins = vec![];
-    for _ in 0..2 {
-        let token = mint(&f, ours.clone(), false, "RS256").await;
-        let sent = bearer(&token, "POST", address("Twin.ps1"), b"RISKY in two jobs").await;
-        let sent = sent.unwrap().into_body().collect().await.unwrap();
-        let sent: Value = serde_json::from_slice(&sent.to_bytes()).unwrap();
-        twins.push(sent["id"].as_str().unwrap().parse::<Uuid>().unwrap());
-    }
-    for id in &twins {
-        let now = settle(&f, &reviewer, *id).await;
-        assert_eq!(now["status"], "awaiting_approval");
-    }
-    let twin = json!([one("Twin.ps1", b"RISKY in two jobs")]);
-    let answer = known(ours.clone(), project, twin.clone()).await;
-    assert_eq!(answer, (200, vec![found("Twin.ps1", "awaiting_approval")]));
-    // The older one, because the newest is the one that used to count.
-    assert_eq!(approve_in_browser(&f, &reviewer, twins[0]).await.0, 303);
-    settle(&f, &reviewer, twins[0]).await;
-    let answer = known(ours.clone(), project, twin).await;
-    assert_eq!(answer, (200, vec![found("Twin.ps1", "signed")]));
-    // Another trusted pipeline isn't told about files that aren't its own. Nor is one that isn't trusted.
-    let theirs = claims(
-        "acme/scripts",
-        "main",
-        "repo:acme/scripts:environment:other",
-    );
-    assert_eq!(known(theirs, project, files.clone()).await, (200, vec![]));
-    let stranger = claims(
-        "acme/scripts",
-        "feature",
-        "repo:acme/scripts:ref:refs/heads/main",
-    );
-    assert_eq!(known(stranger, project, files.clone()).await.0, 401);
-    assert_ne!(
-        known(ours.clone(), Uuid::new_v4(), files.clone()).await.0,
-        200
-    );
-    let many: Vec<Value> = (0..501).map(|n| one(&format!("{n}.ps1"), b"x")).collect();
-    assert_eq!(known(ours.clone(), project, json!(many)).await.0, 422);
-    // Any other repository or branch is refused, even though its identity is real.
-    for (repository, branch) in [("acme/scripts", "feature"), ("someone/scripts", "main")] {
-        let stranger = claims(repository, branch, "repo:acme/scripts:ref:refs/heads/main");
-        let stranger = mint(&f, stranger, false, "RS256").await;
-        let sent = bearer(&stranger, "POST", address("Stranger.ps1"), b"harmless").await;
-        assert_eq!(sent.unwrap().status(), 401, "{repository} {branch}");
-    }
-    let everything = html(&reviewer, format!("/orgs/{org}/scripts")).await;
-    assert!(everything.contains("Identity.ps1") && !everything.contains("Stranger.ps1"));
-
-    // AT-SCR-12: the audit log says which pipelines were refused and why, once each.
-    let refusals = || async {
-        let entries = f
-            .store
-            .whole(org, brigalow_store::Why::Tests)
-            .audit_page(0, 1000)
-            .await
-            .unwrap();
-        let ours = entries
-            .into_iter()
-            .filter(|e| e.action.starts_with("pipeline."));
-        ours.map(|e| (e.action, e.subject, e.details))
-            .collect::<Vec<_>>()
-    };
-    let refused = |subject: &str, details: Value| {
-        ("pipeline.refused".to_string(), subject.to_string(), details)
-    };
-    let mut expected = vec![
-        refused("identity", json!({"reason":"expired","run_id":"4242"})),
-        refused(
-            "identity",
-            json!({"reason":"not_trusted","claims":{"ref":"refs/heads/feature"},"run_id":"4242"}),
-        ),
-        refused(
-            "identity",
-            json!({"reason":"not_trusted","claims":{"repository":"someone/scripts"},"run_id":"4242"}),
-        ),
-    ];
-    // Made for another organisation, or too long-lived. Both match the rule, so that isn't the reason given.
-    for (change, value, reason) in [
-        (
-            "aud",
-            json!(format!("brigalow:{}", Uuid::new_v4())),
-            "audience",
-        ),
-        ("exp", json!(auth::now() + 7200), "lifetime"),
-    ] {
-        let mut wrong = ours.clone();
-        wrong[change] = value;
-        let wrong = mint(&f, wrong, false, "RS256").await;
-        let sent = bearer(&wrong, "POST", address("Stranger.ps1"), b"harmless").await;
-        assert_eq!(sent.unwrap().status(), 401, "{reason}");
-        expected.push(refused(
-            "identity",
-            json!({"reason":reason,"run_id":"4242"}),
-        ));
-    }
-    // Trying again in another run adds nothing.
-    let mut again = claims(
-        "acme/scripts",
-        "feature",
-        "repo:acme/scripts:ref:refs/heads/main",
-    );
-    again["run_id"] = json!("4243");
-    let again = mint(&f, again, false, "RS256").await;
-    // Neither does an identity or a token that nobody issued, because anyone could have sent it.
-    let forged = mint(&f, ours.clone(), true, "RS256").await;
-    let invented = format!("brg_{org}.{}", auth::random_secret());
-    for token in [&again, &forged, &invented] {
-        let sent = bearer(token, "POST", address("Stranger.ps1"), b"harmless").await;
-        assert_eq!(sent.unwrap().status(), 401);
-    }
-    assert_eq!(refusals().await, expected);
-    // A token that was turned off is one of ours, so it's recorded.
-    let issued = json!({"project":project,"policy":ids[1],"expires_at":auth::now() + 600});
-    let issued = json_as(&f, &format!("/v1/orgs/{org}/tokens"), &admin, issued).await;
-    let issued: Value = serde_json::from_str(&issued.2).unwrap();
-    let id = issued["id"].as_str().unwrap();
-    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
-    let off = tenant.revoke_credential(id.parse().unwrap(), "script-admin");
-    assert!(off.await.unwrap());
-    let off = issued["token"].as_str().unwrap();
-    let sent = bearer(off, "POST", address("Stranger.ps1"), b"harmless").await;
-    assert_eq!(sent.unwrap().status(), 401);
-    expected.push(refused(id, json!({"reason":"token_revoked"})));
-    assert_eq!(refusals().await, expected);
-    let page = html(&admin, format!("/orgs/{org}/audit?show=access")).await;
-    assert!(page.contains("trust its branch or tag (refs/heads/feature). Run 4242"));
-    // Nobody can fill the log. One last entry says there were more, and they're still refused.
-    for n in 0..50 {
-        let stranger = claims(
-            "someone/else",
-            "main",
-            &format!("repo:someone/else:ref:{n}"),
-        );
-        let stranger = mint(&f, stranger, false, "RS256").await;
-        let sent = bearer(&stranger, "POST", address("Stranger.ps1"), b"harmless").await;
-        assert_eq!(sent.unwrap().status(), 401);
-    }
-    let recorded = refusals().await;
-    assert_eq!(recorded.len(), 51);
-    assert_eq!(recorded[50].0, "pipeline.refusals_suppressed");
-    assert!(recorded[..50].iter().all(|r| r.0 == "pipeline.refused"));
+    // In a function of its own: everything in one would be too much for the test's stack.
+    Box::pin(pipelines_send_scripts(
+        &f, project, &ids, &admin, &reviewer, signed_id,
+    ))
+    .await;
 
     // AT-SCR-07: a rejection needs a reason, and everyone who sees the script sees why, who and when.
     let id = id_from(
@@ -1480,6 +1094,410 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     );
     f.store.close().await;
     f.admin.close().await;
+}
+
+/// What build systems send, with an API token and with their own identity.
+async fn pipelines_send_scripts(
+    f: &Fixture,
+    project: Uuid,
+    ids: &[Uuid],
+    admin: &(String, String),
+    reviewer: &(String, String),
+    signed_id: Uuid,
+) {
+    let org = f.orgs[0];
+    let html = |who: &(String, String), path: String| {
+        let who = who.clone();
+        async move { String::from_utf8(fetch(f, &who, &path).await.2).unwrap() }
+    };
+    // AT-SCR-09: a pipeline's risky script waits for a person, and its token can then fetch it.
+    let bearer = |token: &str, method: &str, path: String, body: &'static [u8]| {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::from(body))
+            .unwrap();
+        f.router.clone().oneshot(request)
+    };
+    let mut tokens = vec![];
+    for policy in [ids[0], ids[1], f.objects[0][2]] {
+        let issued = json_as(
+            f,
+            &format!("/v1/orgs/{org}/tokens"),
+            admin,
+            json!({"project":project,"policy":policy,"expires_at":auth::now() + 600}),
+        )
+        .await;
+        assert_eq!(issued.0, 201, "{}", issued.2);
+        let issued: Value = serde_json::from_str(&issued.2).unwrap();
+        tokens.push(issued["token"].as_str().unwrap().to_string());
+    }
+    for (token, script, expected) in [
+        (
+            &tokens[0],
+            &b"RISKY from a pipeline"[..],
+            "awaiting_approval",
+        ),
+        (&tokens[1], b"harmless from a pipeline", "signed"),
+        // Another policy's token can't borrow the portal's key.
+        (&tokens[2], b"wrong token", "failed"),
+    ] {
+        let upload = format!("/v1/orgs/{org}/projects/{project}/scripts?name=Pipeline.ps1");
+        let sent = bearer(token, "POST", upload, script).await.unwrap();
+        assert!(sent.status().is_success());
+        let sent = sent.into_body().collect().await.unwrap().to_bytes();
+        let sent: Value = serde_json::from_slice(&sent).unwrap();
+        assert_eq!(sent["warnings"], json!([]));
+        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(settle(f, reviewer, id).await["status"], expected);
+        let signed = || format!("/v1/orgs/{org}/scripts/{id}/signed");
+        if expected == "awaiting_approval" {
+            let early = bearer(token, "GET", signed(), b"").await.unwrap();
+            assert_eq!(early.status(), 409);
+            let decide = format!("/v1/orgs/{org}/requests/{id}/decisions");
+            let done = json_as(f, &decide, reviewer, json!({"decision":"approve"})).await;
+            assert!(done.0.is_success(), "{}", done.2);
+            assert_eq!(settle(f, reviewer, id).await["status"], "signed");
+        }
+        let fetched = bearer(token, "GET", signed(), b"").await.unwrap();
+        let wanted = if expected == "failed" { 409 } else { 200 };
+        assert_eq!(fetched.status(), wanted);
+        // A build that collects its copy starts the time it's kept again. A person downloading one doesn't.
+        let collected = |id: Uuid| {
+            sqlx::query_scalar::<_, bool>("SELECT collected_at IS NOT NULL FROM brigalow.script_intakes WHERE org_id=$1 AND id=$2")
+                .bind(org)
+                .bind(id)
+                .fetch_one(&f.admin)
+        };
+        assert_eq!(collected(id).await.unwrap(), wanted == 200);
+        assert!(!collected(signed_id).await.unwrap());
+    }
+
+    folders::a_token_can_send_one(f, [&tokens[1], &tokens[0]], reviewer).await;
+
+    // AT-SCR-10: a pipeline hears about line endings when it uploads, and the script is still signed as it is.
+    for (name, script, codes) in [
+        ("Linux.ps1", &b"Get-Date\n"[..], vec!["unix-line-endings"]),
+        (
+            "Mixed.psm1",
+            b"Get-Date\r\nGet-Date\n",
+            vec!["unix-line-endings"],
+        ),
+        ("Windows.ps1", b"Get-Date\r\n", vec![]),
+    ] {
+        let upload = format!("/v1/orgs/{org}/projects/{project}/scripts?name={name}");
+        let sent = bearer(&tokens[1], "POST", upload, script).await.unwrap();
+        assert_eq!(sent.status(), 202);
+        let sent = sent.into_body().collect().await.unwrap().to_bytes();
+        let sent: Value = serde_json::from_slice(&sent).unwrap();
+        let warnings = sent["warnings"].as_array().unwrap();
+        let said: Vec<_> = warnings
+            .iter()
+            .map(|w| w["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(said, codes, "{name}");
+        assert!(warnings.iter().all(|w| w["message"]
+            .as_str()
+            .unwrap()
+            .contains("Windows line endings")));
+        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(settle(f, reviewer, id).await["status"], "signed");
+        let signed = format!("/v1/orgs/{org}/scripts/{id}/signed");
+        let signed = bearer(&tokens[1], "GET", signed, b"").await.unwrap();
+        let signed = signed.into_body().collect().await.unwrap().to_bytes();
+        assert!(signed.starts_with(script));
+    }
+
+    // AT-SCR-11: a build system's own short-lived identity works instead of an API token.
+    let claims = |repository: &str, branch: &str, pipeline: &str| {
+        json!({"aud":format!("brigalow:{org}"),"repository":repository,
+            "ref":format!("refs/heads/{branch}"),"sub":pipeline,"run_id":"4242"})
+    };
+    let address = |name: &str| format!("/v1/orgs/{org}/projects/{project}/scripts?name={name}");
+    let ours = claims(
+        "acme/scripts",
+        "main",
+        "repo:acme/scripts:ref:refs/heads/main",
+    );
+    for (name, script, expected, signed) in [
+        (
+            "Identity.ps1",
+            &b"harmless with an identity"[..],
+            "signed",
+            200,
+        ),
+        (
+            "Risky.ps1",
+            b"RISKY with an identity",
+            "awaiting_approval",
+            409,
+        ),
+    ] {
+        let expires = auth::now() + 5;
+        let mut brief = ours.clone();
+        brief["exp"] = json!(expires);
+        let brief = mint(f, brief, false, "RS256").await;
+        let sent = bearer(&brief, "POST", address(name), script).await;
+        let sent = sent.unwrap();
+        assert_eq!(sent.status(), 202, "{name}");
+        let sent = sent.into_body().collect().await.unwrap().to_bytes();
+        let sent: Value = serde_json::from_slice(&sent).unwrap();
+        let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(settle(f, reviewer, id).await["status"], expected);
+        // The first one runs out, which doesn't stop the signing. A new one carries on from there.
+        while auth::now() <= expires {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let status = || format!("/v1/orgs/{org}/scripts/{id}");
+        let copy = || format!("/v1/orgs/{org}/scripts/{id}/signed");
+        let late = bearer(&brief, "GET", status(), b"").await.unwrap();
+        assert_eq!(late.status(), 401);
+        let fresh = mint(f, ours.clone(), false, "RS256").await;
+        let found = bearer(&fresh, "GET", status(), b"").await.unwrap();
+        let found = found.into_body().collect().await.unwrap().to_bytes();
+        let found: Value = serde_json::from_slice(&found).unwrap();
+        assert_eq!(found["status"], expected);
+        let found = bearer(&fresh, "GET", copy(), b"").await.unwrap();
+        assert_eq!(found.status(), signed, "{name}");
+        if signed == 200 {
+            let found = found.into_body().collect().await.unwrap().to_bytes();
+            assert!(found.starts_with(script));
+            // A later run finds it already signed and sends nothing, so the log is all that says it has a copy.
+            let mut later = ours.clone();
+            later["run_id"] = json!("4343");
+            let later = mint(f, later, false, "RS256").await;
+            // It says what it's for, and nothing it says there can stop it. An older server ignores that.
+            for ticket in ["CHG%2042%0A%E2%80%8B", "%0A", "x&more=1"] {
+                let path = format!("{}?reference={ticket}", copy());
+                let again = bearer(&later, "GET", path, b"").await.unwrap();
+                assert_eq!(again.status(), 200, "{ticket}");
+            }
+            let log = f
+                .store
+                .whole(org, brigalow_store::Why::Tests)
+                .audit_page(0, 1000)
+                .await
+                .unwrap();
+            let runs: Vec<_> = log
+                .iter()
+                .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
+                .map(|e| e.details["run_id"].as_str().unwrap_or("none"))
+                .collect();
+            assert_eq!(runs, ["4242", "4343", "4343", "4343"]);
+            let tickets: Vec<_> = log
+                .iter()
+                .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
+                .map(|e| e.details["reference"].as_str().unwrap_or("none"))
+                .collect();
+            assert_eq!(tickets, ["none", "CHG 42", "none", "x"]);
+            // Somebody who starts from the ticket finds it.
+            let found = html(admin, format!("/orgs/{org}/audit?q=CHG%2042")).await;
+            assert!(found.contains("Ticket CHG 42. Run 4343"));
+            let page = html(admin, format!("/orgs/{org}/scripts/{id}/downloads")).await;
+            assert!(page.contains(", run 4343, for ticket CHG 42</td>"));
+        }
+        // Another trusted pipeline can't see it.
+        let other = claims(
+            "acme/scripts",
+            "main",
+            "repo:acme/scripts:environment:other",
+        );
+        let other = mint(f, other, false, "RS256").await;
+        for path in [status(), copy()] {
+            let hidden = bearer(&other, "GET", path, b"").await.unwrap();
+            assert_eq!(hidden.status(), 404);
+        }
+    }
+    // AT-SCR-21: a build asks what it's already sent, so nothing goes twice and nobody approves the same version twice.
+    let known = |who: Value, project: Uuid, files: Value| async move {
+        let token = mint(f, who, false, "RS256").await;
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/orgs/{org}/projects/{project}/scripts/known"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "files": files }).to_string()))
+            .unwrap();
+        let answer = f.router.clone().oneshot(request).await.unwrap();
+        let status = answer.status().as_u16();
+        let body = answer.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+        let mut files: Vec<(String, String)> = body["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                (
+                    f["name"].as_str().unwrap().into(),
+                    f["status"].as_str().unwrap().into(),
+                )
+            })
+            .collect();
+        files.sort();
+        (status, files)
+    };
+    let one = |name: &str, content: &[u8]| json!({"name":name,"sha256":format!("{:x}", Sha256::digest(content))});
+    let files = json!([
+        one("Identity.ps1", b"harmless with an identity"),
+        one("Risky.ps1", b"RISKY with an identity"),
+        one("Risky.ps1", b"RISKY and changed"),
+        one("Renamed.ps1", b"harmless with an identity"),
+    ]);
+    let found = |name: &str, status: &str| (name.to_string(), status.to_string());
+    assert_eq!(
+        known(ours.clone(), project, files.clone()).await,
+        (
+            200,
+            vec![
+                found("Identity.ps1", "signed"),
+                found("Risky.ps1", "awaiting_approval")
+            ]
+        )
+    );
+    // Two jobs of one build sent the same file at the same moment. Whichever a reviewer approves, the build has its copy.
+    let mut twins = vec![];
+    for _ in 0..2 {
+        let token = mint(f, ours.clone(), false, "RS256").await;
+        let sent = bearer(&token, "POST", address("Twin.ps1"), b"RISKY in two jobs").await;
+        let sent = sent.unwrap().into_body().collect().await.unwrap();
+        let sent: Value = serde_json::from_slice(&sent.to_bytes()).unwrap();
+        twins.push(sent["id"].as_str().unwrap().parse::<Uuid>().unwrap());
+    }
+    for id in &twins {
+        let now = settle(f, reviewer, *id).await;
+        assert_eq!(now["status"], "awaiting_approval");
+    }
+    let twin = json!([one("Twin.ps1", b"RISKY in two jobs")]);
+    let answer = known(ours.clone(), project, twin.clone()).await;
+    assert_eq!(answer, (200, vec![found("Twin.ps1", "awaiting_approval")]));
+    // The older one, because the newest is the one that used to count.
+    assert_eq!(approve_in_browser(f, reviewer, twins[0]).await.0, 303);
+    settle(f, reviewer, twins[0]).await;
+    let answer = known(ours.clone(), project, twin).await;
+    assert_eq!(answer, (200, vec![found("Twin.ps1", "signed")]));
+    // Another trusted pipeline isn't told about files that aren't its own. Nor is one that isn't trusted.
+    let theirs = claims(
+        "acme/scripts",
+        "main",
+        "repo:acme/scripts:environment:other",
+    );
+    assert_eq!(known(theirs, project, files.clone()).await, (200, vec![]));
+    let stranger = claims(
+        "acme/scripts",
+        "feature",
+        "repo:acme/scripts:ref:refs/heads/main",
+    );
+    assert_eq!(known(stranger, project, files.clone()).await.0, 401);
+    assert_ne!(
+        known(ours.clone(), Uuid::new_v4(), files.clone()).await.0,
+        200
+    );
+    let many: Vec<Value> = (0..501).map(|n| one(&format!("{n}.ps1"), b"x")).collect();
+    assert_eq!(known(ours.clone(), project, json!(many)).await.0, 422);
+    // Any other repository or branch is refused, even though its identity is real.
+    for (repository, branch) in [("acme/scripts", "feature"), ("someone/scripts", "main")] {
+        let stranger = claims(repository, branch, "repo:acme/scripts:ref:refs/heads/main");
+        let stranger = mint(f, stranger, false, "RS256").await;
+        let sent = bearer(&stranger, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401, "{repository} {branch}");
+    }
+    let everything = html(reviewer, format!("/orgs/{org}/scripts")).await;
+    assert!(everything.contains("Identity.ps1") && !everything.contains("Stranger.ps1"));
+
+    // AT-SCR-12: the audit log says which pipelines were refused and why, once each.
+    let refusals = || async {
+        let entries = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .audit_page(0, 1000)
+            .await
+            .unwrap();
+        let ours = entries
+            .into_iter()
+            .filter(|e| e.action.starts_with("pipeline."));
+        ours.map(|e| (e.action, e.subject, e.details))
+            .collect::<Vec<_>>()
+    };
+    let refused = |subject: &str, details: Value| {
+        ("pipeline.refused".to_string(), subject.to_string(), details)
+    };
+    let mut expected = vec![
+        refused("identity", json!({"reason":"expired","run_id":"4242"})),
+        refused(
+            "identity",
+            json!({"reason":"not_trusted","claims":{"ref":"refs/heads/feature"},"run_id":"4242"}),
+        ),
+        refused(
+            "identity",
+            json!({"reason":"not_trusted","claims":{"repository":"someone/scripts"},"run_id":"4242"}),
+        ),
+    ];
+    // Made for another organisation, or too long-lived. Both match the rule, so that isn't the reason given.
+    for (change, value, reason) in [
+        (
+            "aud",
+            json!(format!("brigalow:{}", Uuid::new_v4())),
+            "audience",
+        ),
+        ("exp", json!(auth::now() + 7200), "lifetime"),
+    ] {
+        let mut wrong = ours.clone();
+        wrong[change] = value;
+        let wrong = mint(f, wrong, false, "RS256").await;
+        let sent = bearer(&wrong, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401, "{reason}");
+        expected.push(refused(
+            "identity",
+            json!({"reason":reason,"run_id":"4242"}),
+        ));
+    }
+    // Trying again in another run adds nothing.
+    let mut again = claims(
+        "acme/scripts",
+        "feature",
+        "repo:acme/scripts:ref:refs/heads/main",
+    );
+    again["run_id"] = json!("4243");
+    let again = mint(f, again, false, "RS256").await;
+    // Neither does an identity or a token that nobody issued, because anyone could have sent it.
+    let forged = mint(f, ours.clone(), true, "RS256").await;
+    let invented = format!("brg_{org}.{}", auth::random_secret());
+    for token in [&again, &forged, &invented] {
+        let sent = bearer(token, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401);
+    }
+    assert_eq!(refusals().await, expected);
+    // A token that was turned off is one of ours, so it's recorded.
+    let issued = json!({"project":project,"policy":ids[1],"expires_at":auth::now() + 600});
+    let issued = json_as(f, &format!("/v1/orgs/{org}/tokens"), admin, issued).await;
+    let issued: Value = serde_json::from_str(&issued.2).unwrap();
+    let id = issued["id"].as_str().unwrap();
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
+    let off = tenant.revoke_credential(id.parse().unwrap(), "script-admin");
+    assert!(off.await.unwrap());
+    let off = issued["token"].as_str().unwrap();
+    let sent = bearer(off, "POST", address("Stranger.ps1"), b"harmless").await;
+    assert_eq!(sent.unwrap().status(), 401);
+    expected.push(refused(id, json!({"reason":"token_revoked"})));
+    assert_eq!(refusals().await, expected);
+    let page = html(admin, format!("/orgs/{org}/audit?show=access")).await;
+    assert!(page.contains("trust its branch or tag (refs/heads/feature). Run 4242"));
+    // Nobody can fill the log. One last entry says there were more, and they're still refused.
+    for n in 0..50 {
+        let stranger = claims(
+            "someone/else",
+            "main",
+            &format!("repo:someone/else:ref:{n}"),
+        );
+        let stranger = mint(f, stranger, false, "RS256").await;
+        let sent = bearer(&stranger, "POST", address("Stranger.ps1"), b"harmless").await;
+        assert_eq!(sent.unwrap().status(), 401);
+    }
+    let recorded = refusals().await;
+    assert_eq!(recorded.len(), 51);
+    assert_eq!(recorded[50].0, "pipeline.refusals_suppressed");
+    assert!(recorded[..50].iter().all(|r| r.0 == "pipeline.refused"));
 }
 
 /// AT-SCR-25. Someone who can write to the database gives a waiting upload an approval and another file's fingerprint. It isn't

@@ -124,16 +124,22 @@ impl Tenant {
                          AND (active_at IS NULL OR active_at<clock_timestamp()-interval '30 seconds')")
                 .bind(self.org_id).bind(id).execute(&mut *tx).await?;
         }
+        let Some((id, Json(mut principal), csrf, expires_at, confirmed_at)) = row else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        // Never from the session. An older server would refuse it, and a role that's gone has to be gone now.
+        if kind == "session" {
+            principal.in_projects = self.in_projects_now(&mut tx, &principal.actor).await?;
+        }
         tx.commit().await?;
-        Ok(
-            row.map(|(id, p, csrf, expires_at, confirmed_at)| Credential {
-                id,
-                principal: p.0,
-                csrf,
-                expires_at,
-                confirmed_at,
-            }),
-        )
+        Ok(Some(Credential {
+            id,
+            principal,
+            csrf,
+            expires_at,
+            confirmed_at,
+        }))
     }
     /// Which API token was turned away, who uses it, and why. None if it was never one of ours.
     pub async fn refused_token(

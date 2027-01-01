@@ -131,6 +131,7 @@ fn user(name: &str, groups: &[Role], given: &[Role], blocked: bool) -> User {
     let login = name.to_lowercase().replace(' ', ".");
     User {
         actor: login.clone(),
+        projects: vec![],
         name: name.into(),
         login: Some(format!("{login}@example.gov.au")),
         seen_at: NOW - 5400,

@@ -1,7 +1,7 @@
 //! How much of an organisation a question may see. There are two ways to ask: as somebody, and then the database leaves out what
 //! they can't reach, or about everything, and then the program has to say why. See migration 0043.
 use crate::{Error, Store};
-use brigalow_core::rbac::{Principal, Reach};
+use brigalow_core::rbac::{Action, Principal, Reach};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -83,7 +83,7 @@ impl Why {
             Self::SameBytes => "A stop is for every copy of a file, whichever project it's in.",
             Self::BlockList => "Computers would run any file that's missing from the list.",
             Self::ThreatLists => "A listed file is blocked in every project, and an entry is cleared for all of them.",
-            Self::Keys => "A key that looks unused may still have requests waiting, and turning it off can't be undone.",
+            Self::Keys => "Whether a key works, and what still waits for it, can't depend on who asks. Turning one off can't be undone.",
             Self::Certificates => "The log says which certificates were revoked, and a key with one mustn't sign.",
             Self::SetUp => "Signing is set up if anything was ever signed, in any project.",
             Self::History => "The log has no project. It's asked about one file or setting that this person may already see.",
@@ -157,7 +157,27 @@ impl Store {
         Whole::of(self.pool.clone(), org_id, why)
     }
 }
+#[cfg(feature = "integration")]
+impl Store {
+    /// How far a connection reaches before anybody has said so, for a test.
+    pub async fn starts_at(&self) -> Result<String, Error> {
+        Ok(
+            sqlx::query_scalar("SELECT current_setting('brigalow.reach')")
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+}
 impl Tenant {
+    /// The same, but only the projects where they may do this, and nothing just because they sent it. For numbers, which have to be
+    /// about whole projects.
+    pub fn only_where(mut self, principal: &Principal, action: Action) -> Self {
+        if let Reach::Only { projects, person } = &mut self.reach {
+            projects.retain(|project| principal.allows_in(action, *project));
+            person.clear();
+        }
+        self
+    }
     /// The organisation everything here is limited to.
     pub fn org(&self) -> Uuid {
         self.org_id

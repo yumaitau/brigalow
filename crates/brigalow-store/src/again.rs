@@ -882,6 +882,8 @@ impl Whole {
         tx.commit().await?;
         Ok(at)
     }
+}
+impl Tenant {
     /// When the oldest signed file that's still here was signed, for noticing that nothing has ever been looked at again.
     pub async fn signed_since(&self) -> Result<Option<i64>, Error> {
         let mut tx = self.begin().await?;
@@ -896,8 +898,6 @@ impl Whole {
         tx.commit().await?;
         Ok(at)
     }
-}
-impl Tenant {
     /// Someone has read a file that nobody read before it was signed, and says it's fine. `found_at` is what they were
     /// shown, so they can't be taken to accept something found since. The caller checks that they're a reviewer who had
     /// nothing to do with uploading it.

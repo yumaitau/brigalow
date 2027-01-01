@@ -76,6 +76,8 @@ pub struct SignedIn {
     pub confirmed: i64,
     pub name: Option<String>,
     pub login: Option<String>,
+    /// Roles in single projects that their groups give them. No setting does that yet.
+    pub group_projects: Vec<(Role, Uuid)>,
     /// The provider wouldn't list this person's groups, because there are too many. They have no roles from them.
     pub groups_left_out: bool,
 }

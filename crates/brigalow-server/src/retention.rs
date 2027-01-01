@@ -149,7 +149,7 @@ pub async fn hold(
             "Nothing was changed. The reason goes in the audit log, so people can check it later.",
         );
     };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::Retention);
     match tenant
         .set_hold(&session.principal.actor, id, held, &reason)
         .await
@@ -235,7 +235,7 @@ async fn load(state: &AppState, org: Uuid, session: &Credential) -> Result<Reten
     if !p.allows(Action::Audit) || state.intake.is_none() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::Retention);
     let chosen = tenant.retention().await?;
     let shell = web::Shell::load(state, org, session, "retention").await?;
     let now = crate::auth::now();
@@ -342,7 +342,7 @@ pub async fn change(
     }
     state
         .store
-        .tenant(org)
+        .acting_for(&session.principal)
         .set_retention(&session.principal.actor, signed, other)
         .await?;
     Ok(Redirect::to(&format!("/orgs/{org}/retention?saved=true")).into_response())
@@ -386,7 +386,7 @@ pub async fn review(
         page.review.months = form.months.chars().take(20).collect();
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, html(&page)?).into_response());
     };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&session.principal);
     tenant
         .set_review_period(&session.principal.actor, chosen)
         .await?;

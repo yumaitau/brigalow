@@ -10,7 +10,7 @@ pub(crate) async fn record(state: &AppState, headers: &HeaderMap, org: Uuid) -> 
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
     let Some(token) = token else { return Ok(()) };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::WhoIsAsking);
     let (actor, subject, details) = if let Some(token) = token.strip_prefix("brg_") {
         let secret = token.split_once('.').map(|(_, secret)| secret);
         let Some(secret) = secret.filter(|s| s.len() <= 128) else {

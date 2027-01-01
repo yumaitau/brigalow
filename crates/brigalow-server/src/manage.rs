@@ -25,6 +25,7 @@ use brigalow_core::{
     Purpose, TrustTier,
 };
 use brigalow_crypto::{artifact_signing, certificates};
+use brigalow_store::Why;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
@@ -116,10 +117,15 @@ fn cannot_activate(key: &KeyRecord, now: i64) -> Option<String> {
 }
 
 /// Keys and policies say how releases are protected, so only people who look after them, and auditors, see them.
+const LOOKS_AFTER: [Action; 3] = [Action::Audit, Action::ManageKey, Action::ManageProject];
 pub(crate) fn may_see(principal: &Principal) -> bool {
-    [Action::Audit, Action::ManageKey, Action::ManageProject]
-        .into_iter()
-        .any(|action| principal.allows(action))
+    let mut actions = LOOKS_AFTER.into_iter();
+    actions.any(|action| principal.allows_somewhere(action))
+}
+/// Whether they see the keys and policies of this project.
+pub(crate) fn may_see_in(principal: &Principal, project: Uuid) -> bool {
+    let mut actions = LOOKS_AFTER.into_iter();
+    actions.any(|action| principal.allows_in(action, project))
 }
 fn readable(principal: &Principal) -> Result<()> {
     may_see(principal)
@@ -243,13 +249,20 @@ pub(crate) async fn replaced(
         .into_iter()
         .map(|(project, name, _)| (project, name))
         .collect();
-    let keys = state.store.tenant(org).replaced_keys(&uploads).await?;
+    let tenant = state.store.whole(org, Why::Keys);
+    let keys = tenant.replaced_keys(&uploads).await?;
     Ok(keys.into_iter().collect())
 }
-/// How many certificates someone needs to replace now.
-pub(crate) async fn to_replace(state: &AppState, org: Uuid) -> Result<usize> {
-    let certificates = state.store.tenant(org).active_certificates().await?;
-    let mut ending = ending_soon(certificates, auth::now());
+/// How many certificates someone needs to replace now, among the keys that this person sees.
+pub(crate) async fn to_replace(state: &AppState, p: &Principal) -> Result<usize> {
+    let org = p.org_id;
+    let certificates = state.store.acting_for(p).active_certificates().await?;
+    let theirs = certificates.into_iter();
+    let theirs = theirs.filter(|(project, ..)| may_see_in(p, *project));
+    let theirs = theirs
+        .map(|(_, id, certificate)| (id, certificate))
+        .collect();
+    let mut ending = ending_soon(theirs, auth::now());
     // This runs for every page, and there's usually nothing to look up.
     if !ending.is_empty() {
         let replaced = replaced(state, org).await?;
@@ -268,7 +281,7 @@ pub(crate) async fn to_activate(state: &AppState, org: Uuid, p: &Principal) -> R
     if !p.allows(Action::ManageKey) {
         return Ok(vec![]);
     }
-    let (tenant, now) = (state.store.tenant(org), auth::now());
+    let (tenant, now) = (state.store.whole(org, Why::Keys), auth::now());
     let mut keys = tenant.unfinished_keys().await?;
     keys.retain(|k| k.backend == service.id && k.clone().activate() && !has_ended(k, now));
     if keys.is_empty() {
@@ -950,8 +963,10 @@ impl KeyTemplate {
     }
     /// Adds what it still has to sign, and which files it signed have no timestamp.
     async fn counted(mut self, state: &AppState, p: &Principal) -> Result<Self> {
-        let tenant = state.store.tenant(p.org_id);
-        self.lists_files = crate::intake::sees_all(p);
+        // How many it signed and still has to sign, whoever asks. It all belongs to the key's own project, and a custodian has to
+        // know before they turn it off.
+        let tenant = state.store.whole(p.org_id, Why::Keys);
+        self.lists_files = p.sees_others();
         if self.can_activate
             && !crate::second::may_activate(state, &tenant, self.id, &p.actor).await?
         {
@@ -1629,7 +1644,7 @@ pub(crate) async fn setup(state: &AppState, org: Uuid) -> Result<Option<Vec<Setu
     if in_use.is_empty() {
         return Ok(None);
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::SetUp);
     if tenant.signed_since().await?.is_some() {
         return Ok(None);
     }
@@ -1649,10 +1664,12 @@ pub async fn keys_list(
 ) -> Result<Html<String>> {
     let credential = web::session(&state, &headers, org).await?;
     readable(&credential.principal)?;
-    let tenant = state.store.tenant(org);
+    let p = &credential.principal;
+    let tenant = state.store.whole(org, Why::Keys);
     let shell = Shell::load(&state, org, &credential, "keys").await?;
-    let keys = tenant.keys().await?;
-    let projects = tenant.projects().await?;
+    let (mut keys, mut projects) = (tenant.keys().await?, tenant.projects().await?);
+    keys.retain(|k| may_see_in(p, k.project));
+    projects.retain(|(project, _)| may_see_in(p, *project));
     let mut page = keys_view(
         shell,
         &keys,
@@ -1665,8 +1682,11 @@ pub async fn keys_list(
         Entered::default(),
         None,
     );
-    page.setup = setup(&state, org).await?;
-    let halt = crate::intake::halt(&state, org).await?;
+    // The steps are for the people who set the whole site up.
+    if !p.only_in_projects() {
+        page.setup = setup(&state, org).await?;
+    }
+    let halt = crate::intake::halt(&state, p).await?;
     page.halt = halt.and_then(|h| h.without_ended());
     html(page.render())
 }
@@ -1704,7 +1724,7 @@ pub async fn create_key_form(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     crate::confirm::needed(&credential)?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Keys);
     let render_err = |msg: String| async {
         let shell = Shell::load(&state, org, &credential, "keys").await?;
         let keys = tenant.keys().await?;
@@ -1856,10 +1876,11 @@ pub async fn key_page(
 ) -> Result<Html<String>> {
     let credential = web::session(&state, &headers, org).await?;
     readable(&credential.principal)?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&credential.principal);
     let record = tenant
         .key(id)
         .await?
+        .filter(|key| may_see_in(&credential.principal, key.project))
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     let project = tenant
         .project_name(record.project)
@@ -2093,7 +2114,13 @@ pub(crate) async fn tell_of_activation(
         if !user.access.blocked && user.roles().iter().any(|r| looks_after.contains(r)) {
             let reason = format!("key-active:{id}:{}", user.actor);
             tenant
-                .queue_mail(&reason, &user.actor, "key-active", &id, &details)
+                .queue_mail(
+                    &reason,
+                    &user.actor,
+                    brigalow_store::mail::Kind::KeyActive,
+                    &id,
+                    &details,
+                )
                 .await?;
         }
     }
@@ -2133,7 +2160,7 @@ pub async fn mutate_key_form(
     if input.action != "disable" {
         crate::confirm::needed(&credential)?;
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Keys);
     let mut record = tenant
         .key(id)
         .await?
@@ -2596,8 +2623,10 @@ pub async fn policies_list(
     readable(&credential.principal)?;
     let mut notice = done.notice();
     if let (Some((_, detail)), Ok(id)) = (&mut notice, Uuid::parse_str(&done.policy)) {
-        let tenant = state.store.tenant(org);
-        if let Some(policy) = tenant.policy(id).await? {
+        let p = &credential.principal;
+        let tenant = state.store.acting_for(p);
+        let policy = tenant.policy(id).await?;
+        if let Some(policy) = policy.filter(|policy| may_see_in(p, policy.project)) {
             let key = tenant.key(policy.key).await?;
             let in_use = crate::intake::policies_in_use(&state, org);
             *detail = what_now(&policy, &in_use, key.is_some_and(|k| k.offline));
@@ -2614,10 +2643,17 @@ pub(crate) async fn policies_page(
     notice: Option<(String, String)>,
     error: Option<String>,
 ) -> Result<Response> {
-    let tenant = state.store.tenant(org);
     let p = &credential.principal;
-    let (projects, keys) = (tenant.projects().await?, tenant.keys().await?);
-    let proposals = tenant.proposals().await?;
+    let tenant = state.store.whole(org, Why::Keys);
+    // A policy has repository names in it, and who reviews. Somebody in a team only sees their own.
+    let (mut projects, mut keys) = (tenant.projects().await?, tenant.keys().await?);
+    projects.retain(|(project, _)| may_see_in(p, *project));
+    keys.retain(|key| may_see_in(p, key.project));
+    let (mut policies, mut windows) = (tenant.policies().await?, tenant.windows().await?);
+    policies.retain(|policy| may_see_in(p, policy.project));
+    windows.retain(|window| may_see_in(p, window.project));
+    let mut proposals = tenant.proposals().await?;
+    proposals.retain(|waits| may_see_in(p, waits.policy.project));
     let mut named: Vec<&str> = vec![];
     for proposal in &proposals {
         named.push(&proposal.by);
@@ -2630,7 +2666,8 @@ pub(crate) async fn policies_page(
         Some(_) => StatusCode::UNPROCESSABLE_ENTITY,
         None => StatusCode::OK,
     };
-    let in_use = crate::intake::policies_in_use(state, org);
+    let mut in_use = crate::intake::policies_in_use(state, org);
+    in_use.retain(|(project, ..)| may_see_in(p, *project));
     let said = crate::revocation::said(state, &tenant, org, &keys).await?;
     let backend = state.keys.as_ref().map(|s| &s.backend);
     let lab = state.mode == crate::config::Mode::Lab || backend.is_some_and(|b| b.is_lab());
@@ -2638,12 +2675,12 @@ pub(crate) async fn policies_page(
         Shell::load(state, org, credential, "policies").await?,
         &projects,
         (&keys, &said),
-        &tenant.policies().await?,
-        &tenant.windows().await?,
+        &policies,
+        &windows,
         &in_use,
-        reviewers(&tenant).await?,
+        reviewers_for(&tenant, p).await?,
         entered,
-        p.allows(Action::ManageProject),
+        p.allows_somewhere(Action::ManageProject),
         p.allows(Action::ManageKey),
         lab,
         auth::now(),
@@ -2697,7 +2734,7 @@ pub(crate) async fn policies_page(
     let page = PoliciesTemplate {
         waiting,
         second_person: state.portal.second_person,
-        halt: crate::intake::halt(state, org).await?,
+        halt: crate::intake::halt(state, p).await?,
         ..page
     };
     Ok((status, html(page.render())?).into_response())
@@ -2726,19 +2763,31 @@ fn parse_claims_lines(raw: &str) -> std::result::Result<BTreeMap<String, String>
     Ok(map)
 }
 
-/// People who could be named as a reviewer: they have the Approver role and aren't blocked.
-async fn reviewers(tenant: &brigalow_store::Tenant) -> Result<Vec<Reviewer>> {
+/// People who could be named as a reviewer in one of these projects: they have the Approver role there, or for the whole
+/// organisation, and aren't blocked.
+async fn reviewers(
+    tenant: &brigalow_store::Tenant,
+    of: impl Fn(Uuid) -> bool,
+) -> Result<Vec<Reviewer>> {
+    let approves = |u: &brigalow_store::access::User| {
+        u.roles().contains(&Role::Approver) || u.approves_in().any(&of)
+    };
     Ok(tenant
         .users()
         .await?
         .into_iter()
-        .filter(|u| !u.access.blocked && u.roles().contains(&Role::Approver))
+        .filter(|u| !u.access.blocked && approves(u))
         .map(|u| Reviewer {
             login: u.login.unwrap_or_default(),
             actor: u.actor,
             name: u.name,
         })
         .collect())
+}
+
+/// The same, in the projects that this person makes policies for.
+async fn reviewers_for(tenant: &brigalow_store::Tenant, p: &Principal) -> Result<Vec<Reviewer>> {
+    reviewers(tenant, |project| may_see_in(p, project)).await
 }
 
 pub async fn create_policy_form(
@@ -2752,11 +2801,12 @@ pub async fn create_policy_form(
     let entered = Entered::read(fields)?;
     let one = |name: &str| entered.one(name);
     web::csrf(&credential, Some(one("csrf")))?;
-    if !credential.principal.allows(Action::ManageProject) {
+    let p = &credential.principal;
+    if !p.allows_somewhere(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     crate::confirm::needed(&credential)?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     let render_err = |msg: String| {
         policies_page(
             &state,
@@ -2809,7 +2859,7 @@ pub async fn create_policy_form(
                     .collect();
                 chosen.sort_unstable();
                 chosen.dedup();
-                let able = reviewers(&tenant).await?;
+                let able = reviewers_for(&tenant, p).await?;
                 if chosen.iter().any(|c| !able.iter().any(|a| a.actor == *c)) {
                     return render_err(
                         "Someone you chose no longer has the Approver role. Choose again.".into(),
@@ -2863,9 +2913,21 @@ pub async fn create_policy_form(
         Ok(id) => tenant.key(id).await?,
         Err(_) => None,
     };
-    let Some(key_record) = key_record else {
+    // The key decides the project, and it comes from the form.
+    let theirs = |key: &KeyRecord| p.allows_in(Action::ManageProject, key.project);
+    let Some(key_record) = key_record.filter(theirs) else {
         return render_err("Choose a key.".into()).await;
     };
+    if let Some(rule) = approval.as_ref().filter(|rule| !rule.any_reviewer()) {
+        let able = reviewers(&tenant, |project| project == key_record.project).await?;
+        let can = |chosen: &String| able.iter().any(|a| a.actor == *chosen);
+        if !rule.approvers.iter().all(can) {
+            return render_err(
+                "Someone you chose isn\u{2019}t an approver in the project that this key is for. Choose again.".into(),
+            )
+            .await;
+        }
+    }
     let purpose = key_record.key.purpose;
     let name = one("name").to_string();
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
@@ -2970,7 +3032,7 @@ pub async fn create_window_form(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     crate::confirm::needed(&credential)?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&credential.principal);
     let render_err = |msg: String| {
         policies_page(
             &state,
@@ -3054,7 +3116,7 @@ pub async fn close_window_form(
     }
     state
         .store
-        .tenant(org)
+        .acting_for(&credential.principal)
         .close_window(id, &credential.principal.actor)
         .await?;
     Ok(Redirect::to(&format!("/orgs/{org}/policies?done=closed")).into_response())

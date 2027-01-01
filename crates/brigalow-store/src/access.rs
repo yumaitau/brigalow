@@ -2,6 +2,8 @@
 //! gives here. Every change is audited and signs the person out, so it applies at once.
 use crate::{Error, Tenant, Whole};
 use brigalow_core::rbac::Role;
+use std::collections::{BTreeMap, HashMap};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Access {
@@ -53,12 +55,84 @@ pub struct User {
     /// address to somebody new.
     pub address_moved: bool,
     pub access: Access,
+    /// Roles in single projects, besides the ones for the whole organisation.
+    pub projects: Vec<ProjectRole>,
     pub changed_by: Option<String>,
     pub changed_at: Option<i64>,
 }
 impl User {
+    /// Roles for the whole organisation.
     pub fn roles(&self) -> Vec<Role> {
         combined(&self.group_roles, &self.access.roles)
+    }
+    /// Whether they have any role at all, for everything or in one project.
+    pub fn has_a_role(&self) -> bool {
+        !self.roles().is_empty() || !self.projects.is_empty()
+    }
+    pub fn in_projects(&self) -> BTreeMap<Uuid, Vec<Role>> {
+        by_project(&self.projects)
+    }
+    /// The projects where they have the Approver role, besides one for the whole organisation.
+    pub fn approves_in(&self) -> impl Iterator<Item = Uuid> + '_ {
+        let approver = self.projects.iter().filter(|r| r.role == Role::Approver);
+        approver.map(|r| r.project)
+    }
+}
+/// One role in one project. Somebody can have the same one from a group and from an administrator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRole {
+    pub role: Role,
+    pub project: Uuid,
+    /// It comes from a group, and is only as new as their last sign-in.
+    pub from_group: bool,
+    /// Who gave it, or `system` for a group's.
+    pub by: String,
+    pub at: i64,
+}
+/// Each role once for each project.
+fn by_project(roles: &[ProjectRole]) -> BTreeMap<Uuid, Vec<Role>> {
+    let mut out: BTreeMap<Uuid, Vec<Role>> = BTreeMap::new();
+    for one in roles {
+        let there = out.entry(one.project).or_default();
+        if !there.contains(&one.role) {
+            there.push(one.role);
+        }
+    }
+    out
+}
+type RoleRow = (String, Uuid, bool, String, i64);
+fn project_role((role, project, from_group, by, at): RoleRow) -> Option<ProjectRole> {
+    let role = Role::parse(&role).filter(|r| r.fits_a_project())?;
+    Some(ProjectRole {
+        role,
+        project,
+        from_group,
+        by,
+        at,
+    })
+}
+/// People who could approve something now, as far as Brigalow knows, whoever signed in last first.
+#[derive(Debug, Clone, Default)]
+pub struct Approvers {
+    /// Each person, and the projects where they can. `None` is everywhere.
+    all: Vec<(String, Option<Vec<Uuid>>)>,
+}
+impl Approvers {
+    pub fn everywhere(actors: Vec<String>) -> Self {
+        let all = actors.into_iter().map(|a| (a, None)).collect();
+        Self { all }
+    }
+    /// The ones who can in this project.
+    pub fn of(&self, project: Uuid) -> impl Iterator<Item = &String> {
+        let there = self.all.iter().filter(move |(_, projects)| {
+            projects
+                .as_ref()
+                .is_none_or(|projects| projects.contains(&project))
+        });
+        there.map(|(actor, _)| actor)
+    }
+    pub fn everybody(&self) -> impl Iterator<Item = &String> {
+        self.all.iter().map(|(actor, _)| actor)
     }
 }
 /// Roles from both places, each once.
@@ -99,6 +173,8 @@ pub struct RoleChange {
     pub has: bool,
     /// It's because they were blocked, or no longer are.
     pub block: bool,
+    /// The project it's about. Nothing for the whole organisation.
+    pub project: Option<Uuid>,
 }
 impl Tenant {
     pub async fn access(&self, actor: &str) -> Result<Access, Error> {
@@ -119,6 +195,158 @@ impl Tenant {
             })
             .unwrap_or_default())
     }
+    /// The roles somebody has in single projects, whoever gave them.
+    pub async fn project_roles(&self, actor: &str) -> Result<Vec<ProjectRole>, Error> {
+        let mut tx = self.begin().await?;
+        let roles = self.roles_by_project(&mut tx, actor).await?;
+        tx.commit().await?;
+        Ok(roles)
+    }
+    async fn roles_by_project(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        actor: &str,
+    ) -> Result<Vec<ProjectRole>, Error> {
+        let rows: Vec<RoleRow> = sqlx::query_as(
+            "SELECT role, project_id, source='group', given_by, floor(extract(epoch FROM given_at))::bigint
+             FROM brigalow.project_roles WHERE org_id=$1 AND actor=$2 ORDER BY project_id, role, source",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(rows.into_iter().filter_map(project_role).collect())
+    }
+    /// The same, as a check for what somebody may do.
+    pub async fn in_projects(&self, actor: &str) -> Result<BTreeMap<Uuid, Vec<Role>>, Error> {
+        Ok(by_project(&self.project_roles(actor).await?))
+    }
+    /// The same again, for a session. It's read for every request, so that losing a role counts at once.
+    pub(crate) async fn in_projects_now(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        actor: &str,
+    ) -> Result<BTreeMap<Uuid, Vec<Role>>, Error> {
+        Ok(by_project(&self.roles_by_project(tx, actor).await?))
+    }
+    /// What their groups give them in single projects now. It replaces what the groups gave them before, and leaves alone what an
+    /// administrator gave. A project that isn't here is left out: the settings can name one that was never made.
+    pub(crate) async fn replace_group_roles(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        actor: &str,
+        now: &[(Role, Uuid)],
+    ) -> Result<(), Error> {
+        let now = now.iter().filter(|(role, _)| role.fits_a_project());
+        let (roles, projects): (Vec<String>, Vec<Uuid>) =
+            now.map(|(role, p)| (role.as_str().to_string(), *p)).unzip();
+        sqlx::query(
+            "DELETE FROM brigalow.project_roles r WHERE r.org_id=$1 AND r.actor=$2 AND r.source='group'
+               AND NOT EXISTS (SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS n(role, project) WHERE n.role=r.role AND n.project=r.project_id)",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .bind(&roles)
+        .bind(&projects)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO brigalow.project_roles (org_id,actor,role,project_id,source,given_by)
+             SELECT p.org_id, $2, n.role, p.id, 'group', 'system' FROM unnest($3::text[], $4::uuid[]) AS n(role, project)
+             JOIN brigalow.projects p ON p.org_id=$1 AND p.id=n.project ON CONFLICT DO NOTHING",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .bind(&roles)
+        .bind(&projects)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+    /// Replaces the roles in single projects that an administrator gave `actor`, and signs them out so it applies at once. The
+    /// roles their groups give them stay.
+    pub async fn set_project_roles(
+        &self,
+        by: &str,
+        actor: &str,
+        wanted: &[(Role, Uuid)],
+    ) -> Result<(), Error> {
+        // Nobody changes their own access, here either.
+        if by == actor {
+            return Err(Error::Forbidden);
+        }
+        if wanted.iter().any(|(role, _)| !role.fits_a_project()) {
+            return Err(Error::Invalid);
+        }
+        let mut tx = self.begin().await?;
+        self.lock_audit(&mut tx).await?;
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.people WHERE org_id=$1 AND actor=$2)",
+        )
+        .bind(self.org_id)
+        .bind(actor)
+        .fetch_one(&mut *tx)
+        .await?;
+        let names: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, name FROM brigalow.projects WHERE org_id=$1")
+                .bind(self.org_id)
+                .fetch_all(&mut *tx)
+                .await?;
+        let names: HashMap<Uuid, String> = names.into_iter().collect();
+        if !known
+            || wanted
+                .iter()
+                .any(|(_, project)| !names.contains_key(project))
+        {
+            return Err(Error::NotFound);
+        }
+        let given = |all: Vec<ProjectRole>| -> Vec<(Role, Uuid)> {
+            let given = all.into_iter().filter(|r| !r.from_group);
+            given.map(|r| (r.role, r.project)).collect()
+        };
+        let was = given(self.roles_by_project(&mut tx, actor).await?);
+        for (role, project) in was.iter().filter(|r| !wanted.contains(r)) {
+            sqlx::query(
+                "DELETE FROM brigalow.project_roles WHERE org_id=$1 AND actor=$2 AND role=$3 AND project_id=$4 AND source='given'",
+            )
+            .bind(self.org_id)
+            .bind(actor)
+            .bind(role.as_str())
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+        }
+        for (role, project) in wanted.iter().filter(|r| !was.contains(r)) {
+            sqlx::query(
+                "INSERT INTO brigalow.project_roles (org_id,actor,role,project_id,source,given_by) VALUES ($1,$2,$3,$4,'given',$5)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(self.org_id)
+            .bind(actor)
+            .bind(role.as_str())
+            .bind(project)
+            .bind(by)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let now = given(self.roles_by_project(&mut tx, actor).await?);
+        let ended = self.end_sessions(&mut tx, actor, false).await?;
+        let said = |roles: &[(Role, Uuid)]| -> Vec<serde_json::Value> {
+            // With the project's name, so that the log can be read by itself.
+            let one = |(role, project): &(Role, Uuid)| serde_json::json!({"role":role,"project":project,"name":names.get(project)});
+            roles.iter().map(one).collect()
+        };
+        self.append(
+            &mut tx,
+            by,
+            "access.projects_changed",
+            actor,
+            serde_json::json!({"roles":said(&now),"was":{"roles":said(&was)},"sessions_ended":ended}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
     /// Everyone who has signed in, by name.
     pub async fn users(&self) -> Result<Vec<User>, Error> {
         let mut tx = self.begin().await?;
@@ -131,14 +359,28 @@ impl Tenant {
                         a.roles, a.file_types, a.blocked, a.changed_by, floor(extract(epoch FROM a.changed_at))::bigint AS changed
                  FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
                  WHERE p.org_id=$1
-                 ORDER BY (a.actor IS NOT NULL OR cardinality(p.group_roles)>0) DESC, p.seen_at DESC, p.actor LIMIT $2) u
+                 ORDER BY (a.actor IS NOT NULL OR cardinality(p.group_roles)>0
+                     OR EXISTS (SELECT 1 FROM brigalow.project_roles j WHERE j.org_id=p.org_id AND j.actor=p.actor)) DESC, p.seen_at DESC, p.actor LIMIT $2) u
              ORDER BY lower(name), actor"
         ))
         .bind(self.org_id)
         .bind(MOST_PEOPLE)
         .fetch_all(&mut *tx)
         .await?;
+        type One = (String, String, Uuid, bool, String, i64);
+        let inside: Vec<One> = sqlx::query_as(
+            "SELECT actor, role, project_id, source='group', given_by, floor(extract(epoch FROM given_at))::bigint
+             FROM brigalow.project_roles WHERE org_id=$1 ORDER BY actor, project_id, role, source",
+        )
+        .bind(self.org_id)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
+        let mut projects: HashMap<String, Vec<ProjectRole>> = HashMap::new();
+        for (actor, role, project, from_group, by, at) in inside {
+            let role = project_role((role, project, from_group, by, at));
+            projects.entry(actor).or_default().extend(role);
+        }
         Ok(rows
             .into_iter()
             .map(
@@ -156,6 +398,7 @@ impl Tenant {
                     changed_by,
                     changed_at,
                 )| User {
+                    projects: projects.remove(&actor).unwrap_or_default(),
                     actor,
                     name,
                     login,
@@ -356,9 +599,10 @@ impl Whole {
         .bind(self.org_id)
         .fetch_one(&mut *tx)
         .await?;
-        let rows: Vec<(String, i64, String, serde_json::Value)> = sqlx::query_as(
-            "SELECT entry->>'subject', (entry->>'at')::bigint/1000, entry->>'actor', entry->'details' FROM brigalow.audit_entries
-             WHERE org_id=$1 AND seq>$2 AND seq<=$3 AND entry->>'action'='access.changed' ORDER BY seq",
+        let rows: Vec<(String, i64, String, serde_json::Value, bool)> = sqlx::query_as(
+            "SELECT entry->>'subject', (entry->>'at')::bigint/1000, entry->>'actor', entry->'details', entry->>'action'='access.changed'
+             FROM brigalow.audit_entries
+             WHERE org_id=$1 AND seq>$2 AND seq<=$3 AND entry->>'action' IN ('access.changed','access.projects_changed') ORDER BY seq",
         )
         .bind(self.org_id)
         .bind(after)
@@ -370,15 +614,42 @@ impl Whole {
             let roles = d["roles"].as_array();
             d["blocked"] != true && roles.is_some_and(|r| r.iter().any(|r| r == "approver"))
         };
-        let change = |(actor, at, by, d): (String, i64, String, serde_json::Value)| RoleChange {
-            actor,
-            at,
-            by,
-            had: approver(&d["was"]),
-            has: approver(&d),
-            block: (d["was"]["blocked"] == true) != (d["blocked"] == true),
+        // A change to roles in projects is one for each project where they got or lost that role.
+        let inside = |d: &serde_json::Value| -> Vec<Uuid> {
+            let roles = d["roles"].as_array().into_iter().flatten();
+            let approver = roles.filter(|r| r["role"] == "approver");
+            approver
+                .filter_map(|r| r["project"].as_str()?.parse().ok())
+                .collect()
         };
-        Ok((end, rows.into_iter().map(change).collect()))
+        let mut out = vec![];
+        for (actor, at, by, d, everywhere) in rows {
+            if everywhere {
+                out.push(RoleChange {
+                    actor,
+                    at,
+                    by,
+                    had: approver(&d["was"]),
+                    has: approver(&d),
+                    block: (d["was"]["blocked"] == true) != (d["blocked"] == true),
+                    project: None,
+                });
+                continue;
+            }
+            let (was, now) = (inside(&d["was"]), inside(&d));
+            let mut all = was.clone();
+            all.extend(now.iter().filter(|p| !was.contains(p)));
+            out.extend(all.into_iter().map(|project| RoleChange {
+                actor: actor.clone(),
+                at,
+                by: by.clone(),
+                had: was.contains(&project),
+                has: now.contains(&project),
+                block: false,
+                project: Some(project),
+            }));
+        }
+        Ok((end, out))
     }
     /// Records the rules the server is running with, if they aren't the ones it last recorded. They're set outside
     /// Brigalow, so without this somebody could loosen one for a minute and nothing here would say so. True if it did.
@@ -422,28 +693,36 @@ impl Whole {
     }
 }
 impl Tenant {
-    /// People who could approve something now, as far as Brigalow knows, whoever signed in last first. Not somebody whose
-    /// address belongs to someone else now, because whoever writes to them would reach the wrong person.
-    pub async fn approvers(&self) -> Result<Vec<String>, Error> {
+    /// People who could approve something now, and where. Not somebody whose address belongs to someone else now, because whoever
+    /// writes to them would reach the wrong person.
+    pub async fn approvers(&self) -> Result<Approvers, Error> {
         let mut tx = self.begin().await?;
-        let actors = sqlx::query_scalar(concat!(
-            "SELECT p.actor FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
-             WHERE p.org_id=$1 AND 'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AND NOT coalesce(a.blocked,false)
-               AND NOT ",
+        // A hundred for the whole organisation, and a hundred more for each project, so that no team crowds out another.
+        let all = sqlx::query_as(concat!(
+            "SELECT actor, projects FROM (
+                 SELECT p.actor, p.seen_at, CASE WHEN w.everywhere THEN NULL ELSE j.projects END AS projects,
+                        row_number() OVER (PARTITION BY CASE WHEN w.everywhere THEN NULL ELSE j.projects[1] END ORDER BY p.seen_at DESC, p.actor) AS place
+                 FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
+                 CROSS JOIN LATERAL (SELECT 'approver'=ANY(p.group_roles||coalesce(a.roles,'{}')) AS everywhere) w
+                 CROSS JOIN LATERAL (SELECT array_agg(DISTINCT r.project_id) AS projects FROM brigalow.project_roles r
+                     WHERE r.org_id=p.org_id AND r.actor=p.actor AND r.role='approver') j
+                 WHERE p.org_id=$1 AND (w.everywhere OR j.projects IS NOT NULL) AND NOT coalesce(a.blocked,false)
+                   AND NOT ",
             address_moved!(),
-            " ORDER BY p.seen_at DESC, p.actor LIMIT 100"
+            ") s WHERE place <= 100 ORDER BY seen_at DESC, actor"
         ))
         .bind(self.org_id)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(actors)
+        Ok(Approvers { all })
     }
     pub async fn waiting_for_access(&self) -> Result<i64, Error> {
         let mut tx = self.begin().await?;
         let count = sqlx::query_scalar(
             "SELECT count(*) FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
-             WHERE p.org_id=$1 AND cardinality(p.group_roles)=0 AND coalesce(cardinality(a.roles),0)=0 AND NOT coalesce(a.blocked,false)",
+             WHERE p.org_id=$1 AND cardinality(p.group_roles)=0 AND coalesce(cardinality(a.roles),0)=0 AND NOT coalesce(a.blocked,false)
+               AND NOT EXISTS (SELECT 1 FROM brigalow.project_roles j WHERE j.org_id=p.org_id AND j.actor=p.actor)",
         )
         .bind(self.org_id)
         .fetch_one(&mut *tx)

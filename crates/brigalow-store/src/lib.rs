@@ -222,10 +222,6 @@ impl Store {
         }
         Ok(Self { pool })
     }
-    /// Only until every question says which of the two ways it asks.
-    pub fn tenant(&self, org_id: Uuid) -> Whole {
-        Whole::of(self.pool.clone(), org_id, Why::Settings)
-    }
     pub async fn healthy(&self) -> bool {
         sqlx::query("SELECT 1").execute(&self.pool).await.is_ok()
     }

@@ -137,7 +137,7 @@ An administrator can have uploaded files deleted after a period, on the **Retent
 2. If you use the script portal, build the new sandbox image. An older one refuses file types it doesn't know, so they'd all end as "Couldn't finish".
 3. Stop the previous server and run `brigalow-admin migrate` with the operator login. It applies the ones you don't have yet, and running it again is safe.
 4. Start the new server. It checks every migration's checksum and won't start if one is missing or changed.
-5. Turn on anything new, such as `programs = true`, only after that. Programs need migration 0019, and Office macros need 0018. Migration 0020 adds the **Retention** page, which deletes nothing until an administrator chooses a period. Migration 0022 adds holds for single files. After migration 0028, a signed file's period starts again each time a build collects it.
+5. Turn on anything new, such as `programs = true`, only after that. Programs need migration 0019, and Office macros need 0018. Migration 0020 adds the **Retention** page, which deletes nothing until an administrator chooses a period. Migration 0022 adds holds for single files. After migration 0028, a signed file's period starts again each time a build collects it. After migration 0043, `brigalow-admin migrate` goes on for a while, to write down who sent each old request: about 40 seconds for 100,000 of them. Signing doesn't wait for that. If it's interrupted, run it again.
 
 On Azure, the [deployment tool](guides/azure-setup.md) does these in stages. Include every option you already use when you run the `app` stage, because leaving one out turns that feature off.
 

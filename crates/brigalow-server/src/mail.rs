@@ -10,7 +10,12 @@ use brigalow_core::{
     policy::{RequestState, SignRequest},
     rbac::{Action, Principal, Role},
 };
-use brigalow_store::{access::User, again::Which, mail::Mail, within, Whole, Why};
+use brigalow_store::{
+    access::User,
+    again::Which,
+    mail::{Kind, Mail},
+    within, Whole, Why,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -346,7 +351,10 @@ pub(crate) fn principal(org: Uuid, user: &User) -> Principal {
         scope: None,
         human: true,
         claims: BTreeMap::new(),
-        in_projects: Default::default(),
+        in_projects: match user.access.blocked {
+            true => BTreeMap::new(),
+            false => user.in_projects(),
+        },
     }
 }
 /// The largest reminder time that has passed, so a server that was off sends one reminder, not five.
@@ -374,12 +382,12 @@ async fn given(
     handover: Uuid,
     person: &Principal,
 ) -> Result<Option<brigalow_store::owners::Handed>, brigalow_store::Error> {
-    let (any, sent) = (
+    let (any, inside) = (
         crate::owners::keeps_any(person),
-        crate::owners::can_keep(person, &person.actor),
+        crate::owners::keeps_in(person),
     );
-    match any || sent {
-        true => tenant.handed(handover, &person.actor, any).await,
+    match any || crate::owners::keeps_own(person) {
+        true => tenant.handed(handover, &person.actor, any, &inside).await,
         false => Ok(None),
     }
 }
@@ -390,11 +398,13 @@ async fn who_owns<'a>(
     files: &[Uuid],
 ) -> Result<BTreeMap<Uuid, &'a str>, brigalow_store::Error> {
     let mut out = BTreeMap::new();
-    for (file, (owner, sent)) in tenant.owners(files).await? {
+    for (file, one) in tenant.owners(files).await? {
         let owner = people
             .iter()
-            .find(|(u, _)| Some(&u.actor) == owner.as_ref());
-        if let Some((user, _)) = owner.filter(|(_, p)| crate::owners::may_open(p, &sent)) {
+            .find(|(u, _)| Some(&u.actor) == one.owner.as_ref());
+        if let Some((user, _)) =
+            owner.filter(|(_, p)| crate::owners::may_open(p, one.project, &one.sent_by))
+        {
             out.insert(file, user.actor.as_str());
         }
     }
@@ -538,7 +548,7 @@ impl Mailer {
                 let subject = folder.id.to_string();
                 let reason = format!("folder-done:{subject}:{at}");
                 tenant
-                    .queue_mail(&reason, &folder.owner, "folder-done", &subject, &none)
+                    .queue_mail(&reason, &folder.owner, Kind::FolderDone, &subject, &none)
                     .await?;
             }
         }
@@ -581,23 +591,26 @@ impl Mailer {
                     for reason in first.into_iter().chain(last).chain(again) {
                         if told.insert(reason.clone()) {
                             tenant
-                                .queue_mail(&reason, to, "folder", &about.to_string(), &none)
+                                .queue_mail(&reason, to, Kind::Folder, &about.to_string(), &none)
                                 .await?;
                         }
                     }
                     continue;
                 }
-                let mut queue = vec![(format!("review:{id}:{to}"), "review")];
+                let mut queue = vec![(format!("review:{id}:{to}"), Kind::Review)];
                 // They've had that one, and somebody approved it. Now that doesn't count, and whoever it was may have left. So
                 // everyone hears, each time it happens.
                 if lapsed.contains(&id) {
-                    queue.push((format!("again:{id}:{}:{to}", approval.expires_at), "review"));
+                    queue.push((
+                        format!("again:{id}:{}:{to}", approval.expires_at),
+                        Kind::Review,
+                    ));
                 }
                 if let Some(h) = due_after(&self.after, waited) {
-                    queue.push((format!("remind:{id}:{h}:{to}"), "remind"));
+                    queue.push((format!("remind:{id}:{h}:{to}"), Kind::Remind));
                 }
                 if let Some(h) = due_before(&self.before, left, allowed) {
-                    queue.push((format!("closing:{id}:{h}:{to}"), "closing"));
+                    queue.push((format!("closing:{id}:{h}:{to}"), Kind::Closing));
                 }
                 for (reason, kind) in queue {
                     tenant
@@ -614,7 +627,7 @@ impl Mailer {
                                 None => format!("nobody:{id}:{to}"),
                             },
                             to,
-                            "nobody",
+                            Kind::Nobody,
                             &id.to_string(),
                             &none,
                         )
@@ -629,14 +642,14 @@ impl Mailer {
                     .queue_mail(
                         &format!("outcome:{id}"),
                         &request.requester,
-                        "outcome",
+                        Kind::Outcome,
                         &id.to_string(),
                         &none,
                     )
                     .await?;
             }
         }
-        let mut alerts: Vec<(String, &str, String, serde_json::Value)> = vec![];
+        let mut alerts: Vec<(String, Kind, String, serde_json::Value)> = vec![];
         let cert_recipients = certificate_recipients(&people);
         let replaced = crate::manage::replaced(state, self.org).await?;
         for key in active_keys.iter().filter(|k| !replaced.contains(&k.key.id)) {
@@ -649,7 +662,7 @@ impl Mailer {
                     for to in &cert_recipients {
                         let reason = format!("certificate:{subject}:{end}:{mark}:{to}");
                         tenant
-                            .queue_mail(&reason, to, "certificate", &subject, &details)
+                            .queue_mail(&reason, to, Kind::Certificate, &subject, &details)
                             .await?;
                     }
                 }
@@ -659,7 +672,7 @@ impl Mailer {
             if let Some(mark) = token.warning(now) {
                 alerts.push((
                     format!("token:{}:{mark}", token.id),
-                    "token",
+                    Kind::Token,
                     token.id.to_string(),
                     json!({ "ends": token.ends }),
                 ));
@@ -671,7 +684,7 @@ impl Mailer {
                     let details = json!({ "since": since });
                     alerts.push((
                         format!("siem:{}:{since}", feed.name),
-                        "siem",
+                        Kind::Siem,
                         feed.name.clone(),
                         details,
                     ));
@@ -685,7 +698,7 @@ impl Mailer {
                     let details = json!({ "since": since });
                     alerts.push((
                         format!("feed:{}:{since}", feed.name),
-                        "feed",
+                        Kind::Feed,
                         feed.name.clone(),
                         details,
                     ));
@@ -701,7 +714,7 @@ impl Mailer {
         for late in &lates {
             alerts.push((
                 which(late),
-                "threat",
+                Kind::Threat,
                 late.intake.to_string(),
                 json!({"script":late.script,"feed":late.found.feed,"found":late.found.found}),
             ));
@@ -739,7 +752,7 @@ impl Mailer {
                         details["owner"] = true.into();
                     }
                     tenant
-                        .queue_mail(&reason, &user.actor, "threat", &id, &details)
+                        .queue_mail(&reason, &user.actor, Kind::Threat, &id, &details)
                         .await?;
                 }
             }
@@ -753,7 +766,7 @@ impl Mailer {
         for ((feed, listed), (late, files)) in gone {
             alerts.push((
                 format!("withdrawn:{}:{}", late.intake, late.found_at),
-                "withdrawn",
+                Kind::Withdrawn,
                 feed.clone(),
                 json!({"feed":feed,"listed":listed,"files":files}),
             ));
@@ -798,7 +811,7 @@ impl Mailer {
                 let id = file.intake.to_string();
                 let details = json!({ "owner": true });
                 tenant
-                    .queue_mail(&reason(file, owner), owner, "blocked", &id, &details)
+                    .queue_mail(&reason(file, owner), owner, Kind::Blocked, &id, &details)
                     .await?;
             }
         }
@@ -812,7 +825,7 @@ impl Mailer {
                         .queue_mail(
                             &reason(file, &user.actor),
                             &user.actor,
-                            "blocked",
+                            Kind::Blocked,
                             &id,
                             &details,
                         )
@@ -824,45 +837,65 @@ impl Mailer {
             let id = file.intake.to_string();
             for to in to {
                 tenant
-                    .queue_mail(&reason(file, to), to, "blocked", &id, &none)
+                    .queue_mail(&reason(file, to), to, Kind::Blocked, &id, &none)
                     .await?;
             }
         }
         // However many there are, that's one message a day.
         let unread = tenant.found_later(Which::Unread).await?;
         if let Some(newest) = unread.first().map(|f| f.found_at) {
-            let day = newest.div_euclid(24 * HOUR);
-            let projects: Vec<Uuid> = unread.iter().map(|f| f.project).collect();
             for (user, p) in &people {
+                // Only what's theirs, also for when it goes. Otherwise somebody in a team would hear each time that another team
+                // has a new one.
+                let theirs = || unread.iter().filter(|f| p.sees_all_in(f.project));
+                let Some(newest) = theirs().next().map(|f| f.found_at) else {
+                    continue;
+                };
+                let projects = theirs().map(|f| f.project);
                 if p.allows(Action::ManageIdentity)
-                    || crate::again::reviews_any(state, p, projects.clone()).await?
+                    || crate::again::reviews_any(state, p, projects).await?
                 {
+                    let day = newest.div_euclid(24 * HOUR);
                     let reason = format!("unread:{day}:{}", user.actor);
                     tenant
-                        .queue_mail(&reason, &user.actor, "unread", "signed", &none)
+                        .queue_mail(&reason, &user.actor, Kind::Unread, "signed", &none)
                         .await?;
                 }
             }
             // Whoever reviews has had it above, and nobody gets the same one twice. Only news: an upgrade, or setting email up,
             // doesn't bring back what was found long ago.
-            let about = unread.iter().filter(|_| newest > now - 24 * HOUR);
-            let about: Vec<Uuid> = about.map(|f| f.intake).collect();
-            let theirs = who_owns(tenant, &people, &about).await?;
-            let of: BTreeSet<&str> = theirs.into_values().collect();
+            let about: Vec<Uuid> = unread.iter().map(|f| f.intake).collect();
+            let mut theirs: BTreeMap<&str, i64> = BTreeMap::new();
+            for (file, owner) in who_owns(tenant, &people, &about).await? {
+                let limited = |(u, p): &(&User, Principal)| u.actor == owner && p.is_limited();
+                let found = unread.iter().find(|f| f.intake == file);
+                let found = found.map_or(newest, |f| f.found_at);
+                let last = match people.iter().any(limited) {
+                    true => found,
+                    false => newest,
+                };
+                let before = theirs.entry(owner).or_insert(last);
+                *before = last.max(*before);
+            }
             let details = json!({ "owner": true });
-            for owner in of {
+            for (owner, newest) in theirs {
+                if newest <= now - 24 * HOUR {
+                    continue;
+                }
+                let day = newest.div_euclid(24 * HOUR);
                 let reason = format!("unread:{day}:{owner}");
                 tenant
-                    .queue_mail(&reason, owner, "unread", "signed", &details)
+                    .queue_mail(&reason, owner, Kind::Unread, "signed", &details)
                     .await?;
             }
         }
         self.ask_owners(state, tenant, &users, &admins).await?;
         for user in &users {
-            if !user.access.blocked && user.roles().is_empty() && user.seen_at + 24 * HOUR > now {
+            // Somebody with only a role in a project isn't waiting for anything.
+            if !user.access.blocked && !user.has_a_role() && user.seen_at + 24 * HOUR > now {
                 alerts.push((
                     format!("access:{}", user.actor),
-                    "access",
+                    Kind::Access,
                     user.actor.clone(),
                     json!({ "name": user.name, "login": user.login }),
                 ));
@@ -874,7 +907,7 @@ impl Mailer {
                 let at = r.changed_at;
                 alerts.push((
                     format!("retention:{at}"),
-                    "retention",
+                    Kind::Retention,
                     r.changed_by,
                     json!({ "starts": r.starts_at, "changed_at": at, "signed": r.signed_days, "other": r.other_days }),
                 ));
@@ -884,7 +917,7 @@ impl Mailer {
             if let Some(ends) = hold.ends_at {
                 alerts.push((
                     format!("hold:{}:{}", hold.file, hold.changed_at),
-                    "hold",
+                    Kind::Hold,
                     hold.file.to_string(),
                     json!({ "name": hold.name, "by": hold.changed_by, "reason": hold.reason, "ends": ends, "changed_at": hold.changed_at }),
                 ));
@@ -926,8 +959,8 @@ impl Mailer {
         let mut queue = vec![];
         for one in tenant.due_together(&keepers, &listed).await? {
             let kind = match one.overdue {
-                true => "needed-now",
-                false => "needed-soon",
+                true => Kind::NeededNow,
+                false => Kind::NeededSoon,
             };
             let to = match &one.owner {
                 Some(owner) => vec![owner.as_str()],
@@ -935,7 +968,7 @@ impl Mailer {
             };
             let nobody = if one.owner.is_none() { "nobody:" } else { "" };
             for to in to {
-                let reason = format!("{kind}:{}:{nobody}{to}", one.due);
+                let reason = format!("{}:{}:{nobody}{to}", kind.as_str(), one.due);
                 let details = json!({ "due": one.due, "nobody": one.owner.is_none() });
                 queue.push((reason, kind, to.to_string(), details));
             }
@@ -972,7 +1005,7 @@ impl Mailer {
                 let file = t.file.to_string();
                 let reason = format!("over:{}", t.reason);
                 tenant
-                    .queue_mail(&reason, &t.actor, "threat-over", &file, &t.details)
+                    .queue_mail(&reason, &t.actor, Kind::ThreatOver, &file, &t.details)
                     .await?;
             }
         }
@@ -1012,43 +1045,60 @@ impl Mailer {
         mail: &Mail,
         person: &Principal,
     ) -> Result<bool, brigalow_store::Error> {
+        let Some(kind) = Kind::parse(&mail.kind) else {
+            tracing::error!(
+                kind = mail.kind,
+                "an email wasn't sent, because nothing says who may get this kind"
+            );
+            return Ok(false);
+        };
         let admin = person.allows(Action::ManageIdentity);
+        let may = match who_may_get(kind) {
+            // Somebody who's just lost that role hears about it, once.
+            Who::Administrators => admin || locked_out(mail, &person.actor),
+            Who::KeyHolders => admin || person.allows(Action::ManageKey),
+            Who::InProject | Who::Theirs | Who::WhoeverAsked => true,
+        };
+        if !may {
+            return Ok(false);
+        }
         let since = mail.details["since"].as_i64();
-        Ok(match mail.kind.as_str() {
-            "siem" => {
+        Ok(match kind {
+            Kind::Siem => {
                 let mut feeds = state.portal.feeds.iter().filter(|f| f.org == self.org);
                 admin
                     && feeds.any(|f| f.name == mail.subject)
                     && since.is_some()
                     && tenant.feed(&mail.subject).await?.failing_since == since
             }
-            "feed" => {
+            Kind::Feed => {
                 let feeds = crate::threats::of(&state.portal.threats, self.org);
                 admin
                     && feeds.iter().any(|f| f.name == mail.subject)
                     && since.is_some()
                     && tenant.threat_feed(&mail.subject).await?.failing_since == since
             }
-            "access" => {
+            Kind::Access => {
                 let users = tenant.users().await?;
                 let user = users.iter().find(|u| u.actor == mail.subject);
-                admin && user.is_some_and(|u| !u.access.blocked && u.roles().is_empty())
+                admin && user.is_some_and(|u| !u.access.blocked && !u.has_a_role())
             }
-            "threat" | "blocked" if mail.details["owner"] == true => {
+            Kind::Threat | Kind::Blocked if mail.details["owner"] == true => {
                 let file: Uuid = mail.subject.parse().unwrap_or_default();
                 let owner = tenant.owners(&[file]).await?.remove(&file);
-                let theirs = owner.is_some_and(|(owner, sent)| {
-                    owner.as_ref() == Some(&person.actor) && crate::owners::may_open(person, &sent)
+                let theirs = owner.is_some_and(|one| {
+                    one.owner.as_ref() == Some(&person.actor)
+                        && crate::owners::may_open(person, one.project, &one.sent_by)
                 });
                 let feeds = crate::threats::of(&state.portal.threats, self.org);
                 theirs
-                    && (mail.kind == "blocked"
+                    && (kind == Kind::Blocked
                         || crate::threats::late(&feeds, tenant, Some(file))
                             .await?
                             .iter()
                             .any(|l| mail.details["feed"] == l.found.feed))
             }
-            "threat" => {
+            Kind::Threat => {
                 let feeds = crate::threats::of(&state.portal.threats, self.org);
                 let file = mail.subject.parse().unwrap_or_default();
                 let late = crate::threats::late(&feeds, tenant, Some(file)).await?;
@@ -1059,7 +1109,7 @@ impl Mailer {
                             && said("found") == Some(l.found.found.as_str())
                     })
             }
-            "withdrawn" => {
+            Kind::Withdrawn => {
                 let feeds = crate::threats::of(&state.portal.threats, self.org);
                 let late = crate::threats::late_among(&feeds, tenant, None, 100_000).await?;
                 admin
@@ -1069,12 +1119,12 @@ impl Mailer {
                             && mail.details["listed"] == l.found.listed
                     })
             }
-            "threat-over" => {
+            Kind::ThreatOver => {
                 let file = mail.subject.parse().unwrap_or_default();
                 self.usable(state, tenant, file).await?
             }
             // In a folder it's about one file for the whole day, so once that's settled `plan` can choose another.
-            "nobody" => {
+            Kind::Nobody => {
                 let id = mail.subject.parse().unwrap_or_default();
                 let request = tenant.sign_request(id).await?;
                 let waiting = request.filter(|r| r.state == RequestState::AwaitingApproval);
@@ -1090,19 +1140,18 @@ impl Mailer {
                         .and_then(|r| r.approval.zip(Some(r.project)))
                         .is_some_and(|(a, project)| a.expires_at > now && !someone(&a, project))
             }
-            "power" => admin || locked_out(mail, &person.actor),
-            "retention" | "hold" | "token" | "policy-new" | "token-new" => admin,
+            Kind::Power => admin || locked_out(mail, &person.actor),
+            Kind::Retention | Kind::Hold | Kind::Token | Kind::PolicyNew | Kind::TokenNew => admin,
             // Somebody may have confirmed or removed it by the time email is back.
-            "policy-waiting" => {
+            Kind::PolicyWaiting => {
                 let waits = tenant.proposals().await?;
-                person.allows(Action::ManageProject)
-                    && waits
-                        .iter()
-                        .any(|p| p.policy.id.to_string() == mail.subject)
+                let waits = waits.iter().map(|w| &w.policy);
+                let mut this = waits.filter(|policy| policy.id.to_string() == mail.subject);
+                this.any(|policy| person.allows_in(Action::ManageProject, policy.project))
             }
-            "certificate" => admin || person.allows(Action::ManageKey),
-            "blocked" if !admin && mail.details["downloaded"] == true => true,
-            "blocked" if !admin => {
+            Kind::Certificate => admin || person.allows(Action::ManageKey),
+            Kind::Blocked if !admin && mail.details["downloaded"] == true => true,
+            Kind::Blocked if !admin => {
                 let id = mail.subject.parse().unwrap_or_default();
                 let file = tenant.found_later(Which::One(id)).await?.pop();
                 file.is_some_and(|f| {
@@ -1110,31 +1159,32 @@ impl Mailer {
                 })
             }
             // The message itself counts what's still theirs.
-            "unread" if mail.details["owner"] == true => true,
-            "unread" if !admin => {
+            Kind::Unread if mail.details["owner"] == true => true,
+            Kind::Unread if !admin => {
                 let unread = tenant.found_later(Which::Unread).await?;
                 let projects = unread.iter().map(|f| f.project);
                 crate::again::reviews_any(state, person, projects).await?
             }
             // They may have lost the role that lets them open the files since.
-            "owner" => {
+            Kind::Owner => {
                 let handover = mail.subject.parse().unwrap_or_default();
                 given(tenant, handover, person).await?.is_some()
             }
             // An administrator hears about every file.
-            "blocked" | "unread" => true,
+            Kind::Blocked | Kind::Unread => true,
             // `item` looks up whether the person can still decide on these, asks for the same role, or only says what became of
             // what they sent themselves.
-            "review" | "remind" | "closing" | "folder" | "folder-done" | "outcome"
-            | "key-active" | "key-revoked" | "needed-soon" | "needed-now" | "test" => true,
-            // Whoever adds another kind has to say here who may get it. Until then, nobody does.
-            kind => {
-                tracing::error!(
-                    kind,
-                    "an email wasn't sent, because nothing says who may get this kind"
-                );
-                false
-            }
+            Kind::Review
+            | Kind::Remind
+            | Kind::Closing
+            | Kind::Folder
+            | Kind::FolderDone
+            | Kind::Outcome
+            | Kind::KeyActive
+            | Kind::KeyRevoked
+            | Kind::NeededSoon
+            | Kind::NeededNow
+            | Kind::Test => true,
         })
     }
     /// What to say about one queued message, or `None` if it isn't needed any more.
@@ -1146,6 +1196,9 @@ impl Mailer {
         person: &Principal,
         names: &BTreeMap<String, String>,
     ) -> Result<Option<Item>, brigalow_store::Error> {
+        let Some(kind) = Kind::parse(&mail.kind) else {
+            return Ok(None);
+        };
         let name = |actor: &str| {
             names
                 .get(actor)
@@ -1170,8 +1223,8 @@ impl Mailer {
                 ticket: None,
             })
         };
-        Ok(match mail.kind.as_str() {
-            "review" | "remind" | "closing" | "nobody" | "outcome" => {
+        Ok(match kind {
+            Kind::Review | Kind::Remind | Kind::Closing | Kind::Nobody | Kind::Outcome => {
                 let Ok(id) = mail.subject.parse::<Uuid>() else {
                     return Ok(None);
                 };
@@ -1186,7 +1239,7 @@ impl Mailer {
                     ticket: None,
                 };
                 let now = crate::auth::now();
-                if mail.kind == "outcome" {
+                if kind == Kind::Outcome {
                     let Some(lines) = result(&request, tenant, &name).await? else {
                         return Ok(None);
                     };
@@ -1195,7 +1248,7 @@ impl Mailer {
                     let wanted = request.state == RequestState::AwaitingApproval
                         && request.approval.as_ref().is_some_and(|a| {
                             a.expires_at > now
-                                && ((mail.kind == "nobody"
+                                && ((kind == Kind::Nobody
                                     && person.allows(Action::ManageIdentity))
                                     || a.may_decide(person, request.project, now))
                         })
@@ -1210,7 +1263,7 @@ impl Mailer {
                         let by = self.time(tenant, approval.expires_at).await;
                         item.lines.push(("Decide by", by));
                     }
-                    if mail.kind == "nobody" {
+                    if kind == Kind::Nobody {
                         if let Some(from) = tenant.sources(&[id]).await?.remove(&id) {
                             let folder = tenant.folder(from.folder, &[]).await?;
                             let waiting = folder.map_or(1, |f| f.counts.review.max(1));
@@ -1231,7 +1284,7 @@ impl Mailer {
                 }
                 Some(item)
             }
-            "folder" | "folder-done" => {
+            Kind::Folder | Kind::FolderDone => {
                 let Ok(id) = mail.subject.parse::<Uuid>() else {
                     return Ok(None);
                 };
@@ -1241,7 +1294,7 @@ impl Mailer {
                 };
                 let c = folder.counts;
                 let path = format!("folders/{id}");
-                if mail.kind == "folder-done" {
+                if kind == Kind::FolderDone {
                     let mut lines = vec![("Signed", format!("{} of {}", c.signed, c.files))];
                     for (label, n) in [
                         ("Now blocked", c.blocked_since),
@@ -1301,7 +1354,7 @@ impl Mailer {
                 }
                 item(folder.name, &format!("{path}?show=review"), lines)
             }
-            "key-active" => {
+            Kind::KeyActive => {
                 if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
                     return Ok(None);
                 }
@@ -1321,7 +1374,7 @@ impl Mailer {
                     ],
                 )
             }
-            "key-revoked" => {
+            Kind::KeyRevoked => {
                 if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
                     return Ok(None);
                 }
@@ -1337,7 +1390,7 @@ impl Mailer {
                     ],
                 )
             }
-            "certificate" => {
+            Kind::Certificate => {
                 if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
                     return Ok(None);
                 }
@@ -1382,7 +1435,7 @@ impl Mailer {
                     self.page(&format!("keys/{id}")),
                 ))
             }
-            "token" => {
+            Kind::Token => {
                 // One that's been turned off since isn't there any more.
                 let working = tenant.tokens().await?;
                 let still = |t: &&brigalow_store::identity::Token| !t.paused && t.id.to_string() == mail.subject;
@@ -1405,7 +1458,7 @@ impl Mailer {
                 )
             }
             // A name is only used once in a project, and two that look the same are only sent once.
-            "policy-new" | "policy-waiting" => item(
+            Kind::PolicyNew | Kind::PolicyWaiting => item(
                 format!("{} in {}", text("name"), text("project")),
                 "policies",
                 vec![
@@ -1421,14 +1474,14 @@ impl Mailer {
                         Some(many) => format!("{many} people"),
                         None => "Nobody. What uses it is signed without a person".into(),
                     }),
-                    ("What to do", if mail.kind == "policy-waiting" {
+                    ("What to do", if kind == Kind::PolicyWaiting {
                         "Nothing can use it yet. If you didn\u{2019}t make it, check it on Policies, then confirm it or remove it. If nobody expected it, block whoever made it and tell your security team."
                     } else {
                         "Nothing, if you expected this. If you didn\u{2019}t, ask whoever made it. If they didn\u{2019}t, block their account and tell your security team."
                     }.into()),
                 ],
             ),
-            "token-new" => {
+            Kind::TokenNew => {
                 // One that only worked for a minute is the one to hear about, so this never waits to see if it still does.
                 let id: Uuid = mail.subject.parse().unwrap_or_default();
                 let ends = mail.details["ends"].as_i64().unwrap_or_default();
@@ -1445,7 +1498,7 @@ impl Mailer {
                     ],
                 )
             }
-            "siem" => item(
+            Kind::Siem => item(
                 format!("{} isn\u{2019}t getting audit entries", mail.subject),
                 "siem",
                 vec![
@@ -1456,7 +1509,7 @@ impl Mailer {
                     ),
                 ],
             ),
-            "feed" => item(
+            Kind::Feed => item(
                 format!("The {} threat list can\u{2019}t be updated", mail.subject),
                 "threats",
                 vec![
@@ -1467,7 +1520,7 @@ impl Mailer {
                     ),
                 ],
             ),
-            "threat" => item(
+            Kind::Threat => item(
                 text("script"),
                 &format!("scripts/{}", mail.subject),
                 if mail.details["holder"] == true {
@@ -1490,7 +1543,7 @@ impl Mailer {
                     ]
                 },
             ),
-            "withdrawn" => item(
+            Kind::Withdrawn => item(
                 format!("{} has taken an entry out", text("feed")),
                 "threats",
                 vec![
@@ -1508,7 +1561,7 @@ impl Mailer {
                     ),
                 ],
             ),
-            "threat-over" => item(
+            Kind::ThreatOver => item(
                 text("script"),
                 &format!("scripts/{}", mail.subject),
                 vec![
@@ -1519,7 +1572,7 @@ impl Mailer {
                     ("What to do", "You can use it again. The copy you have is still good.".into()),
                 ],
             ),
-            "blocked" => {
+            Kind::Blocked => {
                 let file = mail.subject.parse().unwrap_or_default();
                 let now = tenant.found_later(Which::One(file)).await?.pop();
                 let Some(file) = now.filter(|f| f.blocked()) else {
@@ -1546,12 +1599,13 @@ impl Mailer {
                 why.push(("What to do", "Don\u{2019}t run it. Tell your IT security team now. Nobody can download it from Brigalow, but copies already on computers still run.".into()));
                 item(file.name, &format!("scripts/{}", mail.subject), why)
             }
-            "unread" if mail.details["owner"] == true => {
+            Kind::Unread if mail.details["owner"] == true => {
                 let unread = tenant.found_later(Which::Unread).await?;
                 let ids: Vec<Uuid> = unread.iter().map(|f| f.intake).collect();
                 let owners = tenant.owners(&ids).await?;
-                let theirs = owners.into_values().filter(|(owner, sent)| {
-                    owner.as_ref() == Some(&person.actor) && crate::owners::may_open(person, sent)
+                let theirs = owners.into_values().filter(|one| {
+                    one.owner.as_ref() == Some(&person.actor)
+                        && crate::owners::may_open(person, one.project, &one.sent_by)
                 });
                 let title = match theirs.count() {
                     0 => return Ok(None),
@@ -1565,8 +1619,10 @@ impl Mailer {
                          ("What to do", "Ask a reviewer who didn\u{2019}t upload it to read it. Reviewers have been told too.".into())],
                 )
             }
-            "unread" => {
-                let unread = tenant.found_later(Which::Unread).await?;
+            Kind::Unread => {
+                let mut unread = tenant.found_later(Which::Unread).await?;
+                // Somebody in a team hears how many there are in theirs, and nothing about the rest.
+                unread.retain(|f| person.sees_all_in(f.project));
                 let title = match unread.len() {
                     0 => return Ok(None),
                     1 => "1 signed file needs a reviewer".to_string(),
@@ -1585,7 +1641,7 @@ impl Mailer {
                          ("What to do", what.into())],
                 )
             }
-            "owner" => {
+            Kind::Owner => {
                 let handover = mail.subject.parse().unwrap_or_default();
                 let Some(given) = given(tenant, handover, person).await? else {
                     return Ok(None);
@@ -1602,7 +1658,7 @@ impl Mailer {
                 lines.push(("What to do", "Look through them. If one isn\u{2019}t yours to look after, ask an administrator to hand it to somebody else.".into()));
                 item(title, "signed?owner=me", lines)
             }
-            "needed-soon" | "needed-now" => {
+            Kind::NeededSoon | Kind::NeededNow => {
                 let nobody = mail.details["nobody"] == true;
                 if nobody && !person.allows(Action::ManageIdentity) {
                     return Ok(None);
@@ -1612,7 +1668,7 @@ impl Mailer {
                 let one = brigalow_store::owners::Together {
                     owner: (!nobody).then(|| person.actor.clone()),
                     due: mail.details["due"].as_i64().unwrap_or_default(),
-                    overdue: mail.kind == "needed-now",
+                    overdue: kind == Kind::NeededNow,
                 };
                 // Some may have been answered, stopped or handed over since.
                 let (files, names) = tenant.due_names(&one, &keepers, &listed).await?;
@@ -1645,7 +1701,7 @@ impl Mailer {
                     vec![("Which", which), ("What to do", what.into())],
                 )
             }
-            "retention" => {
+            Kind::Retention => {
                 let latest = tenant.retention().await?.map(|r| r.changed_at);
                 if latest != mail.details["changed_at"].as_i64() {
                     return Ok(None);
@@ -1672,7 +1728,7 @@ impl Mailer {
                          ("What to do", format!("Nothing, if you expected this. If you didn\u{2019}t, {first}, empty both boxes and save. Then tell your security team."))],
                 )
             }
-            "hold" => {
+            Kind::Hold => {
                 let file = mail.subject.parse().unwrap_or_default();
                 if tenant.hold_changed(file).await? != mail.details["changed_at"].as_i64() {
                     return Ok(None);
@@ -1691,8 +1747,8 @@ impl Mailer {
                          ("What to do", format!("Nothing, if you expected this. If you didn\u{2019}t, {again} Then tell your security team."))],
                 )
             }
-            "access" => item(text("name"), "users", vec![("Sign-in name", text("login"))]),
-            "power" if mail.details["about"].is_string() => item(
+            Kind::Access => item(text("name"), "users", vec![("Sign-in name", text("login"))]),
+            Kind::Power if mail.details["about"].is_string() => item(
                 format!("{} is no longer an administrator", text("name")),
                 "users",
                 vec![("Sign-in name", text("login")),
@@ -1700,7 +1756,7 @@ impl Mailer {
                      ("Done by", name(&mail.subject)),
                      ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, tell your security team straight away. Someone who has taken over an account may lock out the other administrators first.".into())],
             ),
-            "power" => item(
+            Kind::Power => item(
                 format!("{} was given more access", text("name")),
                 "users",
                 vec![("Sign-in name", text("login")),
@@ -1708,12 +1764,11 @@ impl Mailer {
                      ("Given by", name(&mail.subject)),
                      ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, open Users, block them, and tell your security team.".into())],
             ),
-            "test" => item(
+            Kind::Test => item(
                 "It works".into(),
                 "email",
                 vec![("Asked for by", "You".into())],
             ),
-            _ => None,
         })
     }
     /// Sends what's due, one message for each person. Stops at the first failure, so a mailbox that
@@ -1771,10 +1826,12 @@ impl Mailer {
             let person = principal(self.org, user);
             let mut sections: Vec<Section> = vec![];
             let (mut used, mut stale, mut over) = (vec![], vec![], vec![]);
-            for (kind, heading, button) in KINDS {
+            for kind in Kind::EVERY {
+                let (heading, button) = shown(kind);
                 let mut items: Vec<Item> = vec![];
                 let blocked = user.access.blocked;
-                let theirs = |m: &&Mail| m.kind == kind && (!blocked || locked_out(m, &actor));
+                let theirs =
+                    |m: &&Mail| m.kind == kind.as_str() && (!blocked || locked_out(m, &actor));
                 for mail in due.iter().filter(theirs) {
                     if !self.applies(state, tenant, mail, &person).await? {
                         over.push(mail.id);
@@ -1801,15 +1858,15 @@ impl Mailer {
                     let more = items.len().saturating_sub(MOST_LISTED);
                     items.truncate(MOST_LISTED);
                     let all = match kind {
-                        "review" | "remind" | "closing" | "nobody" => "requests",
-                        "blocked" | "threat" => "signed?read=blocked",
-                        "withdrawn" => "threats",
-                        "threat-over" => "signed",
-                        "owner" | "needed-soon" | "needed-now" => "signed?owner=me",
-                        "outcome" => "scripts?show=all",
-                        "folder" | "folder-done" => "folders",
-                        "access" | "power" | "token" | "token-new" => "users",
-                        "policy-new" | "policy-waiting" => "policies",
+                        Kind::Review | Kind::Remind | Kind::Closing | Kind::Nobody => "requests",
+                        Kind::Blocked | Kind::Threat => "signed?read=blocked",
+                        Kind::Withdrawn => "threats",
+                        Kind::ThreatOver => "signed",
+                        Kind::Owner | Kind::NeededSoon | Kind::NeededNow => "signed?owner=me",
+                        Kind::Outcome => "scripts?show=all",
+                        Kind::Folder | Kind::FolderDone => "folders",
+                        Kind::Access | Kind::Power | Kind::Token | Kind::TokenNew => "users",
+                        Kind::PolicyNew | Kind::PolicyWaiting => "policies",
                         _ => "",
                     };
                     sections.push(Section {
@@ -1822,7 +1879,7 @@ impl Mailer {
                 }
             }
             for mail in &due {
-                if !KINDS.iter().any(|(kind, _, _)| *kind == mail.kind) {
+                if Kind::parse(&mail.kind).is_none() {
                     stale.push(mail.id);
                 }
             }
@@ -1924,90 +1981,106 @@ impl Mailer {
         }
     }
 }
-/// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 29] = [
-    (
-        "blocked",
-        "Signed files that are now blocked",
-        "See the details",
-    ),
-    (
-        "threat",
-        "Signed files now on a threat list",
-        "See the details",
-    ),
-    (
-        "withdrawn",
-        "Entries a threat list has taken out",
-        "Decide about them",
-    ),
-    (
-        "threat-over",
-        "Signed files you can use again",
-        "Open the file",
-    ),
-    ("power", "Someone\u{2019}s access", "Open Users"),
-    ("retention", "How long files are kept", "Open the page"),
-    ("hold", "Files no longer on hold", "Open the file"),
-    ("closing", "Closing soon", "Read and decide"),
-    ("review", "Needs your review", "Read and decide"),
-    (
-        "unread",
-        "Signed files that need a reviewer",
-        "Open the list",
-    ),
-    ("remind", "Still waiting for you", "Read and decide"),
-    (
-        "needed-now",
-        "Say now whether these are still needed",
-        "Open the list",
-    ),
-    (
-        "needed-soon",
-        "Are these signed files still needed?",
-        "Open the list",
-    ),
-    ("owner", "Signed files you look after now", "See your files"),
-    ("folder", "Folders that need your review", "Open the folder"),
-    ("nobody", "Nobody can approve this", "Open the request"),
-    ("outcome", "Your upload", "See the details"),
-    ("folder-done", "Your folder", "Open the folder"),
-    ("key-active", "A key that can sign now", "Open the key"),
-    (
-        "key-revoked",
-        "A revoked signing certificate",
-        "Open the key",
-    ),
-    ("certificate", "Signing certificate", "Open the key"),
-    (
-        "policy-waiting",
-        "A signing policy that needs a second administrator",
-        "Open Policies",
-    ),
-    ("policy-new", "A new signing policy", "Open Policies"),
-    ("token-new", "A new API token", "Open Users"),
-    ("token", "API token", "Open Users"),
-    ("siem", "Audit log", "Open the page"),
-    ("feed", "Threat lists", "Open the page"),
-    ("access", "Waiting for access", "Open Users"),
-    ("test", "Test message", "Open Brigalow"),
-];
+/// Who may get a kind of message. Everything else about a message, such as whether somebody can still decide, is looked up just
+/// before it goes. This only says where that starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    /// Administrators of the whole organisation. Never somebody who only has roles in projects.
+    Administrators,
+    /// Them, and key custodians.
+    KeyHolders,
+    /// Whoever has the role for it in the one project it's about, or in all of them.
+    InProject,
+    /// Whoever sent the file, has a copy of it or looks after it, about that file. Administrators hear about some of these too.
+    Theirs,
+    /// Only the person who asked for it.
+    WhoeverAsked,
+}
+pub fn who_may_get(kind: Kind) -> Who {
+    match kind {
+        Kind::Withdrawn
+        | Kind::Power
+        | Kind::Retention
+        | Kind::Hold
+        | Kind::Nobody
+        | Kind::PolicyNew
+        | Kind::TokenNew
+        | Kind::Token
+        | Kind::Siem
+        | Kind::Feed
+        | Kind::Access => Who::Administrators,
+        Kind::KeyActive | Kind::KeyRevoked | Kind::Certificate => Who::KeyHolders,
+        Kind::Closing
+        | Kind::Review
+        | Kind::Unread
+        | Kind::Remind
+        | Kind::Folder
+        | Kind::PolicyWaiting => Who::InProject,
+        Kind::Blocked
+        | Kind::Threat
+        | Kind::ThreatOver
+        | Kind::NeededNow
+        | Kind::NeededSoon
+        | Kind::Owner
+        | Kind::Outcome
+        | Kind::FolderDone => Who::Theirs,
+        Kind::Test => Who::WhoeverAsked,
+    }
+}
+/// The heading and the button for each kind.
+fn shown(kind: Kind) -> (&'static str, &'static str) {
+    match kind {
+        Kind::Blocked => ("Signed files that are now blocked", "See the details"),
+        Kind::Threat => ("Signed files now on a threat list", "See the details"),
+        Kind::Withdrawn => ("Entries a threat list has taken out", "Decide about them"),
+        Kind::ThreatOver => ("Signed files you can use again", "Open the file"),
+        Kind::Power => ("Someone\u{2019}s access", "Open Users"),
+        Kind::Retention => ("How long files are kept", "Open the page"),
+        Kind::Hold => ("Files no longer on hold", "Open the file"),
+        Kind::Closing => ("Closing soon", "Read and decide"),
+        Kind::Review => ("Needs your review", "Read and decide"),
+        Kind::Unread => ("Signed files that need a reviewer", "Open the list"),
+        Kind::Remind => ("Still waiting for you", "Read and decide"),
+        Kind::NeededNow => ("Say now whether these are still needed", "Open the list"),
+        Kind::NeededSoon => ("Are these signed files still needed?", "Open the list"),
+        Kind::Owner => ("Signed files you look after now", "See your files"),
+        Kind::Folder => ("Folders that need your review", "Open the folder"),
+        Kind::Nobody => ("Nobody can approve this", "Open the request"),
+        Kind::Outcome => ("Your upload", "See the details"),
+        Kind::FolderDone => ("Your folder", "Open the folder"),
+        Kind::KeyActive => ("A key that can sign now", "Open the key"),
+        Kind::KeyRevoked => ("A revoked signing certificate", "Open the key"),
+        Kind::Certificate => ("Signing certificate", "Open the key"),
+        Kind::PolicyWaiting => (
+            "A signing policy that needs a second administrator",
+            "Open Policies",
+        ),
+        Kind::PolicyNew => ("A new signing policy", "Open Policies"),
+        Kind::TokenNew => ("A new API token", "Open Users"),
+        Kind::Token => ("API token", "Open Users"),
+        Kind::Siem => ("Audit log", "Open the page"),
+        Kind::Feed => ("Threat lists", "Open the page"),
+        Kind::Access => ("Waiting for access", "Open Users"),
+        Kind::Test => ("Test message", "Open Brigalow"),
+    }
+}
 /// Tells every administrator about something new that decides what gets signed, whoever made it. If somebody has taken over
 /// one of their accounts, the others hear. It's already been made, so a problem here only reaches the server's log.
 pub async fn tell_administrators(
     state: &AppState,
     org: Uuid,
-    kind: &str,
+    kind: Kind,
     subject: &str,
     details: &serde_json::Value,
 ) {
-    tell(state, org, &[Role::OrgAdmin], kind, subject, details).await;
+    let all = |p: &Principal| p.allows(Action::ManageIdentity);
+    tell(state, org, all, kind, subject, details).await;
 }
 async fn tell(
     state: &AppState,
     org: Uuid,
-    roles: &[Role],
-    kind: &str,
+    who: impl Fn(&Principal) -> bool,
+    kind: Kind,
     subject: &str,
     details: &serde_json::Value,
 ) {
@@ -2018,8 +2091,8 @@ async fn tell(
     let tenant = state.store.whole(org, Why::Email);
     let all = async {
         for user in tenant.users().await? {
-            if !user.access.blocked && user.roles().iter().any(|r| roles.contains(r)) {
-                let reason = format!("{kind}:{subject}:{}", user.actor);
+            if !user.access.blocked && who(&principal(org, &user)) {
+                let reason = format!("{}:{subject}:{}", kind.as_str(), user.actor);
                 tenant
                     .queue_mail(&reason, &user.actor, kind, subject, details)
                     .await?;
@@ -2028,7 +2101,7 @@ async fn tell(
         Ok::<_, brigalow_store::Error>(())
     };
     if let Err(error) = all.await {
-        tracing::error!(%error, kind, subject, "administrators weren't told about this by email");
+        tracing::error!(%error, kind = kind.as_str(), subject, "administrators weren't told about this by email");
     }
 }
 pub(crate) async fn tell_of_policy(
@@ -2043,7 +2116,7 @@ pub(crate) async fn tell_of_policy(
         details["confirmed_by"] = second.into();
     }
     let id = policy.id.to_string();
-    tell_administrators(state, org, "policy-new", &id, &details).await;
+    tell_administrators(state, org, Kind::PolicyNew, &id, &details).await;
 }
 pub(crate) async fn tell_of_proposal(
     state: &AppState,
@@ -2053,9 +2126,9 @@ pub(crate) async fn tell_of_proposal(
 ) {
     let details = about_policy(state, org, by, policy).await;
     let id = policy.id.to_string();
-    // Everybody who can confirm it, and project administrators can.
-    let who = [Role::OrgAdmin, Role::ProjectAdmin];
-    tell(state, org, &who, "policy-waiting", &id, &details).await;
+    // Everybody who can confirm it, and project administrators can, also if that's only what they are in this project.
+    let who = |p: &Principal| p.allows_in(Action::ManageProject, policy.project);
+    tell(state, org, who, Kind::PolicyWaiting, &id, &details).await;
 }
 async fn about_policy(
     state: &AppState,
@@ -2230,7 +2303,7 @@ fn result_lines(
 const LONGEST: Duration = Duration::from_secs(3600);
 /// Runs until the server stops.
 pub async fn run(state: AppState, mailer: Arc<Mailer>) {
-    let tenant = state.store.tenant(mailer.org);
+    let tenant = state.store.whole(mailer.org, Why::Email);
     loop {
         let done = async {
             mailer.plan(&state, &tenant).await?;
@@ -2262,7 +2335,7 @@ pub(crate) async fn tell_of_powers(
     if given.is_empty() || of(state, org).is_none() {
         return Ok(());
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Email);
     let roles: Vec<_> = given.iter().map(|r| crate::users::role_name(*r)).collect();
     let details = json!({ "name": to.name, "login": to.login, "roles": roles.join(", ") });
     let at = Uuid::new_v4();
@@ -2270,7 +2343,7 @@ pub(crate) async fn tell_of_powers(
         if !user.access.blocked && principal(org, &user).allows(Action::ManageIdentity) {
             let reason = format!("power:{at}:{}", user.actor);
             tenant
-                .queue_mail(&reason, &user.actor, "power", by, &details)
+                .queue_mail(&reason, &user.actor, Kind::Power, by, &details)
                 .await?;
         }
     }
@@ -2285,7 +2358,12 @@ pub(crate) async fn administrators(
     state: &AppState,
     org: Uuid,
 ) -> Result<Vec<String>, brigalow_store::Error> {
-    let users = state.store.tenant(org).users().await?.into_iter();
+    let users = state
+        .store
+        .whole(org, Why::Email)
+        .users()
+        .await?
+        .into_iter();
     let admins =
         users.filter(|u| !u.access.blocked && principal(org, u).allows(Action::ManageIdentity));
     Ok(admins.map(|u| u.actor).collect())
@@ -2303,7 +2381,7 @@ pub(crate) async fn tell_of_loss(
     if !lost || of(state, org).is_none() {
         return Ok(());
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Email);
     let now = tenant.users().await?;
     let blocked = now.iter().any(|u| u.actor == to.actor && u.access.blocked);
     let how = match blocked {
@@ -2314,10 +2392,22 @@ pub(crate) async fn tell_of_loss(
     let at = Uuid::new_v4();
     for actor in before {
         tenant
-            .queue_mail(&format!("power:{at}:{actor}"), actor, "power", by, &details)
+            .queue_mail(
+                &format!("power:{at}:{actor}"),
+                actor,
+                Kind::Power,
+                by,
+                &details,
+            )
             .await?;
     }
     Ok(())
+}
+/// Whether Brigalow ever writes to them. An auditor decides nothing, and isn't asked anything.
+fn hears(user: &User) -> bool {
+    let inside = user.projects.iter().map(|r| r.role);
+    let mut roles = user.roles().into_iter().chain(inside);
+    roles.any(|r| r != Role::Auditor)
 }
 pub(crate) fn of(state: &AppState, org: Uuid) -> Option<Arc<Mailer>> {
     state.portal.mail.iter().find(|m| m.org == org).cloned()
@@ -2360,7 +2450,7 @@ pub async fn page(
     if !session.principal.allows(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Email);
     let sender = match of(&state, org) {
         None => None,
         Some(mailer) => {
@@ -2376,7 +2466,7 @@ pub async fn page(
                     .into_iter()
                     .filter(|u| {
                         !u.access.blocked
-                            && u.roles().iter().any(|r| *r != Role::Auditor)
+                            && hears(u)
                             && (u.address_moved || !u.login.as_deref().is_some_and(address))
                     })
                     .map(|u| u.name)
@@ -2416,11 +2506,11 @@ pub async fn test(
     let minute = crate::auth::now() / 60;
     state
         .store
-        .tenant(org)
+        .whole(org, Why::Email)
         .queue_mail(
             &format!("test:{actor}:{minute}"),
             actor,
-            "test",
+            Kind::Test,
             actor,
             &json!({}),
         )
@@ -2635,6 +2725,7 @@ mod tests {
         let org = Uuid::from_u128(1);
         let mk = |actor: &str, roles: Vec<Role>, blocked: bool| User {
             actor: actor.into(),
+            projects: vec![],
             name: actor.into(),
             login: Some(format!("{actor}@example.test")),
             seen_at: 0,
@@ -2734,11 +2825,7 @@ mod tests {
             .iter()
             .any(|(k, v)| *k == "What to do" && v.contains("can\u{2019}t sign with this key")));
 
-        let (_, heading, button) = KINDS
-            .iter()
-            .copied()
-            .find(|(kind, _, _)| *kind == "certificate")
-            .unwrap();
+        let (heading, button) = shown(Kind::Certificate);
         assert_eq!(button, "Open the key");
         let section = Section {
             heading,

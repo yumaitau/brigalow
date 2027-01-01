@@ -61,7 +61,7 @@ impl Tenant {
     ) -> Result<(), Error> {
         // The database never takes a time that's ahead of its own, so this means now.
         let now = i64::from(i32::MAX);
-        self.remember_sign_in(actor, name, true, login, group_roles, false, now)
+        self.remember_sign_in(actor, name, true, login, (group_roles, &[]), false, now)
             .await?;
         Ok(())
     }
@@ -69,14 +69,15 @@ impl Tenant {
     /// The same, for someone whose identity provider may have left out their groups because there were too many.
     /// `confirmed` is when it said all this. A command-line token can be over an hour old, and if Brigalow has heard
     /// something newer since, that stays. Without `named`, the provider sent no name, and `name` only stands in until
-    /// one is known. An address that's left out doesn't replace one either. Returns the roles their groups give them, by the newest answer there is.
+    /// one is known. An address that's left out doesn't replace one either. `in_projects` are the roles that their groups give
+    /// them in single projects. Returns the roles their groups give them for everything, by the newest answer there is.
     pub async fn remember_sign_in(
         &self,
         actor: &str,
         name: &str,
         named: bool,
         login: Option<&str>,
-        group_roles: &[Role],
+        (group_roles, in_projects): (&[Role], &[(Role, uuid::Uuid)]),
         groups_left_out: bool,
         confirmed: i64,
     ) -> Result<Vec<Role>, Error> {
@@ -116,7 +117,7 @@ impl Tenant {
                     .await?;
             }
         }
-        sqlx::query(
+        let saved = sqlx::query(
             "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups_left_out,seen_at)
              VALUES ($1,$2,$3,$4,$5,$6,least(clock_timestamp(),to_timestamp($7::double precision)))
              ON CONFLICT (org_id,actor) DO UPDATE SET
@@ -140,6 +141,11 @@ impl Tenant {
         .bind(named)
         .execute(&mut *tx)
         .await?;
+        // Only with the newest answer, like the other roles.
+        if saved.rows_affected() == 1 {
+            self.replace_group_roles(&mut tx, actor, in_projects)
+                .await?;
+        }
         let newest: Vec<String> = sqlx::query_scalar(
             "SELECT group_roles FROM brigalow.people WHERE org_id=$1 AND actor=$2",
         )

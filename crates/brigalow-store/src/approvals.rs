@@ -22,12 +22,19 @@ pub struct Decided {
 fn yes() -> bool {
     true
 }
-/// What's wrong with the approval of `p`, someone in `people` with their row `x` of `access`, or NULL. A sign-in that's
-/// refused is recorded in `people` too. So this knows about a lost role as soon as they, or an administrator, do anything.
+/// What's wrong with the approval of `p`, someone in `people` with their row `x` of `access`, or NULL. They need the role for the
+/// whole organisation, or in the request's own project. A sign-in that's refused is recorded in `people` too. So this knows about a
+/// lost role as soon as they, or an administrator, do anything.
 macro_rules! standing {
-    () => {
-        "CASE WHEN coalesce(x.blocked,false) THEN 'blocked'
-              WHEN NOT 'approver'=ANY(coalesce(p.group_roles,'{}')||coalesce(x.roles,'{}')) THEN 'no_role' END"
+    ($project:literal) => {
+        concat!(
+            "CASE WHEN coalesce(x.blocked,false) THEN 'blocked'
+              WHEN NOT 'approver'=ANY(coalesce(p.group_roles,'{}')||coalesce(x.roles,'{}'))
+               AND NOT EXISTS (SELECT 1 FROM brigalow.project_roles j WHERE j.org_id=p.org_id AND j.actor=p.actor
+                   AND j.role='approver' AND j.project_id=",
+            $project,
+            ") THEN 'no_role' END"
+        )
     };
 }
 pub(crate) use standing;
@@ -350,7 +357,7 @@ impl Tenant {
         // This one would be the last that's needed, so everyone who approved it earlier has to be an approver still.
         if approval.clone().decide(p, request.project, decision, now) == Ok(Status::Approved) {
             let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
-            for (actor, why) in self.lapsed(&mut tx, &earlier).await? {
+            for (actor, why) in self.lapsed(&mut tx, request.project, &earlier).await? {
                 approval.decisions.remove(&actor);
                 self.append(
                     &mut tx,
@@ -678,7 +685,7 @@ impl Whole {
             return Ok(None);
         };
         let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
-        let lapsed = self.lapsed(&mut tx, &earlier).await?;
+        let lapsed = self.lapsed(&mut tx, request.project, &earlier).await?;
         for (actor, _) in &lapsed {
             approval.decisions.remove(actor);
         }
@@ -722,10 +729,11 @@ impl Whole {
     }
 }
 impl Tenant {
-    /// Which of these approvers can't be counted now, and why.
+    /// Which of these approvers can't be counted now for a request in this project, and why.
     async fn lapsed(
         &self,
         tx: &mut Transaction<'_, Postgres>,
+        project: Uuid,
         actors: &[String],
     ) -> Result<Vec<(String, String)>, Error> {
         if actors.is_empty() {
@@ -733,7 +741,7 @@ impl Tenant {
         }
         Ok(sqlx::query_as(concat!(
             "SELECT actor, why FROM (SELECT a.actor, coalesce(",
-            standing!(),
+            standing!("$4"),
             ", CASE WHEN coalesce(p.seen_at,'-infinity') < clock_timestamp() - make_interval(hours=>$3) THEN 'not_confirmed' END) AS why FROM unnest($2::text[]) a(actor)
                LEFT JOIN brigalow.people p ON p.org_id=$1 AND p.actor=a.actor
                LEFT JOIN brigalow.access x ON x.org_id=$1 AND x.actor=a.actor) s
@@ -742,6 +750,7 @@ impl Tenant {
         .bind(self.org_id)
         .bind(actors)
         .bind(brigalow_core::approvals::COUNTS_FOR_HOURS)
+        .bind(project)
         .fetch_all(&mut **tx)
         .await?)
     }

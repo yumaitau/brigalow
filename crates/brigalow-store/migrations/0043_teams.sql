@@ -75,8 +75,10 @@ CREATE TRIGGER sender_of_request BEFORE INSERT ON brigalow.sign_requests
 
 DO $$
 DECLARE
-    everything text := $q$coalesce((SELECT current_setting('brigalow.reach', true)), 'all') = 'all'$q$;
-    limited text := $q$(SELECT current_setting('brigalow.reach', true)) = 'limited'$q$;
+    -- Both are a yes or a no, worked out once. Compared row by row, Postgres guesses that hardly any row is let through, and then
+    -- it sorts every file instead of using an index for the newest ones.
+    everything text := $q$(SELECT coalesce(current_setting('brigalow.reach', true), 'all') = 'all')$q$;
+    limited text := $q$(SELECT current_setting('brigalow.reach', true) = 'limited')$q$;
     theirs text := $q$project_id = ANY ((SELECT nullif(current_setting('brigalow.projects', true), '')::uuid[])::uuid[])$q$;
     me text := $q$(SELECT current_setting('brigalow.person', true))$q$;
     make text := 'CREATE POLICY reach ON brigalow.%I AS RESTRICTIVE TO brigalow_app USING (%s)';

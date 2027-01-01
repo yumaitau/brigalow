@@ -18,7 +18,7 @@ use axum::{
 };
 use brigalow_core::{
     intake::{FILE_TYPES, MACROS, PROGRAMS},
-    rbac::{Action, Role},
+    rbac::{Action, Principal, Role},
 };
 use brigalow_store::{
     access::{Access, User, MOST_PEOPLE},
@@ -323,7 +323,7 @@ pub(crate) fn row(user: &User, provider: &str) -> Row {
     let roles = user.roles();
     let (status, tone) = if user.access.blocked {
         ("Blocked", "bad")
-    } else if roles.is_empty() {
+    } else if !user.has_a_role() {
         ("Waiting for access", "warn")
     } else {
         ("Has access", "ok")
@@ -332,7 +332,11 @@ pub(crate) fn row(user: &User, provider: &str) -> Row {
         key: auth::hash(&user.actor),
         name: user.name.clone(),
         login: user.login.clone().unwrap_or_default(),
-        roles: if roles.is_empty() {
+        roles: if roles.is_empty() && user.has_a_role() {
+            let projects = user.in_projects().len();
+            let s = if projects == 1 { "" } else { "s" };
+            format!("Only in {projects} project{s}")
+        } else if roles.is_empty() {
             "None".into()
         } else {
             roles
@@ -380,7 +384,7 @@ pub async fn list(
 ) -> Result<Html<String>> {
     let session = admin(&state, &headers, org).await?;
     let wanted = query.q.trim().to_lowercase();
-    let rows = state.store.tenant(org).users().await?;
+    let rows = state.store.acting_for(&session.principal).users().await?;
     let cut_short = cut_short(&rows);
     let few = match state.portal.second_person {
         true => crate::second::too_few(&rows),
@@ -401,12 +405,12 @@ pub async fn list(
         });
     let (waiting, people) = rows.partition(|r| r.tone == "warn");
     let tokens = match wanted.is_empty() {
-        true => state.store.tenant(org).tokens().await?,
+        true => state.store.acting_for(&session.principal).tokens().await?,
         false => vec![],
     };
     let owners = tokens.iter().filter_map(|t| t.owner.as_deref());
     let viewer = &session.principal.actor;
-    let named = People::load(&state.store.tenant(org), viewer, owners).await?;
+    let named = People::load(&state.store.acting_for(&session.principal), viewer, owners).await?;
     let in_use: Vec<String> = crate::intake::policies_in_use(&state, org)
         .into_iter()
         .map(|(_, name, _)| name)
@@ -421,7 +425,7 @@ pub async fn list(
     let (projects, policies) = match trusted.is_empty() {
         true => (vec![], vec![]),
         false => {
-            let tenant = state.store.tenant(org);
+            let tenant = state.store.acting_for(&session.principal);
             let policies = tenant.policies().await?.into_iter();
             (
                 tenant.projects().await?,
@@ -479,7 +483,7 @@ pub(crate) fn gaps(users: &[User]) -> Vec<String> {
     }
     for user in users
         .iter()
-        .filter(|u| u.address_moved && !u.access.blocked && !u.roles().is_empty())
+        .filter(|u| u.address_moved && !u.access.blocked && u.has_a_role())
     {
         gaps.push(format!("{} still has a role, but someone else signs in as {} now. If {0} has left, block them on their page. Brigalow doesn\u{2019}t email them meanwhile.", user.name, user.login.as_deref().unwrap_or_default()));
     }
@@ -575,7 +579,7 @@ pub async fn export(
     headers: HeaderMap,
 ) -> Result<Response> {
     let session = admin(&state, &headers, org).await?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&session.principal);
     let users = tenant.users().await?;
     // Nobody is "You" in a file that gets passed on.
     let by = users.iter().filter_map(|u| u.changed_by.as_deref());
@@ -597,8 +601,8 @@ pub async fn export(
     ];
     Ok((headers, text).into_response())
 }
-async fn find(state: &AppState, org: Uuid, key: &str) -> Result<User> {
-    let users = state.store.tenant(org).users().await?;
+async fn find(state: &AppState, by: &Principal, key: &str) -> Result<User> {
+    let users = state.store.acting_for(by).users().await?;
     users
         .into_iter()
         .find(|u| auth::hash(&u.actor) == key)
@@ -639,10 +643,10 @@ pub async fn page(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let session = admin(&state, &headers, org).await?;
-    let user = find(&state, org, &key).await?;
+    let user = find(&state, &session.principal, &key).await?;
     let changed_by = match &user.changed_by {
         Some(by) => {
-            let tenant = state.store.tenant(org);
+            let tenant = state.store.acting_for(&session.principal);
             let actors = std::iter::once(by.as_str());
             let people =
                 crate::people::People::load(&tenant, &session.principal.actor, actors).await?;
@@ -656,13 +660,13 @@ pub async fn page(
     let takes = crate::intake::takes(&state, org);
     let mut page = view(shell, &user, is_self, changed_by, &provider, takes);
     page.done = done(&query.done, &user.name);
-    page.named_reviewers = crate::intake::names_reviewers(&state, org).await?;
-    let tokens = state.store.tenant(org).tokens().await?;
+    page.named_reviewers = crate::intake::names_reviewers(&state, &session.principal).await?;
+    let tokens = state.store.acting_for(&session.principal).tokens().await?;
     let theirs = |t: &&Token| t.owner.as_ref() == Some(&user.actor);
     let (paused, working): (Vec<_>, Vec<_>) = tokens.iter().filter(theirs).partition(|t| t.paused);
     (page.tokens, page.paused) = (working.len(), paused.len());
     if page.shell.scripts {
-        let tenant = state.store.tenant(org);
+        let tenant = state.store.acting_for(&session.principal);
         page.owns = tenant.owned(std::slice::from_ref(&user.actor)).await?.len();
         if page.owns > 0 {
             page.heirs = crate::owners::heirs(org, &tenant.users().await?, &[]);
@@ -752,8 +756,11 @@ pub async fn change(
             .collect::<Vec<_>>()
     };
     web::csrf(&session, all("csrf").first().map(String::as_str))?;
-    let user = find(&state, org, &key).await?;
-    let (tenant, by) = (state.store.tenant(org), &session.principal.actor);
+    let user = find(&state, &session.principal, &key).await?;
+    let (tenant, by) = (
+        state.store.acting_for(&session.principal),
+        &session.principal.actor,
+    );
     let access = user.access.clone();
     let action = all("do").first().cloned().unwrap_or_default();
     if !["block", "sign_out"].contains(&action.as_str()) {

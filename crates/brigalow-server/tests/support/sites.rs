@@ -9,7 +9,7 @@ use super::*;
 use brigalow_core::rbac::Principal;
 use brigalow_crypto::artifact;
 use brigalow_server::{feeds, intake, threats};
-use brigalow_store::Whole;
+use brigalow_store::{Whole, Why};
 use sha2::{Digest, Sha256};
 use sqlx::AssertSqlSafe;
 
@@ -460,7 +460,7 @@ impl Site {
     }
     /// Everything that the store can do in an organisation.
     pub(crate) fn tenant(&self, org: Uuid) -> Whole {
-        self.store.tenant(org)
+        self.store.whole(org, Why::Tests)
     }
     pub(crate) async fn close(self) {
         self.store.close().await;
@@ -572,7 +572,7 @@ async fn fill(database: &str, team: &'static Team, passes: &mut BTreeMap<String,
     let fill = Fill {
         signer: Signer::new(),
         t: team,
-        tenant: store.tenant(team.org()),
+        tenant: store.whole(team.org(), Why::Tests),
         admin,
         now: auth::now(),
     };

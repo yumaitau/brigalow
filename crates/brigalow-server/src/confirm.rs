@@ -17,7 +17,7 @@ use axum::{
     middleware::Next,
     response::{Html, IntoResponse, Response},
 };
-use brigalow_core::rbac::Role;
+use brigalow_core::rbac::{Principal, Role};
 use brigalow_store::identity::Credential;
 use uuid::Uuid;
 
@@ -115,6 +115,7 @@ pub async fn first(State(state): State<AppState>, request: Request, next: Next) 
         csrf: session.csrf.clone().unwrap_or_default(),
         actor: session.principal.actor.clone(),
         roles: session.principal.roles.clone(),
+        in_projects: session.principal.in_projects.clone(),
         path,
         fields: fields.into_iter().filter(|(n, _)| n != "csrf").collect(),
     };
@@ -126,7 +127,7 @@ pub async fn first(State(state): State<AppState>, request: Request, next: Next) 
 async fn ask(state: &AppState, org: Uuid, kept: Resume) -> Result<Response, WebError> {
     let known = state
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::SigningIn)
         .people(std::slice::from_ref(&kept.actor))
         .await?;
     // So that someone with several accounts in their browser isn't asked which.
@@ -191,8 +192,20 @@ pub(crate) fn somebody_else(path: &str) -> Response {
         vec![(back(path), "Go back")],
     )
 }
-pub(crate) fn changed(org: Uuid, lost: &[Role]) -> Response {
-    let lost: Vec<_> = lost.iter().map(|r| crate::users::role_name(*r)).collect();
+/// What somebody could do when they sent something, and can't any more: roles for everything by themselves, and roles in a project
+/// with which one. Having the same role for everything now isn't losing it.
+pub(crate) fn lost_since(had: &Resume, now: &Principal) -> Vec<(Role, Option<Uuid>)> {
+    let everywhere = had.roles.iter().map(|r| (*r, None));
+    let inside = had.in_projects.iter();
+    let inside = inside.flat_map(|(project, roles)| roles.iter().map(|r| (*r, Some(*project))));
+    let gone = |(role, project): &(Role, Option<Uuid>)| {
+        let there = project.is_some_and(|p| now.roles_in(p).contains(role));
+        !now.roles.contains(role) && !there
+    };
+    everywhere.chain(inside).filter(gone).collect()
+}
+/// `lost` has the names of the roles, each with its project if it was only for one.
+pub(crate) fn changed(org: Uuid, lost: &[String]) -> Response {
     page(
         StatusCode::FORBIDDEN,
         "Your access has changed",
@@ -249,6 +262,40 @@ mod tests {
             ])
         };
         assert!(keep("") && !keep("30"));
+    }
+    #[test]
+    fn a_role_that_was_lost_in_one_project_is_noticed() {
+        let (payroll, finance) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let had = Resume {
+            actor: "kim".into(),
+            roles: vec![Role::Submitter],
+            in_projects: [
+                (payroll, vec![Role::Approver]),
+                (finance, vec![Role::Auditor]),
+            ]
+            .into(),
+            path: String::new(),
+            fields: vec![],
+            csrf: String::new(),
+        };
+        let mut now = Principal {
+            org_id: Uuid::nil(),
+            actor: "kim".into(),
+            credential_owner: None,
+            roles: had.roles.clone(),
+            scope: None,
+            human: true,
+            claims: Default::default(),
+            in_projects: had.in_projects.clone(),
+        };
+        assert!(lost_since(&had, &now).is_empty());
+        now.in_projects.remove(&payroll);
+        assert_eq!(lost_since(&had, &now), [(Role::Approver, Some(payroll))]);
+        // They have it for everything now, which is more.
+        now.roles = vec![Role::Submitter, Role::Approver];
+        assert!(lost_since(&had, &now).is_empty());
+        now.roles.clear();
+        assert_eq!(lost_since(&had, &now).len(), 2);
     }
     #[test]
     fn going_back_leads_to_the_page_with_the_form() {

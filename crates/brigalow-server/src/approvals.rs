@@ -18,7 +18,7 @@ use brigalow_core::{
     rbac::{Action, Principal},
     windows::ReleaseWindow,
 };
-use brigalow_store::folders::Source;
+use brigalow_store::{folders::Source, Why};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
@@ -64,7 +64,7 @@ async fn decide_as(
     decision: Decision,
     reason: Option<&str>,
 ) -> Result<SignRequest> {
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let request = tenant
         .sign_request(id)
         .await?
@@ -72,7 +72,7 @@ async fn decide_as(
     if !p.permits_scope(request.project, Some(request.submission.policy)) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !p.allows(Action::Approve) {
+    if !p.allows_in(Action::Approve, request.project) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let keys = state
@@ -129,11 +129,12 @@ pub async fn create_window(
     Json(input): Json<WindowInput>,
 ) -> Result<(StatusCode, Json<ReleaseWindow>)> {
     let p = web::authenticate(&state, &headers, org, None, true).await?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&p);
     let key = tenant
         .key(id)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    web::within_reach(&p, key.project)?;
     if !p.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
@@ -157,7 +158,7 @@ pub async fn window(
     headers: HeaderMap,
 ) -> Result<Json<ReleaseWindow>> {
     let p = web::authenticate(&state, &headers, org, None, false).await?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&p);
     let window = tenant
         .window(id)
         .await?
@@ -170,8 +171,11 @@ pub async fn window(
             return Err(WebError(StatusCode::NOT_FOUND));
         }
     }
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    if !p.allows_in(Action::Read, window.project) {
+        return Err(WebError(StatusCode::NOT_FOUND));
     }
     Ok(Json(window))
 }
@@ -181,10 +185,10 @@ pub async fn close_window(
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let p = web::authenticate(&state, &headers, org, None, true).await?;
-    let tenant = state.store.tenant(org);
-    if tenant.window(id).await?.is_none() {
-        return Err(WebError(StatusCode::NOT_FOUND));
-    }
+    let tenant = state.store.acting_for(&p);
+    let window = tenant.window(id).await?;
+    let window = window.ok_or(WebError(StatusCode::NOT_FOUND))?;
+    web::within_reach(&p, window.project)?;
     if !p.allows(Action::ManageKey) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
@@ -290,7 +294,7 @@ pub async fn page(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let session = web::session(&state, &headers, org).await?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&session.principal);
     let request = tenant
         .sign_request(id)
         .await?
@@ -301,7 +305,7 @@ pub async fn page(
     {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !session.principal.allows(Action::Read) {
+    if !session.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     if !may_list(&session.principal, &request) {
@@ -586,7 +590,7 @@ async fn visible_pending(
     state: &AppState,
     p: &Principal,
 ) -> Result<Vec<brigalow_core::policy::SignRequest>> {
-    let mut requests = state.store.tenant(p.org_id).pending_requests().await?;
+    let mut requests = state.store.acting_for(p).pending_requests().await?;
     requests.retain(|r| may_list(p, r));
     Ok(requests)
 }
@@ -621,10 +625,13 @@ fn is_script(request: &SignRequest) -> bool {
         .as_ref()
         .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake)
 }
-/// Scripts are private to whoever uploaded them, reviewers, administrators and auditors.
+/// Scripts are private to whoever uploaded them, and to the reviewers, administrators and auditors of their project. Anything
+/// else is listed for everybody with a role for the whole organisation. Somebody in a team only sees their team's.
 pub(crate) fn may_list(p: &Principal, r: &SignRequest) -> bool {
     p.permits_scope(r.project, Some(r.submission.policy))
-        && (!is_script(r) || r.requester == p.actor || crate::intake::sees_all(p))
+        && (r.requester == p.actor
+            || p.sees_all_in(r.project)
+            || (!is_script(r) && p.allows(Action::Read)))
 }
 /// One sentence on why this person can't decide, and who can.
 pub(crate) fn why_not(
@@ -672,16 +679,17 @@ pub async fn queue(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let session = web::session(&state, &headers, org).await?;
-    if !session.principal.allows(Action::Read) {
+    if !session.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let p = &session.principal;
+    let tenant = state.store.acting_for(p);
     let requests = visible_pending(&state, p).await?;
-    let mut settled = state.store.tenant(org).decided_requests().await?;
+    let mut settled = tenant.decided_requests().await?;
     settled.retain(|(r, _)| may_list(p, r));
     settled.truncate(20);
     let people = People::load(
-        &state.store.tenant(org),
+        &tenant,
         &p.actor,
         requests
             .iter()
@@ -722,18 +730,16 @@ pub async fn queue(
         })
         .collect();
     let ids: Vec<_> = requests.iter().map(|r| r.submission.request_id).collect();
-    let sources = state.store.tenant(org).sources(&ids).await?;
-    let versions = match p.allows(Action::Approve) {
-        true => state.store.tenant(org).new_versions(&ids).await?,
+    let sources = tenant.sources(&ids).await?;
+    let versions = match p.allows_somewhere(Action::Approve) {
+        true => tenant.new_versions(&ids).await?,
         false => HashMap::new(),
     };
-    let mut tickets = state.store.tenant(org).tickets(&ids).await?;
+    let mut tickets = tenant.tickets(&ids).await?;
     let now = crate::auth::now();
     let active: HashSet<Uuid> = match requests.is_empty() {
         true => HashSet::new(),
-        false => state
-            .store
-            .tenant(org)
+        false => tenant
             .active_keys()
             .await?
             .into_iter()
@@ -741,15 +747,15 @@ pub async fn queue(
             .map(|k| k.key.id)
             .collect(),
     };
-    let uploaded = state.store.tenant(org).sent(&ids).await?;
+    let uploaded = tenant.sent(&ids).await?;
     let outdated = outdated(&requests, &sources, &uploaded);
-    let signed_since = state.store.tenant(org).newer_signed(&ids).await?;
+    let signed_since = tenant.newer_signed(&ids).await?;
     let mut again: HashMap<Uuid, Vec<String>> = HashMap::new();
-    for (id, actor) in state.store.tenant(org).lapsed_approvals().await? {
+    for (id, actor) in tenant.lapsed_approvals().await? {
         again.entry(id).or_default().push(actor);
     }
     let gone = again.values().flatten().map(String::as_str);
-    let approved = People::load(&state.store.tenant(org), &p.actor, gone).await?;
+    let approved = People::load(&tenant, &p.actor, gone).await?;
     // Where several have to approve it, each of them has to read it anyway.
     let one = |r: &&SignRequest| r.approval.as_ref().is_some_and(|a| a.rule.required == 1);
     let open = requests.iter().filter(one).filter_map(|r| {
@@ -758,7 +764,7 @@ pub async fn queue(
     });
     let open: HashMap<Uuid, String> = open.collect();
     let by = open.values().map(String::as_str);
-    let reading = People::load(&state.store.tenant(org), &p.actor, by).await?;
+    let reading = People::load(&tenant, &p.actor, by).await?;
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
         let signed = signed_since.contains(&r.submission.request_id);
@@ -814,7 +820,7 @@ pub async fn queue(
     Ok(Html(
         QueueTemplate {
             shell: web::Shell::load(&state, org, &session, "requests").await?,
-            is_approver: p.allows(Action::Approve),
+            is_approver: p.allows_somewhere(Action::Approve),
             mine: group(mine, org),
             others: group(others, org),
             decided,
@@ -841,7 +847,7 @@ pub async fn form(
     web::check_origin(&state, &headers)?;
     let session = web::session(&state, &headers, org).await?;
     web::csrf(&session, Some(&input.csrf))?;
-    if !session.principal.allows(Action::Approve) {
+    if !session.principal.allows_somewhere(Action::Approve) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let reason = input.reason.as_deref();
@@ -919,7 +925,7 @@ pub async fn withdraw(
     let session = web::session(&state, &headers, org).await?;
     web::csrf(&session, Some(&input.csrf))?;
     let p = &session.principal;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     // Whether somebody else's request exists is nobody's business.
     let request = tenant.sign_request(id).await?;
     if !request.is_some_and(|r| r.may_withdraw(p)) {
@@ -985,15 +991,17 @@ pub async fn mistake(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(page)).into_response());
     };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     let request = tenant.rejected_by_mistake(&p.actor, id, &reason).await?;
     // They've had an email that says it was rejected.
     let id = id.to_string();
-    tenant
+    state
+        .store
+        .whole(org, Why::Email)
         .queue_mail(
             &format!("mistake:{id}"),
             &request.requester,
-            "outcome",
+            brigalow_store::mail::Kind::Outcome,
             &id,
             &serde_json::json!({}),
         )
@@ -1002,7 +1010,7 @@ pub async fn mistake(
 }
 /// For someone who decided on a page that was out of date. Says how it ended, and that their choice wasn't used.
 async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response> {
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let request = tenant
         .sign_request(id)
         .await?

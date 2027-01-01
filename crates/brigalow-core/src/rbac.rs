@@ -177,6 +177,10 @@ impl Principal {
         let projects = projects.filter(|p| self.sees_all_in(*p)).collect();
         Reach::Only { projects, person }
     }
+    /// Whether the database leaves something out for them.
+    pub fn is_limited(&self) -> bool {
+        self.reach() != Reach::Everything
+    }
     /// How a file or a request remembers who sent it. Whether they might send it is asked again before it's signed, also by a
     /// server that doesn't know about roles in projects. So for those, it says that they were a submitter, and nothing more.
     pub fn as_sender(&self, project: Uuid) -> Self {

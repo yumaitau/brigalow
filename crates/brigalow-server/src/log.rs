@@ -437,6 +437,23 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
             };
             (what, access_change(d).join(" "))
         }
+        "access.projects_changed" => {
+            let list = |roles: &serde_json::Value| {
+                let all = roles.as_array().into_iter().flatten().filter_map(|r| {
+                    let role = brigalow_core::rbac::Role::parse(r["role"].as_str()?)?;
+                    let project = r["name"].as_str().or(r["project"].as_str())?;
+                    Some(format!("{} in {project}", crate::users::role_name(role)))
+                });
+                match all.collect::<Vec<_>>() {
+                    none if none.is_empty() => "none".into(),
+                    all => all.join(", "),
+                }
+            };
+            (
+                format!("changed roles in projects for {}", people.mention(&entry.subject)),
+                format!("Was: {}. Now: {}", list(&d["was"]["roles"]), list(&d["roles"])),
+            )
+        }
         "project.created" => ("created a project".into(), text("name")),
         "policy.created" if d["proposed_by"].is_string() => (
             "confirmed a signing policy".into(),
@@ -598,7 +615,7 @@ async fn note(
     print: String,
 ) -> std::result::Result<(), brigalow_store::Error> {
     let details = serde_json::json!({"file":name,"sha256":print});
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::AuditLog);
     tenant
         .record(actor, "export.made", &org.to_string(), details)
         .await?;
@@ -689,7 +706,7 @@ async fn names(
     viewer: &str,
     entries: &[Entry],
 ) -> Result<(People, HashMap<Uuid, (String, bool)>)> {
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::AuditLog);
     let mut actors: Vec<&str> = vec![];
     for e in entries {
         actors.extend([e.actor.as_str(), e.subject.as_str()]);
@@ -824,7 +841,7 @@ pub async fn page(
         ..search
     };
     let text = search.text.clone().unwrap_or_default();
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::AuditLog);
     let carry = |dates: String| {
         let mut query = url::form_urlencoded::Serializer::new(dates);
         query.append_pair("q", &text).finish()
@@ -906,7 +923,7 @@ pub async fn export(
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let viewer = &session.principal.actor;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::AuditLog);
     let (show, search) = wanted(&query.show, &query.q, &query.period)?;
     let narrowed = matches!(query.format, Format::Csv)
         && (!search.actions.is_empty()
@@ -949,7 +966,7 @@ pub async fn export(
         };
         async move {
             let failed = || std::io::Error::other("audit log unavailable");
-            let tenant = state.store.tenant(org);
+            let tenant = state.store.whole(org, brigalow_store::Why::AuditLog);
             let mut entries = match narrowed {
                 true => tenant.activity(&search, 1000).await,
                 false => tenant.audit_page(after, 1000).await,

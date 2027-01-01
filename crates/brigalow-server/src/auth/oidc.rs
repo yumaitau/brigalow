@@ -66,8 +66,9 @@ pub(super) struct Pending {
 #[derive(Clone)]
 pub struct Resume {
     pub actor: String,
-    /// What they could do when they sent it.
+    /// What they could do when they sent it, for everything and in single projects.
     pub roles: Vec<Role>,
+    pub in_projects: std::collections::BTreeMap<Uuid, Vec<Role>>,
     pub path: String,
     pub fields: Vec<(String, String)>,
     /// Their other tabs have this in them, so the new session keeps it.
@@ -321,6 +322,7 @@ impl Identity {
             confirmed: claims["iat"].as_i64().ok_or(AuthError)?.min(now()),
             name: text("name", 200),
             login: text("preferred_username", 320).or_else(|| text("email", 320)),
+            group_projects: vec![],
             groups_left_out,
         })
     }
@@ -421,6 +423,7 @@ mod tests {
             resume: resume.then(|| Resume {
                 actor: "alex".into(),
                 roles: vec![],
+                in_projects: Default::default(),
                 path: String::new(),
                 fields: vec![],
                 csrf: String::new(),

@@ -14,7 +14,7 @@ use brigalow_core::{
     rbac::{Action, Principal, Scope},
     Purpose,
 };
-use brigalow_store::{signing::Stamped, within, PATIENCE};
+use brigalow_store::{signing::Stamped, within, Why, PATIENCE};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -60,11 +60,11 @@ pub async fn create_policy(
     Json(input): Json<PolicyInput>,
 ) -> Result<(StatusCode, Json<Policy>)> {
     let p = authenticate(&state, &headers, org, None, true).await?;
-    let tenant = state.store.tenant(org);
-    if tenant.project_name(project).await?.is_none() {
+    let tenant = state.store.acting_for(&p);
+    if tenant.project_name(project).await?.is_none() || !crate::intake::reaches(&p, project) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !p.allows(Action::ManageProject) {
+    if !p.allows_in(Action::ManageProject, project) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     if input.timestamp == Timestamp::Required && state.tsa.is_none() {
@@ -113,7 +113,8 @@ pub async fn lookup_policy(
     Path((org, project, name)): Path<(Uuid, Uuid, String)>,
     headers: HeaderMap,
 ) -> Result<Json<Policy>> {
-    let policy = state.store.tenant(org).policy_named(project, &name).await?;
+    let unknown = state.store.whole(org, Why::WhoIsAsking);
+    let policy = unknown.policy_named(project, &name).await?;
     let scope = policy.as_ref().map(|p| Scope {
         project,
         policy: p.id,
@@ -123,8 +124,12 @@ pub async fn lookup_policy(
     if !p.permits_scope(project, Some(policy.id)) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    // Names can be guessed, and a policy says which repositories it trusts.
+    if !p.allows_in(Action::Read, project) {
+        return Err(WebError(StatusCode::NOT_FOUND));
     }
     Ok(Json(policy))
 }
@@ -138,16 +143,19 @@ pub async fn submit(
     if !input.valid() || !input.digest_alg.is_usual() {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
-    let tenant = state.store.tenant(org);
+    let unknown = state.store.whole(org, Why::WhoIsAsking);
     let scope = Scope {
         project,
         policy: input.policy,
     };
     // Unknown IDs still authenticate against configured authority before returning a uniform 404.
-    let existing = tenant.policy(input.policy).await?;
+    let existing = unknown.policy(input.policy).await?;
     let known = existing.as_ref().map(|_| &scope);
     let p = authenticate(&state, &headers, org, known, true).await?;
-    if !p.allows(Action::Submit) {
+    if !crate::intake::reaches(&p, project) && p.only_in_projects() {
+        return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    if !p.allows_in(Action::Submit, project) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     // Intake keys sign only digests Brigalow derived from bytes it scanned itself.
@@ -232,7 +240,8 @@ pub async fn recover_jobs(
     state: &AppState,
     org: Uuid,
 ) -> std::result::Result<(), brigalow_store::Error> {
-    for id in state.store.tenant(org).due_signing_jobs().await? {
+    let tenant = state.store.whole(org, Why::Signing);
+    for id in tenant.due_signing_jobs().await? {
         if dispatch(state, org, id).is_none() {
             break;
         }
@@ -276,7 +285,7 @@ fn told(
 async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignRequest>> {
     use brigalow_crypto::Error as Crypto;
     use brigalow_store::Error;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Signing);
     let (mut request, mark) = loop {
         let mark = Uuid::new_v4();
         let Some(request) = take(&tenant, id, mark).await? else {
@@ -556,7 +565,7 @@ pub(crate) async fn prepare(
     let (state, by) = (state.clone(), by.clone());
     let address = brigalow_store::address();
     let work = tokio::spawn(brigalow_store::coming_from(address, async move {
-        let (tenant, id) = (state.store.tenant(by.org_id), input.request_id);
+        let (tenant, id) = (state.store.acting_for(&by), input.request_id);
         let saving = tenant.prepare_sign(&by, project, input, lab);
         let prepared = within(PATIENCE, saving).await;
         match &prepared {
@@ -594,7 +603,7 @@ fn tell_later(state: AppState, by: Principal, id: Uuid) {
     const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
     tokio::spawn(async move {
         tokio::time::sleep(SETTLED).await;
-        let tenant = state.store.tenant(by.org_id);
+        let tenant = state.store.whole(by.org_id, Why::Signing);
         let (found, _) = persist(|| tenant.sign_request(id), &SAVE_AGAIN).await;
         // Someone else's request can have that ID, if this one was refused because of it.
         let Some(request) = found.ok().flatten().filter(|r| r.requester == by.actor) else {
@@ -751,7 +760,7 @@ async fn attestor(
     let policy = request.policy.as_ref().ok_or(Error::Unavailable)?;
     let org = request.principal.as_ref().ok_or(Error::Unavailable)?.org_id;
     let id = policy.attestation_key.ok_or(Error::Unavailable)?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Signing);
     // Not for as long as the rest: this can come between signing something and saving it.
     let record = persist(|| tenant.key(id), &SAVE_AGAIN[..5])
         .await

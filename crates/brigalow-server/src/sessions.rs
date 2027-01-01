@@ -11,6 +11,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use brigalow_store::Why;
 use serde::Deserialize;
 use std::net::IpAddr;
 use uuid::Uuid;
@@ -132,7 +133,7 @@ async fn denied(
     let Some(actor) = web::whoever(state, headers, org).await? else {
         return Ok(());
     };
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::WhoIsAsking);
     let person = auth::hash(&actor);
     let key = auth::hash(&serde_json::json!([actor, method, page]).to_string());
     if tenant.take_denial_slot(&key, &person, &actor).await? {
@@ -151,7 +152,7 @@ pub(crate) async fn sign_in_failed(state: &AppState, org: Uuid, provider: &str) 
     if !ours.any(|a| a.name == provider) {
         return;
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::SigningIn);
     let from = brigalow_store::address().map_or_else(|| "unknown".into(), |a| a.to_string());
     let written = async {
         if tenant.take_sign_in_slot(&auth::hash(&from)).await? {

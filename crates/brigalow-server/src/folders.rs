@@ -105,10 +105,11 @@ async fn chooser(
     p: &Principal,
     folder: Option<&Folder>,
 ) -> Result<Option<Chooser>> {
-    if !p.allows(Action::Submit) || folder.is_some_and(|f| f.owner != p.actor) {
+    let may = |f: &Folder| f.owner == p.actor && p.allows_in(Action::Submit, f.project);
+    if !p.allows_somewhere(Action::Submit) || folder.is_some_and(|f| !may(f)) {
         return Ok(None);
     }
-    let mut projects = intake::projects(state, p.org_id).await?;
+    let mut projects = intake::projects(state, p).await?;
     projects.retain(|(id, _)| folder.is_none_or(|f| f.project == *id));
     if projects.is_empty() {
         return Ok(None);
@@ -116,7 +117,7 @@ async fn chooser(
     Ok(Some(Chooser::new(
         folder.map(|f| (f.id, f.name.clone())),
         projects,
-        intake::takes(state, p.org_id),
+        intake::takes_for(state, p),
     )))
 }
 impl Chooser {
@@ -170,7 +171,7 @@ async fn viewer(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<Cred
         return Err(WebError(StatusCode::NOT_FOUND));
     }
     let session = web::session(state, headers, org).await?;
-    if !session.principal.allows(Action::Read) {
+    if !session.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     Ok(session)
@@ -182,12 +183,10 @@ async fn index(
 ) -> Result<Html<String>> {
     let session = viewer(&state, &headers, org).await?;
     let p = &session.principal;
-    let all = intake::sees_all(p);
-    let tenant = state.store.tenant(org);
+    let all = p.sees_others();
+    let tenant = state.store.acting_for(p);
     let listed = crate::again::listed(&state, org).await?;
-    let mut folders = tenant
-        .folders((!all).then_some(p.actor.as_str()), None, &listed)
-        .await?;
+    let mut folders = tenant.folders(intake::whose(p), None, &listed).await?;
     folders.retain(|f| p.permits_scope(f.project, None));
     let owners = folders.iter().map(|f| f.owner.as_str());
     let people = People::load(&tenant, &p.actor, owners).await?;
@@ -200,7 +199,7 @@ async fn index(
     };
     let chooser = chooser(&state, p, None).await?;
     let no_key = match chooser.is_some() {
-        true => intake::no_key(&state, org, None).await?,
+        true => intake::no_key(&state, p, None).await?,
         false => None,
     };
     html(IndexTemplate {
@@ -267,15 +266,18 @@ struct NewFolder {
     reference: String,
 }
 async fn start(state: &AppState, p: &Principal, project: Uuid, new: NewFolder) -> Result<Response> {
-    if !p.allows(Action::Submit) {
+    if !p.allows_somewhere(Action::Submit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    if !intake::takes_uploads(state, p.org_id, project) || !p.permits_scope(project, None) {
+    if !intake::takes_uploads(state, p.org_id, project) || !intake::reaches(p, project) {
         return Err(WebError(StatusCode::NOT_FOUND));
+    }
+    if !p.allows_in(Action::Submit, project) {
+        return Err(WebError(StatusCode::FORBIDDEN));
     }
     let id = state
         .store
-        .tenant(p.org_id)
+        .acting_for(p)
         .create_folder(
             &p.actor,
             project,
@@ -293,16 +295,18 @@ async fn visible(state: &AppState, p: &Principal, id: Uuid) -> Result<Folder> {
 }
 /// `listed` is the files a threat list names now. Without it, those count as signed.
 async fn find(state: &AppState, p: &Principal, id: Uuid, listed: &[Uuid]) -> Result<Folder> {
-    let folder = state.store.tenant(p.org_id).folder(id, listed).await?;
+    let folder = state.store.acting_for(p).folder(id, listed).await?;
     folder
-        .filter(|f| p.permits_scope(f.project, None) && (intake::sees_all(p) || f.owner == p.actor))
+        .filter(|f| {
+            p.permits_scope(f.project, None) && (p.sees_all_in(f.project) || f.owner == p.actor)
+        })
         .ok_or(WebError(StatusCode::NOT_FOUND))
 }
 /// The same, for someone who wants to add to it.
 async fn own(state: &AppState, p: &Principal, id: Uuid) -> Result<Folder> {
     // This runs for every file someone sends, and none of that needs the totals.
     let folder = find(state, p, id, &[]).await?;
-    match p.allows(Action::Submit) && folder.owner == p.actor {
+    match p.allows_in(Action::Submit, folder.project) && folder.owner == p.actor {
         true => Ok(folder),
         false => Err(WebError(StatusCode::FORBIDDEN)),
     }
@@ -332,7 +336,7 @@ async fn moved(
     files: Option<i32>,
 ) -> Result<Json<serde_json::Value>> {
     own(state, p, id).await?;
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     match files {
         Some(files) => tenant.resume_folder(&p.actor, id, fits(files)?).await?,
         None => tenant.finish_folder(&p.actor, id).await?,
@@ -346,8 +350,9 @@ async fn sent(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>> {
     let session = viewer(&state, &headers, org).await?;
-    let folder = visible(&state, &session.principal, id).await?;
-    let files = state.store.tenant(org).folder_files(folder.id).await?;
+    let p = &session.principal;
+    let folder = visible(&state, p, id).await?;
+    let files = state.store.acting_for(p).folder_files(folder.id).await?;
     let done = files.into_iter().filter_map(|f| match f.file {
         Ok(listed) if f.settled => Some((f.path, listed.intake.sha256.into())),
         _ => None,
@@ -427,7 +432,7 @@ async fn put(
         folder: folder.id,
         path: &path,
     };
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let sent = match odd {
         true => Err(Refused::Because("Its name, or a folder\u{2019}s name, has something in it that Windows doesn\u{2019}t allow. It\u{2019}s shown here with _ instead. Rename it, then choose the folder again.".into())),
         false => one(state, p, folder, place, skipped, content).await,
@@ -479,7 +484,8 @@ async fn api_caller(
     mutating: bool,
 ) -> Result<Principal> {
     // Only its project matters here, not how many files are blocked.
-    let folder = state.store.tenant(org).folder(id, &[]).await?;
+    let unknown = state.store.whole(org, brigalow_store::Why::WhoIsAsking);
+    let folder = unknown.folder(id, &[]).await?;
     intake::caller(state, headers, org, folder.map(|f| f.project), mutating).await
 }
 #[derive(Deserialize)]
@@ -530,12 +536,12 @@ async fn api_folder(
     if !intake::enabled(&state, org) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    if !p.allows(Action::Read) {
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let folder = visible(&state, &p, id).await?;
-    let files = files(&state, org, id).await?;
-    let key_off = key_off(&state.store.tenant(org), id).await?;
+    let files = files(&state, &p, id).await?;
+    let key_off = key_off(&state.store.acting_for(&p), id).await?;
     let people = people_in(&state, &p, &folder, &files).await?;
     let now = crate::auth::now();
     let sending = being_sent(&folder, now);
@@ -618,7 +624,7 @@ async fn one(
         (None, Some(content)) => content,
     };
     let sha256 = format!("{:x}", Sha256::digest(&content));
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let same = tenant.same_file(&p.actor, place, name, &sha256).await;
     match same.map_err(|_| Refused::Broken)? {
         Some(Placed::Done) => return Ok(false),
@@ -642,7 +648,7 @@ async fn key_off(
 /// The next file in a folder that's waiting for this person.
 pub(crate) async fn next(state: &AppState, p: &Principal, folder: Uuid) -> Result<Option<Uuid>> {
     let now = crate::auth::now();
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     let files = tenant.folder_files(folder).await?;
     let key_off = key_off(&tenant, folder).await?;
     Ok(next_of(state, &files, p, now, &key_off))
@@ -811,13 +817,13 @@ pub(crate) enum Need {
     Older,
 }
 /// The same for one file, for its own page.
-pub(crate) async fn need(state: &AppState, org: Uuid, listed: &Listed) -> Result<Option<Need>> {
+pub(crate) async fn need(state: &AppState, p: &Principal, listed: &Listed) -> Result<Option<Need>> {
     let id = listed.intake.id;
     let (_, found) = listed.intake.starts();
     if !crate::needs::loads_any(&listed.intake.name, found.into_iter()) {
         return Ok(None);
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     let from = tenant.sources(&[id]).await?.into_values().next();
     let Some(from) = from else {
         return Ok(None);
@@ -825,7 +831,7 @@ pub(crate) async fn need(state: &AppState, org: Uuid, listed: &Listed) -> Result
     let Some(folder) = tenant.folder(from.folder, &[]).await? else {
         return Ok(None);
     };
-    let files = files(state, org, from.folder).await?;
+    let files = files(state, p, from.folder).await?;
     let key_off = key_off(&tenant, from.folder).await?;
     let sending = being_sent(&folder, crate::auth::now());
     let needs = needs(&files, &key_off, sending);
@@ -1114,10 +1120,10 @@ pub(crate) fn view(
     }
 }
 /// A folder's files, with any that were blocked after they were signed marked as that.
-async fn files(state: &AppState, org: Uuid, folder: Uuid) -> Result<Vec<FolderFile>> {
-    let mut files = state.store.tenant(org).folder_files(folder).await?;
+async fn files(state: &AppState, p: &Principal, folder: Uuid) -> Result<Vec<FolderFile>> {
+    let mut files = state.store.acting_for(p).folder_files(folder).await?;
     let sent = files.iter_mut().filter_map(|f| f.file.as_mut().ok());
-    crate::again::mark(state, org, sent).await?;
+    crate::again::mark(state, p.org_id, sent).await?;
     Ok(files)
 }
 /// Everyone whose name a folder may need.
@@ -1132,7 +1138,7 @@ async fn people_in(
     actors.push(&folder.owner);
     actors.sort_unstable();
     actors.dedup();
-    Ok(People::load(&state.store.tenant(p.org_id), &p.actor, actors.into_iter()).await?)
+    Ok(People::load(&state.store.acting_for(p), &p.actor, actors.into_iter()).await?)
 }
 /// The signed files of a folder that an older check may not have said everything about: each one's page, its path, and whether
 /// its copy is gone.
@@ -1165,8 +1171,8 @@ async fn check_again(
     web::csrf(&session, Some(&form.csrf))?;
     let p = &session.principal;
     let folder = visible(&state, p, id).await?;
-    let files = files(&state, org, id).await?;
-    let key_off = key_off(&state.store.tenant(org), id).await?;
+    let files = files(&state, p, id).await?;
+    let key_off = key_off(&state.store.acting_for(p), id).await?;
     let old = older(&files, &key_off, being_sent(&folder, crate::auth::now()));
     let left = old.into_iter().filter(|(.., gone)| !gone);
     let left = left.map(|(id, ..)| id).collect();
@@ -1182,8 +1188,8 @@ async fn page(
     let session = viewer(&state, &headers, org).await?;
     let p = &session.principal;
     let folder = visible(&state, p, id).await?;
-    let files = files(&state, org, id).await?;
-    let key_off = key_off(&state.store.tenant(org), id).await?;
+    let files = files(&state, p, id).await?;
+    let key_off = key_off(&state.store.acting_for(p), id).await?;
     let people = people_in(&state, p, &folder, &files).await?;
     let chooser = chooser(&state, p, Some(&folder)).await?;
     let shell = web::Shell::load(&state, org, &session, "scripts").await?;
@@ -1202,9 +1208,9 @@ async fn page(
         &key_off,
     );
     if page.chooser.is_some() {
-        page.no_key = intake::no_key(&state, org, Some(project)).await?;
+        page.no_key = intake::no_key(&state, p, Some(project)).await?;
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     if let Some(retention) = tenant.retention().await? {
         let since = tenant.kept_since(&ready).await?;
         page.keep_until = since.and_then(|s| retention.until(true, s)).map(When);
@@ -1281,8 +1287,8 @@ async fn report(
     let session = viewer(&state, &headers, org).await?;
     let p = &session.principal;
     let folder = visible(&state, p, id).await?;
-    let files = files(&state, org, id).await?;
-    let key_off = key_off(&state.store.tenant(org), id).await?;
+    let files = files(&state, p, id).await?;
+    let key_off = key_off(&state.store.acting_for(p), id).await?;
     let people = people_in(&state, p, &folder, &files).await?;
     let site = web::site(&state)?;
     let text = csv(files, p, crate::auth::now(), &people, site, &key_off);
@@ -1359,8 +1365,8 @@ async fn signed(
     let session = viewer(&state, &headers, org).await?;
     let p = session.principal.clone();
     let folder = visible(&state, &p, id).await?;
-    let key_off = key_off(&state.store.tenant(org), id).await?;
-    let all_files = files(&state, org, id).await?;
+    let key_off = key_off(&state.store.acting_for(&p), id).await?;
+    let all_files = files(&state, &p, id).await?;
     let ready = ready(&all_files, &key_off);
     let at = |path: &str| ready.iter().position(|r| r.path == path);
     let (Some(first), Some(last)) = (at(&range.from), at(&range.to)) else {

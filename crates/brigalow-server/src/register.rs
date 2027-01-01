@@ -1,6 +1,6 @@
 //! The register of signed files: every one, who approved it, or that nobody read it.
 use crate::{
-    intake::{self, sees_all, Status},
+    intake::{self, Status},
     log::{cell, Period},
     outcome::When,
     people::People,
@@ -18,7 +18,10 @@ use brigalow_core::{
     approvals::Decision,
     rbac::{Action, Principal},
 };
-use brigalow_store::register::{Find, SignedFile, Since, Versions};
+use brigalow_store::{
+    register::{Find, SignedFile, Since, Versions},
+    Why,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -124,7 +127,7 @@ impl RegisterQuery {
         let text = searched(&self.q);
         Ok(Find {
             // Someone who only uploads sees their own files, as everywhere else.
-            submitter: (!sees_all(p)).then(|| p.actor.clone()),
+            submitter: intake::whose(p).map(String::from),
             text: (!text.is_empty()).then_some(text),
             read: self.read.choice(),
             key: self.key,
@@ -185,24 +188,31 @@ impl RegisterQuery {
         if self.person().is_empty() {
             return Ok(None);
         }
-        let users = state.store.tenant(p.org_id).users().await?;
+        let users = state.store.acting_for(p).users().await?;
         let mut users = users.into_iter();
         Ok(users.find(|u| crate::auth::hash(&u.actor) == self.person()))
     }
     /// The files of the owner they asked for.
     async fn owned(&self, state: &AppState, p: &Principal) -> Result<Option<Vec<Uuid>>> {
-        let tenant = state.store.tenant(p.org_id);
+        let tenant = state.store.acting_for(p);
         Ok(match self.owner().to_lowercase().as_str() {
             "" if !self.person().is_empty() => {
                 let user = self.whose(state, p).await?;
                 let user = user.ok_or(WebError(StatusCode::NOT_FOUND))?;
-                Some(tenant.owned(&[user.actor]).await?)
+                let files = tenant.owned(&[user.actor]).await?;
+                // Somebody in a team hears nothing about a person who looks after nothing of theirs, not even that they're here.
+                if files.is_empty() && p.is_limited() {
+                    return Err(WebError(StatusCode::NOT_FOUND));
+                }
+                Some(files)
             }
             "" => None,
             "me" => Some(tenant.owned(std::slice::from_ref(&p.actor)).await?),
             "none" => {
                 let keepers = crate::owners::keepers(p.org_id, &tenant.users().await?);
-                Some(tenant.unowned(&keepers).await?)
+                // The list itself leaves out what they can't see.
+                let all = state.store.whole(p.org_id, Why::StillNeeded);
+                Some(all.unowned(&keepers).await?)
             }
             text => Some(tenant.owned(&tenant.people_like(text).await?).await?),
         })
@@ -213,7 +223,7 @@ impl RegisterQuery {
             Read::Overdue => true,
             _ => return Ok(None),
         };
-        let tenant = state.store.tenant(p.org_id);
+        let tenant = state.store.acting_for(p);
         Ok(Some(tenant.due_files(overdue, &find.listed).await?))
     }
     /// The search, without which group is showing or which page, to carry into a link.
@@ -465,7 +475,7 @@ async fn people_and<'a>(
         actors.extend(file.care.owner.as_deref());
         actors.extend(file.care.answer.as_ref().map(|a| a.by.as_str()));
     }
-    Ok(People::load(&state.store.tenant(p.org_id), viewer, actors.into_iter()).await?)
+    Ok(People::load(&state.store.acting_for(p), viewer, actors.into_iter()).await?)
 }
 pub async fn page(
     State(state): State<AppState>,
@@ -476,7 +486,7 @@ pub async fn page(
     let session = reader(&state, org, &headers).await?;
     let p = &session.principal;
     let (find, same) = query.find_code(&state, p, intake::A_LOOK).await?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     let mut files = tenant.signed(&find, query.after, PAGE + 1).await?;
     let (total, _) = tenant.count_signed(&find).await?;
     let more = files.len() as i64 > PAGE;
@@ -487,10 +497,9 @@ pub async fn page(
     let choosing = query.choose == "true" && p.allows(Action::ManageIdentity);
     let heirs = match choosing {
         true => {
-            let senders = files
-                .iter()
-                .map(|f| f.listed.intake.principal.actor.as_str());
-            let senders: Vec<&str> = senders.collect();
+            let senders = files.iter().map(|f| &f.listed.intake);
+            let senders = senders.map(|i| (i.project, i.principal.actor.as_str()));
+            let senders: Vec<(Uuid, &str)> = senders.collect();
             crate::owners::heirs(org, &tenant.users().await?, &senders)
         }
         false => vec![],
@@ -501,11 +510,12 @@ pub async fn page(
         let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
         format!("read={}{more}{carry}", read.map_or("all", |r| r.1))
     };
-    let looked = tenant.looked_at().await?;
+    let all = state.store.whole(org, Why::LookingAgain);
+    let looked = all.looked_at().await?;
     let read = Read::EVERY.iter().find(|(r, ..)| *r == query.read);
     let page = RegisterTemplate {
         shell: Shell::load(&state, org, &session, "scripts").await?,
-        all: sees_all(p),
+        all: p.sees_others(),
         read: read.map_or("all", |r| r.1),
         groups: query.read.groups(asks),
         owner: query.owner(),
@@ -558,8 +568,10 @@ pub async fn page(
         .is_some_and(|at| at + 3 * 86_400 < crate::auth::now()),
         looked: looked.map(When),
         left_out: match query.read {
-            Read::Blocked => {
-                let files = tenant.blocked_files(&find.listed).await?;
+            // The block list is for the whole organisation, and so is what it leaves out.
+            Read::Blocked if !p.is_limited() => {
+                let all = state.store.whole(org, Why::BlockList);
+                let files = all.blocked_files(&find.listed).await?;
                 files.len() - crate::again::refused(&files).len()
             }
             _ => 0,
@@ -571,7 +583,8 @@ pub async fn page(
         to: find.to.map(|_| query.period.to.clone()).unwrap_or_default(),
         moved: match find.text.as_deref() {
             Some(text) if total == 0 && is_fingerprint(text) => {
-                tenant.moved_to_a_copy().await?.map(When)
+                let log = state.store.whole(org, Why::History);
+                log.moved_to_a_copy().await?.map(When)
             }
             _ => None,
         },
@@ -716,10 +729,10 @@ pub async fn numbers(
 ) -> Result<Html<String>> {
     let session = reader(&state, org, &headers).await?;
     let p = &session.principal;
-    if !p.allows(Action::Audit) {
+    if !p.allows_somewhere(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p).only_where(p, Action::Audit);
     let numbers = tenant.numbers(period.from(), period.to()).await?;
     let actors = numbers.deciders.iter().map(|(actor, _)| actor.as_str());
     // As for who approves whom, nobody is "you" here.
@@ -752,10 +765,10 @@ pub async fn pairs(
 ) -> Result<Html<String>> {
     let session = reader(&state, org, &headers).await?;
     let p = &session.principal;
-    if !p.allows(Action::Audit) {
+    if !p.allows_somewhere(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p).only_where(p, Action::Audit);
     let pairs = tenant.pairs(PAIR_DAYS).await?;
     let actors = pairs
         .iter()
@@ -779,7 +792,7 @@ async fn reader(
         return Err(WebError(StatusCode::NOT_FOUND));
     }
     let session = web::session(state, headers, org).await?;
-    if !session.principal.allows(Action::Read) {
+    if !session.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     Ok(session)
@@ -911,7 +924,14 @@ fn row(
             .unwrap_or_default(),
         staff
             .as_ref()
-            .map(|s| crate::settings::short_lived(s.changes, &approvals(&file.listed), people))
+            .map(|s| {
+                crate::settings::short_lived(
+                    file.listed.intake.project,
+                    s.changes,
+                    &approvals(&file.listed),
+                    people,
+                )
+            })
             .unwrap_or_default()
             .join(". "),
         crate::intake::checked_by(intake.checked_by.as_ref()),
@@ -956,7 +976,7 @@ pub async fn export(
     let site = web::site(&state)?.to_string();
     state
         .store
-        .tenant(org)
+        .acting_for(&p)
         .record(
             &p.actor,
             "script.register_exported",
@@ -972,17 +992,15 @@ pub async fn export(
     let headings = crate::marking::rows(headings, marking, true);
     let first =
         futures_util::stream::once(async { Ok::<_, std::io::Error>(Bytes::from(headings)) });
-    let copies = state.store.tenant(org).signed_copies().await?;
-    let rules = state.store.tenant(org).rules().await?;
+    // These read the whole log. Only what's about a file in the list goes into its row.
+    let log = state.store.whole(org, Why::Downloads);
+    let (copies, rules) = (log.signed_copies().await?, log.rules().await?);
     // Whoever only sees their own files doesn't see who has them.
-    let (had, changes) = match sees_all(&p) {
-        true => {
-            let tenant = state.store.tenant(org);
-            (
-                tenant.everyone_who_downloaded().await?,
-                crate::settings::role_changes(&tenant, org).await?,
-            )
-        }
+    let (had, changes) = match p.sees_others() {
+        true => (
+            log.everyone_who_downloaded().await?,
+            crate::settings::role_changes(&log, org).await?,
+        ),
         false => Default::default(),
     };
     let known = std::sync::Arc::new((rules, had, changes));
@@ -992,7 +1010,7 @@ pub async fn export(
         start,
         move |(after, state, p, find, site, copies, known)| async move {
             let failed = || std::io::Error::other("the register is unavailable");
-            let tenant = state.store.tenant(org);
+            let tenant = state.store.acting_for(&p);
             let files = tenant
                 .signed(&find, after, 500)
                 .await
@@ -1019,7 +1037,7 @@ pub async fn export(
             let row = |f: &SignedFile| {
                 let versions = versions.get(&f.listed.intake.id);
                 let copies = copies.get(&f.listed.intake.id);
-                let staff = sees_all(&p).then(|| ForStaff {
+                let staff = p.sees_all_in(f.listed.intake.project).then(|| ForStaff {
                     rules: &known.0,
                     had: had(f),
                     changes: &known.2,

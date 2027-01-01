@@ -382,8 +382,8 @@ pub(crate) async fn before(
     reading: Reading,
     showing: usize,
 ) -> Result<Before> {
-    let tenant = state.store.tenant(p.org_id);
-    let own = (!crate::intake::sees_all(p)).then_some(p.actor.as_str());
+    let tenant = state.store.acting_for(p);
+    let own = (!p.sees_all_in(listed.intake.project)).then_some(p.actor.as_str());
     let id = listed.intake.id;
     let mut out = Before::default();
     let mut decided_at = i64::MIN;
@@ -461,7 +461,10 @@ pub(crate) async fn before(
         out.refused = Some(TurnedDown {
             mistaken,
             why_mistaken: match mistaken {
-                true => tenant.why_mistaken(old.intake.id).await?,
+                true => {
+                    let log = state.store.whole(p.org_id, brigalow_store::Why::History);
+                    log.why_mistaken(old.intake.id).await?
+                }
                 false => None,
             },
             id: old.intake.id,

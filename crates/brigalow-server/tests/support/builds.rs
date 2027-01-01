@@ -21,7 +21,10 @@ struct Site {
 }
 /// A key for uploads, with a certificate, that signs.
 pub(super) async fn upload_key(f: &Fixture, custodian: &Who) -> Uuid {
-    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    upload_key_in(f, custodian, f.objects[0][0]).await
+}
+pub(super) async fn upload_key_in(f: &Fixture, custodian: &Who, project: Uuid) -> Uuid {
+    let org = f.orgs[0];
     let keys = format!("/v1/orgs/{org}/projects/{project}/keys");
     let new = json!({"algorithm":"rsa3072","purpose":"intake","offline":false});
     let key = json_as(f, &keys, custodian, new).await;

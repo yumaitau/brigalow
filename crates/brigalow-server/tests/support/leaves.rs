@@ -4,6 +4,7 @@
 use super::sites::{both, both_working, insiders, outsiders, people, Person, Site, A, B, FEED};
 use super::walk::{nothing_wrong, Answer, Ask, Sends};
 use super::*;
+use brigalow_store::mail::Kind;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -18,7 +19,7 @@ enum Reach {
     Organisation,
 }
 use Reach::{Organisation, Team};
-/// Every kind in `KINDS`, in the same order. Whoever adds one says here who may get it, and makes it happen below.
+/// Every `Kind`, in the same order. Whoever adds one says here who may get it, and makes it happen below.
 const KINDS: [(&str, Reach); 29] = [
     ("blocked", Team),
     ("threat", Team),
@@ -50,17 +51,11 @@ const KINDS: [(&str, Reach); 29] = [
     ("access", Organisation),
     ("test", Organisation),
 ];
-/// The ones in the product, from its source.
+/// The ones in the product.
 fn kinds() -> Vec<String> {
-    let source = include_str!("../../src/mail.rs");
-    let list = source.split("\nconst KINDS: ").nth(1).expect("KINDS");
-    let list = list.split("\n];").next().unwrap();
-    // Each starts with its name, straight after a bracket.
-    let list: String = list.split_whitespace().collect::<Vec<_>>().join(" ");
-    let each = list.split("(\"").skip(1).chain(list.split("( \"").skip(1));
-    let names = each.filter_map(|k| k.split('"').next().map(String::from));
-    let all: BTreeSet<String> = names.collect();
-    all.into_iter().collect()
+    let mut all = Kind::EVERY.map(|kind| kind.as_str().to_string());
+    all.sort();
+    all.into()
 }
 /// What makes the emails that no job makes by itself: somebody does something. The rest are queued the way the product does it.
 async fn things_happen(site: &Site, team: &'static super::sites::Team) {
@@ -134,7 +129,8 @@ async fn things_happen(site: &Site, team: &'static super::sites::Team) {
         ),
     ] {
         let reason = format!("{kind}:{subject}:{to}");
-        let queued = tenant.queue_mail(&reason, to, kind, subject, &details);
+        let known = Kind::parse(kind).unwrap();
+        let queued = tenant.queue_mail(&reason, to, known, subject, &details);
         assert!(queued.await.unwrap(), "{kind}");
     }
 }

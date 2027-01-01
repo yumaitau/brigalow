@@ -246,7 +246,7 @@ async fn run() -> Result<(), &'static str> {
                     orgs.rotate_left(1);
                 }
                 for org in &orgs {
-                    let tenant = state.store.tenant(*org);
+                    let tenant = state.store.whole(*org, brigalow_store::Why::Sweeping);
                     if let Err(why) = within(PATIENCE, brigalow_server::signing::recover_jobs(&state, *org)).await {
                         tracing::warn!(%why, "signing queue unavailable");
                     }

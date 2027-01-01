@@ -11,8 +11,8 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     Form, Json,
 };
-use brigalow_core::rbac::{Action, Principal, Role, Scope};
-use brigalow_store::{identity::Credential, ObjectKind};
+use brigalow_core::rbac::{Action, Principal, Reach, Role, Scope};
+use brigalow_store::{identity::Credential, ObjectKind, Why};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
@@ -175,7 +175,10 @@ impl Shell {
         session: &Credential,
         at: &'static str,
     ) -> Result<Self> {
-        Ok(Self::load_with_pending(state, org, session, at).await?.0)
+        // On the heap, because every page has this inside it, and some are big already.
+        Ok(Box::pin(Self::load_with_pending(state, org, session, at))
+            .await?
+            .0)
     }
     async fn load_with_pending(
         state: &AppState,
@@ -184,11 +187,12 @@ impl Shell {
         at: &'static str,
     ) -> Result<(Self, usize)> {
         let scripts = crate::intake::enabled(state, org);
-        let (tenant, actor) = (state.store.tenant(org), &session.principal.actor);
+        let p = &session.principal;
+        let (tenant, actor) = (state.store.acting_for(p), &p.actor);
         let can_audit = session.principal.allows(Action::Audit);
         let can_see_keys = crate::manage::may_see(&session.principal);
         let expiring_keys = if can_see_keys {
-            crate::manage::to_replace(state, org).await?
+            crate::manage::to_replace(state, p).await?
         } else {
             0
         };
@@ -220,8 +224,7 @@ impl Shell {
                 .await?
                 .len();
         }
-        let (to_review, pending) = if session.principal.allows(Action::Approve) || at == "overview"
-        {
+        let (to_review, pending) = if p.allows_somewhere(Action::Approve) || at == "overview" {
             crate::approvals::waiting(state, &session.principal).await?
         } else {
             (0, 0)
@@ -231,7 +234,20 @@ impl Shell {
         } else {
             (0, 0)
         };
-        let to_review = if session.principal.allows(Action::Approve) {
+        let mut role = role_label(&p.roles);
+        if !p.in_projects.is_empty() {
+            let names = tenant.projects().await?;
+            let theirs = names.iter().flat_map(|(project, name)| {
+                let roles = p.roles_in(*project).into_iter();
+                roles.map(move |r| format!("{} in {name}", crate::users::role_name(r)))
+            });
+            let all = Some(role)
+                .filter(|r| !r.is_empty())
+                .into_iter()
+                .chain(theirs);
+            role = all.collect::<Vec<_>>().join(", ");
+        }
+        let to_review = if p.allows_somewhere(Action::Approve) {
             to_review
         } else {
             0
@@ -248,11 +264,11 @@ impl Shell {
                     .await?
                     .remove(actor)
                     .map(|p| p.name),
-                role: role_label(&session.principal.roles),
+                role,
                 lab: state.mode == crate::config::Mode::Lab,
                 scripts,
-                takes: crate::intake::takes(state, org),
-                can_upload: scripts && session.principal.allows(Action::Submit),
+                takes: crate::intake::takes_for(state, p),
+                can_upload: scripts && p.allows_somewhere(Action::Submit),
                 editor: crate::help::editor(state, org),
                 to_review,
                 to_read,
@@ -266,8 +282,14 @@ impl Shell {
                 can_see_keys,
                 expiring_keys,
                 to_activate: crate::manage::to_activate(state, org, &session.principal).await?,
-                to_confirm: match session.principal.allows(Action::ManageProject) {
-                    true => tenant.proposals_for(actor).await?,
+                to_confirm: match p.allows_somewhere(Action::ManageProject) {
+                    true => {
+                        let waiting = tenant.proposals_for(actor).await?;
+                        let theirs = waiting
+                            .into_iter()
+                            .filter(|project| p.allows_in(Action::ManageProject, *project));
+                        theirs.count() as i64
+                    }
                     false => 0,
                 },
                 can_audit,
@@ -275,12 +297,23 @@ impl Shell {
                 threat_problems,
                 email_failing: can_audit
                     && crate::mail::of(state, org).is_some()
-                    && tenant.mail_status().await?.failing_since.is_some(),
+                    && state
+                        .store
+                        .whole(org, Why::Email)
+                        .mail_status()
+                        .await?
+                        .failing_since
+                        .is_some(),
                 webhooks_late: match can_audit && at == "overview" && state.notifications.has(org) {
-                    true => tenant.late_webhooks().await?.map(|late| {
-                        let why = crate::log::notification_reason(&late.problem);
-                        (late.waiting, why.to_string())
-                    }),
+                    true => state
+                        .store
+                        .whole(org, Why::Webhooks)
+                        .late_webhooks()
+                        .await?
+                        .map(|late| {
+                            let why = crate::log::notification_reason(&late.problem);
+                            (late.waiting, why.to_string())
+                        }),
                     false => None,
                 },
                 siem: crate::siem::label(state, org),
@@ -561,6 +594,16 @@ fn identity(state: &AppState) -> Result<&Identity> {
         .as_deref()
         .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))
 }
+/// For a few addresses in the API that look something up before they check the role, so that "not allowed" says it's there. A build,
+/// a token or somebody in a team only hears that about their own projects. Anything else isn't there.
+pub(crate) fn within_reach(p: &Principal, project: Uuid) -> Result<()> {
+    match p.reach() {
+        Reach::Only { projects, .. } if !projects.contains(&project) => {
+            Err(WebError(StatusCode::NOT_FOUND))
+        }
+        _ => Ok(()),
+    }
+}
 pub(crate) fn csrf(credential: &Credential, value: Option<&str>) -> Result<()> {
     let expected = credential
         .csrf
@@ -616,7 +659,7 @@ pub(crate) async fn whoever(
     headers: &HeaderMap,
     org: Uuid,
 ) -> std::result::Result<Option<String>, brigalow_store::Error> {
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::WhoIsAsking);
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
@@ -648,7 +691,10 @@ async fn left_alone(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<
         .and_then(|c| c.split_once('.'))
         .filter(|(given, hash)| given.parse::<Uuid>().ok() == Some(org) && hash.len() <= 128);
     Ok(match (state.portal.lock, hash) {
-        (Some(idle), Some((_, hash))) => state.store.tenant(org).left_alone(hash, idle).await?,
+        (Some(idle), Some((_, hash))) => {
+            let tenant = state.store.whole(org, Why::WhoIsAsking);
+            tenant.left_alone(hash, idle).await?
+        }
         _ => false,
     })
 }
@@ -672,7 +718,7 @@ async fn find_session(state: &AppState, headers: &HeaderMap, org: Uuid) -> Resul
     }
     state
         .store
-        .tenant(org)
+        .whole(org, Why::WhoIsAsking)
         .session(
             &auth::hash(token),
             state.portal.lock,
@@ -719,7 +765,7 @@ async fn identify(
             }
             let credential = state
                 .store
-                .tenant(org)
+                .whole(org, Why::WhoIsAsking)
                 .token(&auth::hash(secret))
                 .await?
                 .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
@@ -753,13 +799,15 @@ pub async fn object(
     id: Uuid,
     kind: RouteKind,
 ) -> Result<Json<serde_json::Value>> {
-    let tenant = state.store.tenant(org);
-    // Determine scope from server-owned rows, never caller-supplied signing claims.
-    let found = tenant.object_scope(kind.object(), id).await?;
+    // Determine scope from server-owned rows, never caller-supplied signing claims. Nobody knows yet who's asking, so nothing
+    // else is looked up here.
+    let unknown = state.store.whole(org, Why::WhoIsAsking);
+    let found = unknown.object_scope(kind.object(), id).await?;
     let workload_scope =
         found.and_then(|(project, policy)| policy.map(|policy| Scope { project, policy }));
     let principal = authenticate(&state, &headers, org, workload_scope.as_ref(), false).await?;
     let scope = found.ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let tenant = state.store.acting_for(&principal);
     if !principal.permits_scope(scope.0, scope.1) {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
@@ -770,8 +818,15 @@ pub async fn object(
             }
         }
     }
-    if !principal.allows(Action::Read) {
+    if !principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
+    }
+    // A policy has repository names in it, and who reviews. Somebody in another team hears the same as about an ID that was
+    // never used.
+    if !principal.allows_in(Action::Read, scope.0)
+        || tenant.find(kind.object(), id).await?.is_none()
+    {
+        return Err(WebError(StatusCode::NOT_FOUND));
     }
     if matches!(kind, RouteKind::Key) {
         if let Some(record) = tenant.key(id).await? {
@@ -844,7 +899,7 @@ pub async fn create_project(
     }
     let id = state
         .store
-        .tenant(org)
+        .acting_for(&p)
         .create_project_once(&p.actor, input.name.trim(), input.request_id)
         .await?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({"id":id}))))
@@ -874,7 +929,7 @@ pub async fn issue_token(
     }
     let scope = state
         .store
-        .tenant(org)
+        .whole(org, Why::WhoIsAsking)
         .object_scope(ObjectKind::Policy, input.policy)
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
@@ -897,7 +952,7 @@ pub async fn issue_token(
     };
     let id = state
         .store
-        .tenant(org)
+        .acting_for(&p)
         .issue_credential(
             &auth::hash(&secret),
             &principal,
@@ -906,13 +961,20 @@ pub async fn issue_token(
             &p.actor,
         )
         .await?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&p);
     let (project, policy) = (
         tenant.project_name(input.project).await.ok().flatten(),
         tenant.policy(input.policy).await.ok().flatten(),
     );
     let details = serde_json::json!({"by":p.actor,"project":project,"policy":policy.map(|p| p.name),"ends":input.expires_at});
-    crate::mail::tell_administrators(&state, org, "token-new", &id.to_string(), &details).await;
+    crate::mail::tell_administrators(
+        &state,
+        org,
+        brigalow_store::mail::Kind::TokenNew,
+        &id.to_string(),
+        &details,
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(
@@ -931,7 +993,7 @@ pub async fn revoke_token(
     }
     if !state
         .store
-        .tenant(org)
+        .acting_for(&p)
         .revoke_credential(id, &p.actor)
         .await?
     {
@@ -1130,10 +1192,10 @@ pub async fn callback(
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
     ))
 }
-/// Works out what this person may do: roles from their groups, plus any an administrator gave them.
-/// Someone with neither is remembered, so an administrator can let them in, but gets no session.
+/// Works out what this person may do: roles from their groups, plus any an administrator gave them, for everything or in one
+/// project. Someone with none of them is remembered, so an administrator can let them in, but gets no session.
 async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Result<()> {
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::SigningIn);
     let actor = person.principal.actor.clone();
     let name = person
         .name
@@ -1147,14 +1209,15 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
             &name,
             person.name.is_some(),
             person.login.as_deref(),
-            &groups,
+            (&groups, &person.group_projects),
             person.groups_left_out,
             person.confirmed,
         )
         .await?;
     let access = tenant.access(&actor).await?;
     person.principal.roles = brigalow_store::access::combined(&groups, &access.roles);
-    if access.blocked || person.principal.roles.is_empty() {
+    person.principal.in_projects = tenant.in_projects(&actor).await?;
+    if access.blocked || !person.principal.has_a_role() {
         tenant.refused(&actor, access.blocked).await?;
         return Err(WebError(StatusCode::FORBIDDEN));
     }
@@ -1208,7 +1271,8 @@ async fn start_session(
     let csrf = csrf
         .filter(|c| !c.is_empty())
         .unwrap_or_else(auth::random_secret);
-    let (tenant, actor) = (state.store.tenant(org), &person.principal.actor);
+    let tenant = state.store.whole(org, Why::SigningIn);
+    let actor = &person.principal.actor;
     tenant
         .issue_credential_from(
             &auth::hash(&token),
@@ -1250,14 +1314,41 @@ pub async fn cli(
     let mut person = identity(&state)?.cli(org, &provider, token).await?;
     admit(&state, org, &mut person).await?;
     let (cookies, csrf) = start_session(&state, org, &person, None).await?;
-    let mut response = Json(serde_json::json!({
+    let mut answer = serde_json::json!({
         "csrf": csrf, "expires_at": person.expires, "actor": person.principal.actor, "roles": person.principal.roles
-    }))
-    .into_response();
+    });
+    // In a field of its own, and only for somebody who has one. An older add-on for an editor leaves out what it doesn't know, and
+    // would take a role in `roles` to be for everything.
+    if !person.principal.in_projects.is_empty() {
+        let inside = person.principal.in_projects.iter();
+        let inside =
+            inside.map(|(project, roles)| serde_json::json!({"project": project, "roles": roles}));
+        answer["project_roles"] = inside.collect();
+    }
+    let mut response = Json(answer).into_response();
     for cookie in cookies {
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
     Ok(response)
+}
+/// What to call roles that somebody has lost.
+async fn lost_roles(
+    tenant: &brigalow_store::Tenant,
+    lost: &[(Role, Option<Uuid>)],
+) -> Result<Vec<String>> {
+    let mut names = vec![];
+    for (role, project) in lost {
+        let role = crate::users::role_name(*role);
+        let project = match project {
+            Some(project) => tenant.project_name(*project).await?,
+            None => None,
+        };
+        names.push(match project {
+            Some(project) => format!("{role} in {project}"),
+            None => role.into(),
+        });
+    }
+    Ok(names)
 }
 pub async fn complete(
     State(state): State<AppState>,
@@ -1306,13 +1397,21 @@ pub async fn complete(
     {
         return Ok(crate::confirm::somebody_else(&kept.path));
     }
-    let (tenant, actor) = (state.store.tenant(org), person.principal.actor.clone());
-    let had = resume.as_ref().map(|r| r.roles.clone()).unwrap_or_default();
-    match admit(&state, org, &mut person).await {
+    let tenant = state.store.whole(org, Why::SigningIn);
+    let actor = person.principal.actor.clone();
+    let admitted = admit(&state, org, &mut person).await;
+    let lost = match &resume {
+        Some(had) => {
+            let lost = crate::confirm::lost_since(had, &person.principal);
+            lost_roles(&tenant, &lost).await?
+        }
+        None => vec![],
+    };
+    match admitted {
         Err(WebError(StatusCode::FORBIDDEN)) => {
             // Their other sessions say what they could do before, so those end too.
             tenant.sign_out_everywhere("system", &actor).await?;
-            return Ok(match had.is_empty() {
+            return Ok(match lost.is_empty() {
                 true => {
                     let managed = tenant.has_administrator().await?;
                     if !managed {
@@ -1320,13 +1419,11 @@ pub async fn complete(
                     }
                     no_access(&state, org, &provider, &person, managed)
                 }
-                false => crate::confirm::changed(org, &had),
+                false => crate::confirm::changed(org, &lost),
             });
         }
         other => other?,
     }
-    let roles = &person.principal.roles;
-    let lost: Vec<_> = had.into_iter().filter(|r| !roles.contains(r)).collect();
     if !lost.is_empty() {
         tenant.sign_out_everywhere("system", &actor).await?;
     }
@@ -1392,7 +1489,7 @@ pub async fn home(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let credential = session(&state, &headers, org).await?;
-    if !credential.principal.allows(Action::Read) {
+    if !credential.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let shell = Shell::load(&state, org, &credential, "overview").await?;
@@ -1402,14 +1499,15 @@ pub async fn home(
         None
     };
     let can_manage = credential.principal.allows(Action::ManageProject);
-    let no_projects = can_manage && state.store.tenant(org).projects().await?.is_empty();
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(&credential.principal);
+    let no_projects = can_manage && tenant.projects().await?.is_empty();
     let now = auth::now();
+    let everything = state.store.whole(org, Why::Overview);
     let (mut daily, old_list, ending_tokens) =
         match credential.principal.allows(Action::ManageIdentity) {
             true => (
-                tenant.daily().await?,
-                crate::again::old_list(&tenant.scanner_said().await?),
+                everything.daily().await?,
+                crate::again::old_list(&everything.scanner_said().await?),
                 tenant
                     .tokens()
                     .await?
@@ -1428,7 +1526,7 @@ pub async fn home(
         false => None,
     };
     let halt = match shell.can_see_keys {
-        true => crate::intake::halt(&state, org).await?,
+        true => crate::intake::halt(&state, p).await?,
         false => None,
     };
     let said = halt.iter().flat_map(|h| &h.keys);
@@ -1451,8 +1549,9 @@ pub async fn home(
     if asks.is_some_and(|r| r.months.is_some()) {
         let listed = crate::again::listed(&state, org).await?;
         own_due = crate::owners::own_due(&tenant, p, &listed).await?;
-        if shell.can_audit {
+        if p.allows_somewhere(Action::Audit) {
             let all = brigalow_store::owners::Whose::Everyone;
+            let tenant = tenant.clone().only_where(p, Action::Audit);
             overdue = tenant.due_counts(all, &listed).await?.overdue;
         }
     }
@@ -1492,8 +1591,8 @@ pub async fn logout(
     let actor = match session(&state, &headers, org).await {
         Ok(credential) => {
             csrf(&credential, Some(&input.csrf))?;
+            let tenant = state.store.acting_for(&credential.principal);
             let (id, actor) = (credential.id, credential.principal.actor);
-            let tenant = state.store.tenant(org);
             tenant.revoke_credential(id, &actor).await?;
             Some(actor)
         }
@@ -1540,7 +1639,7 @@ pub async fn project_form(
     }
     let id = state
         .store
-        .tenant(org)
+        .acting_for(&credential.principal)
         .create_project_once(
             &credential.principal.actor,
             input.name.trim(),
@@ -1562,15 +1661,13 @@ pub async fn project_page(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let credential = session(&state, &headers, org).await?;
-    if !credential.principal.allows(Action::Read) {
+    let p = &credential.principal;
+    if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let name = state
-        .store
-        .tenant(org)
-        .project_name(id)
-        .await?
-        .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let name = state.store.acting_for(p).project_name(id).await?;
+    let name = name.filter(|_| p.allows_in(Action::Read, id));
+    let name = name.ok_or(WebError(StatusCode::NOT_FOUND))?;
     Ok(Html(
         ProjectTemplate {
             shell: Shell::load(&state, org, &credential, "").await?,

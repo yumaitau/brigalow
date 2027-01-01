@@ -193,7 +193,10 @@ fn init(
         // Refuse any key already registered in brigalow.signing_keys.
         let already_signing = rt.block_on(async {
             let store = Store::connect(config.database_options()).await?;
-            let found = store.tenant(org_id).key(key.id).await;
+            let found = store
+                .whole(org_id, brigalow_store::Why::Evidence)
+                .key(key.id)
+                .await;
             store.close().await;
             found
         });
@@ -259,7 +262,7 @@ fn checkpoint(
         let store = Store::connect(config.database_options())
             .await
             .map_err(database)?;
-        let tenant = store.tenant(org);
+        let tenant = store.whole(org, brigalow_store::Why::Evidence);
         // Before the end of the log is read, so one made meanwhile by someone else can't look like a missing entry.
         let earlier = tenant.earlier_checkpoints().await.map_err(database)?;
         let checkpoint = tenant
@@ -311,7 +314,10 @@ fn checkpoint(
         let store = Store::connect(config.database_options())
             .await
             .map_err(database)?;
-        let saved = store.tenant(org).save_checkpoint(&signed).await;
+        let saved = store
+            .whole(org, brigalow_store::Why::Evidence)
+            .save_checkpoint(&signed)
+            .await;
         store.close().await;
         saved.map_err(|e| not_saved(e, seq))
     })?;

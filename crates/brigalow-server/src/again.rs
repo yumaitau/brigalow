@@ -1,6 +1,6 @@
 //! Looks again at signed files each day, with the newest rules and list of malware.
 use crate::{
-    intake::{sees_all, takes_in, Asked},
+    intake::{takes_in, Asked},
     outcome::When,
     people::People,
     web::{self, WebError},
@@ -22,7 +22,7 @@ use brigalow_crypto::{artifact, office, program};
 use brigalow_store::{
     again::{Due, LaterFile, Look, Which},
     intake::Listed,
-    within, Error, Whole,
+    within, Error, Whole, Why,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -72,7 +72,7 @@ pub(crate) async fn fingerprint(
 /// Does that for files that an older version of Brigalow took in, and stops any that turn out to be the same as one a
 /// person has stopped. An older server can still be finishing some while this one starts.
 async fn fingerprints(state: &AppState, org: Uuid) -> std::result::Result<(), Error> {
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::SameBytes);
     for id in tenant.without_fingerprints().await? {
         if let Some((file, Some(content))) = tenant.intake(id).await? {
             match fingerprint(&tenant, id, file.intake.name, content).await {
@@ -193,7 +193,7 @@ pub(crate) async fn ask(
         return Ok(());
     }
     let details = serde_json::json!({ "files": files.len() });
-    let tenant = state.store.tenant(p.org_id);
+    let tenant = state.store.acting_for(p);
     tenant
         .record(
             &p.actor,
@@ -218,7 +218,7 @@ pub async fn check_script(
     web::csrf(&session, Some(&form.csrf))?;
     let p = &session.principal;
     let listed = crate::intake::visible(&state, p, id).await?;
-    let need = crate::folders::need(&state, org, &listed).await?;
+    let need = crate::folders::need(&state, p, &listed).await?;
     let old = need == Some(crate::folders::Need::Older) && listed.deleted_at.is_none();
     let files = if old { vec![id] } else { vec![] };
     ask(&state, p, listed.intake.project, id, files).await?;
@@ -279,7 +279,8 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
         .as_ref()
         .ok_or("intake_not_configured")?
         .clone();
-    let (tenant, scanner) = (state.store.tenant(org), service.scanner.clone());
+    let tenant = state.store.whole(org, Why::LookingAgain);
+    let scanner = service.scanner.clone();
     let most = scanner.at_once();
     let asked = service.still_asked(org);
     let mut all = tenant
@@ -474,7 +475,7 @@ pub(crate) async fn reviews(
     project: Uuid,
     kind: Kind,
 ) -> std::result::Result<bool, Error> {
-    if !p.human || !p.allows(Action::Approve) {
+    if !p.human || !p.allows_in(Action::Approve, project) {
         return Ok(false);
     }
     let service = state.intake.as_ref();
@@ -483,7 +484,7 @@ pub(crate) async fn reviews(
     };
     let policy = state
         .store
-        .tenant(p.org_id)
+        .acting_for(p)
         .policy_named(project, policy)
         .await?;
     let rule = policy.and_then(|policy| policy.approval);
@@ -510,7 +511,7 @@ pub(crate) async fn blocked(
     org: Uuid,
     files: &[Uuid],
 ) -> std::result::Result<BTreeSet<Uuid>, Error> {
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::Blocked);
     let feeds = crate::threats::of(&state.portal.threats, org);
     let late = crate::threats::late_among(&feeds, &tenant, Some(files), files.len()).await?;
     let mut blocked: BTreeSet<Uuid> = tenant.blocked_since(files).await?.into_iter().collect();
@@ -540,7 +541,7 @@ pub(crate) async fn mark<'a>(
 /// Every signed file that a threat list has named since.
 pub(crate) async fn listed(state: &AppState, org: Uuid) -> std::result::Result<Vec<Uuid>, Error> {
     let feeds = crate::threats::of(&state.portal.threats, org);
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::ThreatLists);
     let late = crate::threats::late_among(&feeds, &tenant, None, 100_000).await?;
     Ok(late.into_iter().map(|l| l.intake).collect())
 }
@@ -549,10 +550,10 @@ pub(crate) async fn counts(
     state: &AppState,
     p: &Principal,
 ) -> std::result::Result<(i64, i64), Error> {
-    if !sees_all(p) {
+    if !p.sees_others() {
         return Ok((0, 0));
     }
-    let looked = state.store.tenant(p.org_id).looked_again().await?;
+    let looked = state.store.acting_for(p).looked_again().await?;
     Ok((looked.unread, looked.blocked))
 }
 /// Whether this person can stop a signed file: an administrator, one of the project's reviewers, whoever uploaded it, or whoever
@@ -582,7 +583,8 @@ async fn halt(
     reason: &str,
 ) -> Result<Response> {
     let page = format!("/orgs/{}/scripts/{id}", p.org_id);
-    let tenant = state.store.tenant(p.org_id);
+    // Never as this person. They'd see only their own copies, and the others would stay good without anybody hearing.
+    let tenant = state.store.whole(p.org_id, Why::SameBytes);
     for (project, uploader, maker, owner) in tenant.copies(id).await? {
         let (maker, owner) = (maker.as_deref(), owner.as_deref());
         // A copy has the same content, so it's the same kind.
@@ -624,8 +626,9 @@ pub async fn stop(
     let listed = crate::intake::visible(&state, p, id).await?;
     let from = &listed.intake.principal;
     let maker = from.credential_owner.as_deref();
-    let owner = state.store.tenant(org).owners(&[id]).await?.remove(&id);
-    let owner = owner.and_then(|(owner, _)| owner);
+    let tenant = state.store.acting_for(p);
+    let owner = tenant.owners(&[id]).await?.remove(&id);
+    let owner = owner.and_then(|o| o.owner);
     let what = (listed.intake.project, kind(&listed.intake.name));
     if !may_stop(&state, p, what, &from.actor, maker, owner.as_deref()).await? {
         return Err(WebError(StatusCode::FORBIDDEN));
@@ -636,7 +639,6 @@ pub async fn stop(
         return refuse(page, "Say why", SAY_WHY);
     };
     // One that's approved and waiting for a service hasn't been signed, so there's nothing to block. It's closed instead.
-    let tenant = state.store.tenant(org);
     match tenant.stop_waiting(&p.actor, id, &reason).await {
         Ok(request) => {
             state.notifications.finished(&state.store, &request);
@@ -684,7 +686,7 @@ pub async fn block_list(
     if !p.allows(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::BlockList);
     fingerprints(&state, org).await?;
     let files = tenant.blocked_files(&listed(&state, org).await?).await?;
     let refused = refused(&files);
@@ -723,7 +725,7 @@ pub async fn read(
     web::check_origin(&state, &headers)?;
     let session = web::session(&state, &headers, org).await?;
     web::csrf(&session, Some(&form.csrf))?;
-    if !session.principal.allows(Action::Approve) {
+    if !session.principal.allows_somewhere(Action::Approve) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let page = format!("/orgs/{org}/scripts/{id}");
@@ -739,7 +741,8 @@ pub async fn read(
         },
         _ => return Err(WebError(StatusCode::BAD_REQUEST)),
     };
-    let (tenant, p) = (state.store.tenant(org), &session.principal);
+    let p = &session.principal;
+    let tenant = state.store.acting_for(p);
     let file = tenant.found_later(Which::One(id)).await?.pop();
     let file = file.ok_or(WebError(StatusCode::NOT_FOUND))?;
     // As for any other decision: never someone's own upload, and only the project's reviewers.

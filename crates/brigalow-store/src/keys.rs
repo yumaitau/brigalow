@@ -88,11 +88,11 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows)
     }
-    /// The first certificate of every active key, leaving out keys whose service replaces the certificate itself.
-    pub async fn active_certificates(&self) -> Result<Vec<(Uuid, Vec<u8>)>, Error> {
+    /// The first certificate of every active key with its project, leaving out keys whose service replaces the certificate itself.
+    pub async fn active_certificates(&self) -> Result<Vec<(Uuid, Uuid, Vec<u8>)>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Uuid, serde_json::Value)> = sqlx::query_as(
-            "SELECT id, record->'chain'->0 FROM brigalow.signing_keys WHERE org_id=$1 AND record->>'state'='active'
+        let rows: Vec<(Uuid, Uuid, serde_json::Value)> = sqlx::query_as(
+            "SELECT project_id, id, record->'chain'->0 FROM brigalow.signing_keys WHERE org_id=$1 AND record->>'state'='active'
              AND jsonb_typeof(record->'chain'->0)='array'
              AND coalesce(record->'profile_ekus','[]'::jsonb)='[]'::jsonb",
         )
@@ -102,7 +102,7 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .filter_map(|(id, row)| Some((id, serde_json::from_value(row).ok()?)))
+            .filter_map(|(project, id, row)| Some((project, id, serde_json::from_value(row).ok()?)))
             .collect())
     }
     pub async fn insert_key(
@@ -135,18 +135,18 @@ impl Tenant {
         tx.commit().await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
-    /// How many policies wait for a second administrator, leaving out what this person proposed.
-    pub async fn proposals_for(&self, actor: &str) -> Result<i64, Error> {
+    /// The project of each policy that waits for a second administrator, leaving out what this person proposed.
+    pub async fn proposals_for(&self, actor: &str) -> Result<Vec<Uuid>, Error> {
         let mut tx = self.begin().await?;
-        let count = sqlx::query_scalar(
-            "SELECT count(*) FROM brigalow.policy_proposals WHERE org_id=$1 AND proposed_by<>$2",
+        let projects = sqlx::query_scalar(
+            "SELECT project_id FROM brigalow.policy_proposals WHERE org_id=$1 AND proposed_by<>$2",
         )
         .bind(self.org_id)
         .bind(actor)
-        .fetch_one(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(count)
+        Ok(projects)
     }
 }
 impl Whole {

@@ -81,14 +81,18 @@ pub async fn page(
     headers: HeaderMap,
 ) -> Result<Html<String>> {
     let session = web::session(&state, &headers, org).await?;
-    if !session.principal.allows(Action::Audit) {
+    let p = &session.principal;
+    if !p.allows_somewhere(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let listed = intake::visible(&state, &session.principal, id).await?;
+    let listed = intake::visible(&state, p, id).await?;
+    if !p.allows_in(Action::Audit, listed.intake.project) {
+        return Err(WebError(StatusCode::FORBIDDEN));
+    }
     if outcome::state(&listed) != "signed" {
         return Err(WebError(StatusCode::NOT_FOUND));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
     let entries = tenant.downloads(id, MOST).await?;
     let who = entries.iter().map(|e| e.actor.as_str());
     let people = People::load(&tenant, &session.principal.actor, who).await?;

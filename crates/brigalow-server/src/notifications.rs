@@ -322,7 +322,7 @@ impl Notifications {
     pub async fn run(self, store: Store, org: Uuid) {
         const LOOK_AGAIN: Duration = Duration::from_secs(20);
         const NO_RECEIVER: Duration = Duration::from_secs(3600);
-        let tenant = store.tenant(org);
+        let tenant = store.whole(org, Why::Webhooks);
         let mut misses = 0;
         loop {
             match within(PATIENCE, self.send_next(&tenant)).await {

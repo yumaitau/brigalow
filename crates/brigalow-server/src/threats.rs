@@ -21,7 +21,7 @@ use brigalow_core::{
 };
 use brigalow_store::{
     intel::{Indicator, Technique},
-    within, Store, Tenant, Whole,
+    within, Store, Tenant, Whole, Why,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -671,7 +671,7 @@ pub(crate) async fn late_among(
 const LONGEST: Duration = Duration::from_secs(12 * 3600);
 /// Runs until the server stops: refreshes each feed when it's due, then looks again at signed scripts.
 pub async fn run(store: Store, org: Uuid, feeds: Vec<Arc<Feed>>) {
-    let tenant = store.tenant(org);
+    let tenant = store.whole(org, Why::ThreatLists);
     loop {
         if let Err(why) = within(LONGEST, tick(&tenant, &feeds)).await {
             tracing::warn!(%why, "threat feed upkeep failed; will retry");
@@ -717,7 +717,7 @@ pub async fn first_look(store: &Store, feeds: &[Arc<Feed>], most: Duration) -> b
             .map(|f| f.org)
             .collect::<std::collections::BTreeSet<_>>()
         {
-            compare_signed(&store.tenant(org), &of(feeds, org)).await?;
+            compare_signed(&store.whole(org, Why::ThreatLists), &of(feeds, org)).await?;
         }
         Ok::<_, brigalow_store::Error>(())
     };
@@ -972,7 +972,7 @@ pub async fn allow(
         );
     };
     crate::confirm::needed(&session)?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::ThreatLists);
     let actor = &session.principal.actor;
     // Only one match is on record for each file. Whatever else these are on a list for has to be there too before this one
     // stops counting, or people could get them in the meantime.
@@ -1013,7 +1013,7 @@ pub async fn page(
     if !session.principal.allows(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, Why::ThreatLists);
     let configured = of(&state.portal.threats, org);
     let mut feeds = vec![];
     for feed in &configured {

@@ -1,0 +1,33 @@
+# 0023: Roles in one project
+
+Status: accepted. Date: 2 January 2027.
+
+## The problem
+
+A role counted for the whole organisation. An approver in Payroll could read and sign every script that Finance sent, and everybody who could see one team's files saw them all. Large agencies have teams that may not know about each other's work.
+
+## Decision
+
+1. **Somebody can have a role in one project:** Submitter, Approver, Auditor or Project administrator. An administrator gives out the roles, and a key custodian has to see everything that a key signed, so neither fits in one project. A role for the whole organisation goes on meaning what it always did.
+2. **The database keeps people to their projects, and not only the pages.** Each transaction says how far it reaches. A rule on every table with files in it leaves out the rest, so a page that forgets to check shows nothing instead of too much. Each connection starts at nothing.
+3. **Safety questions are always about the whole organisation.** A row that's left out looks exactly like one that isn't there. So "has anybody stopped these bytes?" would quietly answer no. Those questions can only be asked in a way that says why, and the compiler refuses them for somebody who's limited. A test lists where each is used.
+4. **These roles have a table of their own.** An older version would read "approver" in the usual place and show that person everything. For the same reason, a file remembers only that its sender could send it, and a session remembers nothing about projects. Each request reads the roles again, so a role that's gone is gone at once.
+5. **An approval needs the role in the file's own project,** or for the whole organisation, when it's given and again just before signing. Nobody approves their own, as before.
+6. **Whatever isn't theirs isn't there.** The answer is the same as for something that never existed. Nobody hears that another team has the same file, who sent it, or why it was stopped. They hear that an administrator knows more.
+7. **The audit log, the SIEM, threat lists, retention and the block list stay closed to people who only have roles in projects.** An entry doesn't say which project it's about, and a block list with files missing would look complete.
+8. **Each kind of email has a rule for who may get it.** The database can't help there: one job writes everybody's email and sees everything.
+
+## How it works
+
+`store.acting_for(person)` is limited, and `store.whole(organisation, why)` isn't. See [reach.rs](../../crates/brigalow-store/src/reach.rs) and migration 0043.
+
+Somebody with both kinds of role sees what the wider one gives. If their only role for the whole organisation is Submitter, they see their own files and the projects where they can see what others sent.
+
+A file always shows to whoever sent it, also after they've changed teams.
+
+## Limits
+
+- Keys, policies and project names have no rule in the database. The program checks those, because it reads "no row" as "this key is off".
+- People with only Submitter for the whole organisation are limited by the program alone, as before.
+- The webhook and the SIEM hear about every project.
+- Somebody can notice that another person is searching for code, because one search runs at a time.

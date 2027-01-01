@@ -471,9 +471,10 @@ impl Whole {
         .await?;
         let decisions = sqlx::query_as(concat!(
             "SELECT d.actor, d.decision='approve', (",
-            crate::approvals::standing!(),
+            crate::approvals::standing!("r.project_id"),
             ") IS NOT NULL
              FROM brigalow.approval_decisions d
+             JOIN brigalow.sign_requests r ON r.org_id=d.org_id AND r.id=d.request_id
              LEFT JOIN brigalow.people p ON p.org_id=d.org_id AND p.actor=d.actor
              LEFT JOIN brigalow.access x ON x.org_id=d.org_id AND x.actor=d.actor
              WHERE d.org_id=$1 AND d.request_id=$2
@@ -555,7 +556,7 @@ impl Tenant {
             // readable by existing signing clients with strict principal deserialization.
             principal: Some(Principal {
                 credential_owner: None,
-                ..p.clone()
+                ..p.as_sender(project)
             }),
             window: None,
             gate_results: vec![],

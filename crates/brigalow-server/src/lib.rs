@@ -44,6 +44,8 @@ pub mod timestamps;
 mod ui_tests;
 mod users;
 pub mod web;
+#[cfg(test)]
+mod whole;
 use axum::{extract::State, http::StatusCode, middleware, Json, Router};
 use brigalow_store::Store;
 use config::Mode;

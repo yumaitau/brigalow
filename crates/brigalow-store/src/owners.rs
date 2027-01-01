@@ -78,12 +78,20 @@ pub struct Care {
     pub asked: bool,
     pub answer: Option<Answer>,
 }
-/// People who can open everybody's files, and people who can only open what they uploaded themselves. Nobody else can look
-/// after one.
+/// People who can open everybody's files, people who can open everybody's in some projects, and people who can only open what they
+/// uploaded themselves. Nobody else can look after one.
 #[derive(Debug, Clone, Default)]
 pub struct Keepers {
     pub any: Vec<String>,
+    /// Each person with one project.
+    pub inside: Vec<(String, Uuid)>,
     pub own: Vec<String>,
+}
+impl Keepers {
+    /// The pairs as two lists, which is how a query takes them.
+    fn pairs(&self) -> (Vec<String>, Vec<Uuid>) {
+        self.inside.iter().cloned().unzip()
+    }
 }
 /// Whose files to count.
 #[derive(Debug, Clone, Copy)]
@@ -91,8 +99,8 @@ pub enum Whose<'a> {
     Everyone,
     /// Everything this person looks after.
     All(&'a str),
-    /// Only what they look after and also sent, because they can't open anything else.
-    Sent(&'a str),
+    /// Only what they look after and also sent, or that's in one of these projects, because they can't open anything else.
+    Some(&'a str, &'a [Uuid]),
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -107,6 +115,13 @@ pub struct Together {
     pub owner: Option<String>,
     pub due: i64,
     pub overdue: bool,
+}
+/// Who looks after a file now, and what decides whether somebody may open it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Looked {
+    pub owner: Option<String>,
+    pub sent_by: String,
+    pub project: Uuid,
 }
 /// What a new owner was given.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,21 +309,22 @@ impl Tenant {
     }
     /// How many files are due.
     pub async fn due_counts(&self, whose: Whose<'_>, listed: &[Uuid]) -> Result<Counts, Error> {
-        let (owner, sent) = match whose {
-            Whose::Everyone => (None, false),
-            Whose::All(owner) => (Some(owner), false),
-            Whose::Sent(owner) => (Some(owner), true),
+        let (owner, inside) = match whose {
+            Whose::Everyone => (None, None),
+            Whose::All(owner) => (Some(owner), None),
+            Whose::Some(owner, projects) => (Some(owner), Some(projects)),
         };
         let mut tx = self.begin().await?;
         let (soon, overdue) = sqlx::query_as(concat!(
             "SELECT count(*) FILTER (WHERE d.due_at > clock_timestamp()), count(*) FILTER (WHERE d.due_at <= clock_timestamp()) ",
             asked!(),
-            " AND ($3::text IS NULL OR d.owner=$3) AND (d.own OR NOT $4::boolean)"
+            " AND ($3::text IS NULL OR d.owner=$3) AND ($4::uuid[] IS NULL OR d.own OR EXISTS (
+                  SELECT 1 FROM brigalow.script_intakes i WHERE i.org_id=d.org_id AND i.id=d.intake_id AND i.project_id=ANY($4)))"
         ))
         .bind(self.org_id)
         .bind(listed)
         .bind(owner)
-        .bind(sent)
+        .bind(inside)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -324,20 +340,30 @@ impl Whole {
         listed: &[Uuid],
     ) -> Result<BTreeSet<Together>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Option<String>, bool, i64, bool)> = sqlx::query_as(concat!(
-            "SELECT DISTINCT d.owner, d.own, extract(epoch FROM d.due_at)::bigint, d.due_at <= clock_timestamp() ",
+        type One = (Option<String>, bool, i64, bool, Option<Uuid>);
+        let rows: Vec<One> = sqlx::query_as(concat!(
+            "SELECT DISTINCT d.owner, d.own, extract(epoch FROM d.due_at)::bigint, d.due_at <= clock_timestamp(),
+                 -- Only somebody with a role in a project has to be able to open it there.
+                 CASE WHEN d.owner=ANY($3) THEN (SELECT i.project_id FROM brigalow.script_intakes i WHERE i.org_id=d.org_id AND i.id=d.intake_id) END ",
             asked!(),
             " AND d.due_at > clock_timestamp() - interval '30 days'"
         ))
         .bind(self.org_id)
         .bind(listed)
+        .bind(keepers.pairs().0)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         let any: HashSet<&String> = keepers.any.iter().collect();
+        let inside: HashSet<(&String, Uuid)> =
+            keepers.inside.iter().map(|(o, p)| (o, *p)).collect();
         let sent: HashSet<&String> = keepers.own.iter().collect();
-        let each = |(owner, own, due, overdue): (Option<String>, bool, i64, bool)| Together {
-            owner: owner.filter(|o| any.contains(o) || (own && sent.contains(o))),
+        let each = |(owner, own, due, overdue, project): One| Together {
+            owner: owner.filter(|o| {
+                any.contains(o)
+                    || (own && sent.contains(o))
+                    || project.is_some_and(|project| inside.contains(&(o, project)))
+            }),
             due,
             overdue,
         };
@@ -351,12 +377,15 @@ impl Whole {
         keepers: &Keepers,
         listed: &[Uuid],
     ) -> Result<(i64, Vec<String>), Error> {
+        let (inside, projects) = keepers.pairs();
         let mut tx = self.begin().await?;
         let row = sqlx::query_as(concat!(
             "WITH f AS MATERIALIZED (SELECT d.intake_id ",
             asked!(),
             " AND d.due_at=to_timestamp($5::bigint) AND (d.due_at <= clock_timestamp())=$6
-              AND (CASE WHEN d.owner=ANY($3) OR (d.owner=ANY($4) AND d.own) THEN d.owner END) IS NOT DISTINCT FROM $7)
+              AND (CASE WHEN d.owner=ANY($3) OR (d.owner=ANY($4) AND d.own) OR (d.owner=ANY($9) AND EXISTS (
+                       SELECT 1 FROM brigalow.script_intakes i JOIN unnest($9::text[], $10::uuid[]) AS k(actor, project) ON k.actor=d.owner AND k.project=i.project_id
+                       WHERE i.org_id=d.org_id AND i.id=d.intake_id)) THEN d.owner END) IS NOT DISTINCT FROM $7)
              SELECT (SELECT count(*) FROM f), ARRAY(SELECT coalesce(i.record->>'name','') FROM brigalow.script_intakes i
                  WHERE i.org_id=$1 AND i.id IN (SELECT f.intake_id FROM f ORDER BY f.intake_id LIMIT $8) ORDER BY 1)"
         ))
@@ -368,6 +397,8 @@ impl Whole {
         .bind(one.overdue)
         .bind(&one.owner)
         .bind(NAMED)
+        .bind(inside)
+        .bind(projects)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -375,26 +406,30 @@ impl Whole {
     }
 }
 impl Tenant {
-    /// Who looks after each of these files, and who uploaded it.
-    pub async fn owners(
-        &self,
-        files: &[Uuid],
-    ) -> Result<HashMap<Uuid, (Option<String>, String)>, Error> {
+    /// Who looks after each of these files, who uploaded it, and for which project.
+    pub async fn owners(&self, files: &[Uuid]) -> Result<HashMap<Uuid, Looked>, Error> {
         if files.is_empty() {
             return Ok(HashMap::new());
         }
         let mut tx = self.begin().await?;
-        let rows: Vec<(Uuid, Option<String>, String)> = sqlx::query_as(concat!(
+        let rows: Vec<(Uuid, Option<String>, String, Uuid)> = sqlx::query_as(concat!(
             "SELECT i.id, ",
             owner!(),
-            ", i.submitter FROM brigalow.script_intakes i WHERE i.org_id=$1 AND i.id=ANY($2)"
+            ", i.submitter, i.project_id FROM brigalow.script_intakes i WHERE i.org_id=$1 AND i.id=ANY($2)"
         ))
         .bind(self.org_id)
         .bind(files)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let each = |(id, owner, by)| (id, (owner, by));
+        let each = |(id, owner, sent_by, project)| {
+            let after = Looked {
+                owner,
+                sent_by,
+                project,
+            };
+            (id, after)
+        };
         Ok(rows.into_iter().map(each).collect())
     }
     /// Who looks after a signed file, when it's due and what was said about it last. Nothing for one that isn't signed.
@@ -449,31 +484,35 @@ impl Tenant {
 impl Whole {
     /// Every signed file that nobody can look after now: it has no owner, or they've left or can't open it.
     pub async fn unowned(&self, keepers: &Keepers) -> Result<Vec<Uuid>, Error> {
+        let (inside, projects) = keepers.pairs();
         let mut tx = self.begin().await?;
         let ids = sqlx::query_scalar(
             "SELECT r.id FROM brigalow.sign_requests r JOIN brigalow.script_intakes i ON i.org_id=r.org_id AND i.id=r.id
              LEFT JOIN brigalow.file_owners o ON o.org_id=i.org_id AND o.intake_id=i.id
              WHERE r.org_id=$1 AND r.state='signed' AND r.closed_at IS NOT NULL
-               AND (coalesce(o.owner,i.submitter)=ANY($2) OR (i.submitter=ANY($3) AND i.submitter=coalesce(o.owner,i.submitter))) IS NOT TRUE",
+               AND (coalesce(o.owner,i.submitter)=ANY($2) OR (i.submitter=ANY($3) AND i.submitter=coalesce(o.owner,i.submitter))
+                    OR EXISTS (SELECT 1 FROM unnest($4::text[], $5::uuid[]) AS k(actor, project)
+                               WHERE k.actor=coalesce(o.owner,i.submitter) AND k.project=i.project_id)) IS NOT TRUE",
         )
         .bind(self.org_id)
         .bind(&keepers.any)
         .bind(&keepers.own)
+        .bind(inside)
+        .bind(projects)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(ids)
     }
-    /// Whether this person uploaded all of these files.
-    pub async fn sent_all(&self, actor: &str, files: &[Uuid]) -> Result<bool, Error> {
+    /// Each project that these files are in, with each person who uploaded one of them there.
+    pub async fn sent_to(&self, files: &[Uuid]) -> Result<Vec<(Uuid, String)>, Error> {
         let mut tx = self.begin().await?;
-        let all = sqlx::query_scalar(
-            "SELECT NOT EXISTS (SELECT 1 FROM brigalow.script_intakes WHERE org_id=$1 AND id=ANY($2) AND submitter<>$3)",
+        let all = sqlx::query_as(
+            "SELECT DISTINCT project_id, submitter FROM brigalow.script_intakes WHERE org_id=$1 AND id=ANY($2)",
         )
         .bind(self.org_id)
         .bind(files)
-        .bind(actor)
-        .fetch_one(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(all)
@@ -549,7 +588,7 @@ impl Whole {
                 let last = (n + 1) * AT_ONCE >= files.len();
                 sqlx::query(
                     "INSERT INTO brigalow.outbox AS o (org_id,id,reason,actor,kind,subject,details,next_try)
-                     VALUES ($1,$2,$3,$4,'owner',$5,$6,clock_timestamp()+make_interval(mins=>$7))
+                     VALUES ($1,$2,$3,$4,$8,$5,$6,clock_timestamp()+make_interval(mins=>$7))
                      ON CONFLICT (org_id,reason) DO UPDATE SET next_try=excluded.next_try WHERE o.done_at IS NULL",
                 )
                 .bind(self.org_id)
@@ -559,6 +598,7 @@ impl Whole {
                 .bind(handover.to_string())
                 .bind(json!({ "by": by, "from": from }))
                 .bind(if last { 0 } else { 1 })
+                .bind(crate::mail::Kind::Owner.as_str())
                 .execute(&mut *tx)
                 .await?;
             }
@@ -566,23 +606,26 @@ impl Whole {
         }
         Ok(done)
     }
-    /// What somebody was given in one handover, still has, and can open. That's only what they sent, unless they can open `any`.
+    /// What somebody was given in one handover, still has, and can open. That's only what they sent and what's in these projects,
+    /// unless they can open `any`.
     pub async fn handed(
         &self,
         handover: Uuid,
         to: &str,
         any: bool,
+        projects: &[Uuid],
     ) -> Result<Option<Handed>, Error> {
         let mut tx = self.begin().await?;
         let (files, name): (i64, String) = sqlx::query_as(
             "SELECT count(*) AS files, coalesce(min(i.record->>'name'),'') AS name FROM brigalow.file_owners o
              JOIN brigalow.script_intakes i ON i.org_id=o.org_id AND i.id=o.intake_id
-             WHERE o.org_id=$1 AND o.owner=$2 AND o.handover=$3 AND ($4 OR i.submitter=$2)",
+             WHERE o.org_id=$1 AND o.owner=$2 AND o.handover=$3 AND ($4 OR i.submitter=$2 OR i.project_id=ANY($5))",
         )
         .bind(self.org_id)
         .bind(to)
         .bind(handover)
         .bind(any)
+        .bind(projects)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

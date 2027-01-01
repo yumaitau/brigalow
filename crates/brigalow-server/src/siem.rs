@@ -89,7 +89,7 @@ pub async fn page(
     if !session.principal.allows(Action::Audit) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.whole(org, brigalow_store::Why::Siem);
     let total = tenant.last_entry().await?;
     let mut connections = vec![];
     for feed in state.portal.feeds.iter().filter(|f| f.org == org) {
@@ -134,7 +134,7 @@ pub async fn test(
     }
     state
         .store
-        .tenant(org)
+        .acting_for(&session.principal)
         .record(
             &session.principal.actor,
             "siem.tested",

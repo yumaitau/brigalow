@@ -2,10 +2,115 @@
 use crate::*;
 use brigalow_core::{keys::KeyRecord, policy::SignRequest};
 
+/// Every kind of message, in the order they appear in one. Somebody who adds one has to say who may get it, in the server's
+/// `mail::who_may_get`, before anything compiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    Blocked,
+    Threat,
+    Withdrawn,
+    ThreatOver,
+    Power,
+    Retention,
+    Hold,
+    Closing,
+    Review,
+    Unread,
+    Remind,
+    NeededNow,
+    NeededSoon,
+    Owner,
+    Folder,
+    Nobody,
+    Outcome,
+    FolderDone,
+    KeyActive,
+    KeyRevoked,
+    Certificate,
+    PolicyWaiting,
+    PolicyNew,
+    TokenNew,
+    Token,
+    Siem,
+    Feed,
+    Access,
+    Test,
+}
+impl Kind {
+    pub const EVERY: [Self; 29] = [
+        Self::Blocked,
+        Self::Threat,
+        Self::Withdrawn,
+        Self::ThreatOver,
+        Self::Power,
+        Self::Retention,
+        Self::Hold,
+        Self::Closing,
+        Self::Review,
+        Self::Unread,
+        Self::Remind,
+        Self::NeededNow,
+        Self::NeededSoon,
+        Self::Owner,
+        Self::Folder,
+        Self::Nobody,
+        Self::Outcome,
+        Self::FolderDone,
+        Self::KeyActive,
+        Self::KeyRevoked,
+        Self::Certificate,
+        Self::PolicyWaiting,
+        Self::PolicyNew,
+        Self::TokenNew,
+        Self::Token,
+        Self::Siem,
+        Self::Feed,
+        Self::Access,
+        Self::Test,
+    ];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocked => "blocked",
+            Self::Threat => "threat",
+            Self::Withdrawn => "withdrawn",
+            Self::ThreatOver => "threat-over",
+            Self::Power => "power",
+            Self::Retention => "retention",
+            Self::Hold => "hold",
+            Self::Closing => "closing",
+            Self::Review => "review",
+            Self::Unread => "unread",
+            Self::Remind => "remind",
+            Self::NeededNow => "needed-now",
+            Self::NeededSoon => "needed-soon",
+            Self::Owner => "owner",
+            Self::Folder => "folder",
+            Self::Nobody => "nobody",
+            Self::Outcome => "outcome",
+            Self::FolderDone => "folder-done",
+            Self::KeyActive => "key-active",
+            Self::KeyRevoked => "key-revoked",
+            Self::Certificate => "certificate",
+            Self::PolicyWaiting => "policy-waiting",
+            Self::PolicyNew => "policy-new",
+            Self::TokenNew => "token-new",
+            Self::Token => "token",
+            Self::Siem => "siem",
+            Self::Feed => "feed",
+            Self::Access => "access",
+            Self::Test => "test",
+        }
+    }
+    /// None for one that a newer version queued.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::EVERY.into_iter().find(|k| k.as_str() == text)
+    }
+}
 #[derive(Debug, Clone)]
 pub struct Mail {
     pub id: Uuid,
     pub actor: String,
+    /// As it's written in the queue. See `Kind::parse`.
     pub kind: String,
     /// What it's about, such as a request's ID.
     pub subject: String,
@@ -25,7 +130,7 @@ impl Whole {
         &self,
         reason: &str,
         actor: &str,
-        kind: &str,
+        kind: Kind,
         subject: &str,
         details: &serde_json::Value,
     ) -> Result<bool, Error> {
@@ -38,7 +143,7 @@ impl Whole {
         .bind(Uuid::new_v4())
         .bind(reason)
         .bind(actor)
-        .bind(kind)
+        .bind(kind.as_str())
         .bind(subject)
         .bind(details)
         .execute(&mut *tx)

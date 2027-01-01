@@ -442,7 +442,7 @@ const LONGEST: Duration = Duration::from_secs(15 * 60);
 /// Runs until the server stops. A SIEM that's down is tried again every few seconds at first, then
 /// every five minutes.
 pub async fn run(store: Store, feed: Arc<Feed>) {
-    let tenant = store.tenant(feed.org);
+    let tenant = store.whole(feed.org, brigalow_store::Why::Siem);
     let mut wait = Duration::from_secs(5);
     loop {
         // Entries that were sent but not noted go again. They have the same number, so a SIEM can tell.

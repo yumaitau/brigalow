@@ -10,7 +10,10 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
-use brigalow_core::{policy::Policy, rbac::Action};
+use brigalow_core::{
+    policy::Policy,
+    rbac::{Action, Principal},
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -101,6 +104,21 @@ pub(crate) async fn save(
     }
     Ok(waits)
 }
+/// Somebody who only manages some projects hears that another project's policy isn't there.
+async fn theirs(tenant: &brigalow_store::Tenant, p: &Principal, id: Uuid) -> Result<()> {
+    if p.allows(Action::ManageProject) {
+        return Ok(());
+    }
+    let waiting = tenant.proposals().await?.into_iter().map(|w| w.policy);
+    let project = match waiting.into_iter().find(|w| w.id == id) {
+        Some(policy) => Some(policy.project),
+        None => tenant.policy(id).await?.map(|policy| policy.project),
+    };
+    match project.is_some_and(|project| p.allows_in(Action::ManageProject, project)) {
+        true => Ok(()),
+        false => Err(WebError(StatusCode::NOT_FOUND)),
+    }
+}
 /// Policies that were proposed before the setting was turned off still wait, so these work either way.
 pub async fn confirm_policy(
     State(state): State<AppState>,
@@ -111,11 +129,13 @@ pub async fn confirm_policy(
     web::check_origin(&state, &headers)?;
     let credential = web::session(&state, &headers, org).await?;
     web::csrf(&credential, Some(&input.csrf))?;
-    if !credential.principal.allows(Action::ManageProject) {
+    let p = &credential.principal;
+    if !p.allows_somewhere(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     crate::confirm::needed(&credential)?;
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
+    theirs(&tenant, p, id).await?;
     let Some(keys) = state.keys.as_ref() else {
         return Err(WebError(StatusCode::SERVICE_UNAVAILABLE));
     };
@@ -152,10 +172,12 @@ pub async fn remove_proposal(
     web::check_origin(&state, &headers)?;
     let credential = web::session(&state, &headers, org).await?;
     web::csrf(&credential, Some(&input.csrf))?;
-    if !credential.principal.allows(Action::ManageProject) {
+    let p = &credential.principal;
+    if !p.allows_somewhere(Action::ManageProject) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let tenant = state.store.tenant(org);
+    let tenant = state.store.acting_for(p);
+    theirs(&tenant, p, id).await?;
     match tenant
         .remove_proposal(&credential.principal.actor, id)
         .await

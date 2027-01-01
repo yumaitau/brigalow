@@ -26,7 +26,7 @@ impl RateLimit {
 pub async fn check(state: &AppState, principal: &Principal, credential: &str) -> Result<()> {
     if state
         .store
-        .tenant(principal.org_id)
+        .whole(principal.org_id, brigalow_store::Why::RateLimits)
         .take_rate_slot(
             credential,
             &principal.actor,

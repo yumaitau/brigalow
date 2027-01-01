@@ -1,7 +1,7 @@
 //! Turns stored actors into names people recognise. Display only: permissions and approval
 //! exclusions compare actors, because names can change and two people can share one.
 use brigalow_core::approvals::{Approval, ANY_REVIEWER};
-use brigalow_store::{people::Person, Error, Tenant};
+use brigalow_store::{access::Approvers, people::Person, Error, Tenant};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -73,8 +73,8 @@ pub(crate) fn short_id(actor: &str) -> String {
 pub(crate) struct People {
     viewer: String,
     known: HashMap<String, Person>,
-    /// Everyone with the Approver role, if anything here can be decided by whoever has it.
-    approvers: Vec<String>,
+    /// Everyone with the Approver role and where they have it, if anything here can be decided by whoever has it.
+    approvers: Approvers,
 }
 impl People {
     pub(crate) async fn load<'a>(
@@ -85,9 +85,9 @@ impl People {
         let mut wanted: Vec<String> = actors.map(String::from).collect();
         let approvers = match wanted.iter().any(|a| a == ANY_REVIEWER) {
             true => tenant.approvers().await?,
-            false => vec![],
+            false => Approvers::default(),
         };
-        wanted.extend(approvers.iter().cloned());
+        wanted.extend(approvers.everybody().cloned());
         wanted.sort_unstable();
         wanted.dedup();
         Ok(Self {
@@ -119,7 +119,7 @@ impl People {
     pub(crate) fn sample(viewer: &str, known: &[(&str, &str, &str)]) -> Self {
         Self {
             viewer: viewer.into(),
-            approvers: vec![],
+            approvers: Approvers::default(),
             known: known
                 .iter()
                 .map(|(actor, name, login)| {
@@ -143,13 +143,13 @@ impl People {
             _ => self.full(actor),
         }
     }
-    /// Who else could still decide this, by name. Someone in a hurry has to know whom to call.
+    /// Who else could still decide this, by name: only people who can in its own project. Someone in a hurry has to know whom to
+    /// call.
     fn others<'a>(&'a self, approval: &'a Approval, project: Uuid) -> Vec<&'a String> {
-        let _ = project;
         let mut who = vec![];
         for one in approval.remaining() {
             match one == ANY_REVIEWER {
-                true => who.extend(self.approvers.iter().filter(|a| {
+                true => who.extend(self.approvers.of(project).filter(|a| {
                     approval.independent_of(a) && !approval.decisions.contains_key(*a)
                 })),
                 false => who.push(one),
@@ -264,7 +264,7 @@ mod tests {
     fn names_never_hide_who_someone_is() {
         let people = People {
             viewer: "me".into(),
-            approvers: vec![],
+            approvers: Approvers::default(),
             known: HashMap::from([
                 ("me".into(), person("Alex Chen", Some("alex@x"), false)),
                 ("a".into(), person("Sam Lee", Some("sam@x"), false)),
@@ -315,7 +315,7 @@ mod tests {
         let asked = people.whom_to_ask(&approval, Uuid::nil()).unwrap();
         assert!(asked.starts_with("Someone else with the Approver role"));
         // Never the author, even if they have the role, or anyone who has already decided.
-        people.approvers = ["sam", "jo", "alex"].map(String::from).to_vec();
+        people.approvers = Approvers::everywhere(["sam", "jo", "alex"].map(String::from).to_vec());
         assert_eq!(
             people.who_can(&approval, Uuid::nil()).unwrap(),
             "Jo Nguyen or Alex Chen"
@@ -327,7 +327,7 @@ mod tests {
         approval.decisions.insert("jo".into(), Decision::Approve);
         assert_eq!(people.who_can(&approval, Uuid::nil()).unwrap(), "Alex Chen");
         // A long list ends with how many more there are.
-        people.approvers = (0..9).map(|n| format!("p{n}")).collect();
+        people.approvers = Approvers::everywhere((0..9).map(|n| format!("p{n}")).collect());
         assert!(people
             .whom_to_ask(&approval, Uuid::nil())
             .unwrap()

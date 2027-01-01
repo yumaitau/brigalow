@@ -190,9 +190,17 @@ pub async fn notices(
     let text = include_str!("../static/notices.txt");
     Ok(([("content-type", "text/plain; charset=utf-8")], text).into_response())
 }
+/// Whether a guide is about something this person does, somewhere. The ones for auditors are about pages that are only for people
+/// with a role in the whole organisation.
+fn opened(topic: &Topic, p: &Principal) -> bool {
+    match topic.needs {
+        Action::Audit => p.allows(Action::Audit),
+        needs => p.allows_somewhere(needs),
+    }
+}
 pub(crate) fn index(shell: Shell, p: &Principal) -> IndexTemplate {
     let topics = TOPICS.iter().filter(|t| t.shown(&shell));
-    let (yours, others) = topics.partition(|t| p.allows(t.needs));
+    let (yours, others) = topics.partition(|t| opened(t, p));
     IndexTemplate {
         shell,
         yours,
@@ -211,7 +219,7 @@ pub(crate) fn topic(
         topic: &TOPICS[at],
         next: TOPICS[at + 1..]
             .iter()
-            .find(|t| t.shown(&shell) && p.allows(t.needs)),
+            .find(|t| t.shown(&shell) && opened(t, p)),
         shell,
         provider,
         roles: EVERY
@@ -434,7 +442,8 @@ impl Editor {
         }
     }
     /// Nothing, unless people here can sign in with a command line.
-    async fn load(state: &AppState, org: Uuid) -> Result<Option<Self>> {
+    async fn load(state: &AppState, p: &Principal) -> Result<Option<Self>> {
+        let org = p.org_id;
         let authorities = state.identity.iter().flat_map(|i| &i.config.authorities);
         let mut mine = authorities.filter(|a| a.org_id == org && a.name == PROVIDER);
         let Some((issuer, human)) = mine.find_map(|a| {
@@ -444,7 +453,7 @@ impl Editor {
         }) else {
             return Ok(None);
         };
-        let projects = crate::intake::projects(state, org).await?;
+        let projects = crate::intake::projects(state, p).await?;
         Ok(Some(Self::new(
             web::site(state)?,
             org,
@@ -485,7 +494,7 @@ pub async fn sender(
     headers: HeaderMap,
 ) -> Result<Response> {
     let session = web::session(&state, &headers, org).await?;
-    if !session.principal.allows(Action::Read) {
+    if !session.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     // With Windows line endings, so that saving the signed copy can't break it.
@@ -506,7 +515,7 @@ fn html(page: std::result::Result<String, askama::Error>) -> Result<Html<String>
 }
 async fn reader(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<(Shell, Principal)> {
     let session = web::session(state, headers, org).await?;
-    if !session.principal.allows(Action::Read) {
+    if !session.principal.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let shell = Shell::load(state, org, &session, "help").await?;
@@ -528,9 +537,9 @@ pub async fn topic_page(
     let (shell, p) = reader(&state, &headers, org).await?;
     let provider = Provider::of(&state, org, &p.actor).name;
     let ready = match slug.as_str() {
-        "vs-code" => (Editor::load(&state, org).await?, None),
+        "vs-code" => (Editor::load(&state, &p).await?, None),
         "azure-devops" | "github" if shell.scripts => {
-            let projects = crate::intake::projects(&state, org).await?;
+            let projects = crate::intake::projects(&state, &p).await?;
             (None, Build::new(&slug, web::site(&state)?, org, &projects))
         }
         _ => (None, None),
@@ -544,9 +553,9 @@ fn opens(page: &str, p: &Principal) -> bool {
     match page {
         "users" => p.allows(Action::ManageIdentity),
         "keys" | "policies" => crate::manage::may_see(p),
-        "audit" | "siem" | "threats" | "email" | "retention" | "signed/numbers" => {
-            p.allows(Action::Audit)
-        }
+        "audit" | "siem" | "threats" | "email" | "retention" => p.allows(Action::Audit),
+        // An auditor in a team sees the numbers for that team.
+        "signed/numbers" => p.allows_somewhere(Action::Audit),
         _ => true,
     }
 }
