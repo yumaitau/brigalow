@@ -204,7 +204,7 @@ Most emoji aren’t marked. One that’s made by joining others, such as a famil
 
 **If you’ve been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what’s left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
-**If the list says *They’ve sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
+**If the list says *They’ve sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it. **If the list says that it’s signed already,** ask whether anybody still needs the older one. Signing that now would bring it back.
 
 ## 5.10 Reject a script
 
@@ -225,7 +225,7 @@ One rejection stops the request, even if someone else has approved it.
 
 **If you’re signed out while you’re reading,** your decision isn’t saved. Sign in again, and Brigalow takes you back to the file. A reason you’d started typing is still there when you choose **Reject** again, as long as you use the same browser tab.
 
-**If someone decides before you do,** your page can be out of date. When you choose a button, it says **This was already decided**, who decided and what they said. Your choice isn’t used. If they approved something you’d have rejected, open the file and choose **Stop this file**.
+**If someone decides before you do,** a box in the corner says **There’s news about this file** within a minute or two. Nothing else changes until you choose **Show what’s new**. If you choose a button before that, it says **This was already decided**, who decided and what they said. Your choice isn’t used. If they approved something you’d have rejected, open the file and choose **Stop this file**.
 
 ## 5.11 If a signed file needs a reviewer
 

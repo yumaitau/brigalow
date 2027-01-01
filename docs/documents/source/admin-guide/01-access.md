@@ -102,6 +102,8 @@ Who can sign, and with what, is decided by two things: **policies** and **keys**
 
 ![A policy that waits for a second administrator](images/policies-waiting.png)
 
+![The Overview of somebody who can be the second person](images/overview-second-person.png)
+
 **What it costs a small team:** you need at least two people who can make policies, and two key custodians, all the time. If one is on leave, a new policy or a new certificate waits until they're back. Only these two things wait. Uploads, approvals and signing go on as before, and **disabling a key never needs a second person.** **Users** says so if there aren't enough people.
 
 **What it doesn't do:** it doesn't cover who has which role, API tokens, release windows for offline keys, or how long files are kept. Brigalow can't tell that two accounts belong to one person, and an administrator can give somebody a role. Keep the emails on, so that the others hear about it.
@@ -400,7 +402,7 @@ This is deliberate. Each signature records the policy that allowed it, so changi
 
 ## What the page says after you make a policy
 
-- **A policy for uploaded files:** whether uploads use it already. If they don't, ask whoever runs the server to put its name in the settings. If the settings want approvers for that name and the policy has none, uploads can't use it, so make another one with a new name.
+- **A policy for uploaded files:** whether uploads use it already. If they don't, ask whoever runs the server to put its name in the settings. If the settings want approvers for that name and the policy has none, uploads can't use it, so make another one with a new name. If its key is offline, files are only signed while a release window is open. Outside one they fail, and have to be uploaded again.
 - **Any other policy:** pipelines can use it straight away. If its key is offline, they can only use it while a release window is open.
 
 **In lab mode** with a real HSM, a policy for uploaded files can't use the HSM's keys. The form leaves them out and says why. Lab mode is only for tests, so whoever runs the server has to change the mode to production.
@@ -536,6 +538,8 @@ From then on:
 ::: warning
 **Don't have an old certificate revoked just because it's been replaced.** People could no longer download files it signed. Let it run out instead (SOP 8).
 :::
+
+![The Overview after the certificate was revoked](images/overview-key-revoked.png)
 
 ![The key's page after its certificate was revoked](images/key-revoked.png){.part}
 

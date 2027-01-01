@@ -39,7 +39,7 @@ Several things for one person go in one email. It lists up to 30 of each kind, a
 
 **Without email, nobody is told any of this.** That includes an administrator who locks out the others. Until it’s set up:
 
-1.  Open the **Overview** each day. It shows certificates that are ending, and files that need someone.
+1.  Open the **Overview** each day. It shows whether anything stops files from being signed, certificates that are ending, and files, policies and keys that need someone.
 2.  In the **Audit log**, choose **Sign-ins and access** each week. It shows every change to someone’s access, and who made it.
 
 If Brigalow sends its log to your SIEM, an alert there does the second one for you (guide 6).

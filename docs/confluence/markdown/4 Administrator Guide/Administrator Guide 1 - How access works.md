@@ -50,11 +50,11 @@ Their browser goes to your sign-in page and comes straight back, usually without
 
 |  |  |
 |----|----|
-| What it does | Locks a session that nobody has used for 15 minutes, and hides what’s on the screen. A box on the page warns people two minutes before, or halfway if you chose less than four minutes. Then the page says **You’re signed out**, and **Sign in** leads back to it |
-| What counts as use | Moving the mouse, typing, scrolling, or opening a page. Somebody reading a long script stays signed in. A page that refreshes itself doesn’t count |
+| What it does | Locks a session that nobody has used for 15 minutes, and hides what’s on the screen. A box on the page warns people two minutes before, or halfway if you chose less than four minutes. If they move the mouse, press a key or choose **Keep it open**, it says that the page stays open, and goes after a few seconds. It says that only once the server has agreed. Otherwise the page says **You’re signed out**, and **Sign in** leads back to it |
+| What counts as use | Moving the mouse, typing, scrolling, or opening a page. Somebody reading a long script stays signed in. A page that refreshes itself doesn’t count, and nor does one that waits for a reviewer. **Sending a folder does count,** until its last file is sent, or it would stop after 15 minutes. So that page doesn’t lock while it sends, for up to the hour. Ask people to lock their computer if they walk away |
 | After that | Your sign-in service is asked for a full sign-in, even if it still remembers the browser, for 12 hours or until somebody signs out. **Somebody who knows how can take that request out of the address,** so lock the computer as well. Entra ID can send Brigalow the time of the last sign-in, which closes that: add `auth_time` as an optional claim of the ID token in the app registration |
 | What’s lost | Anything on a form that wasn’t sent, apart from a reviewer’s reason for a rejection |
-| The longest | One hour from signing in, however much somebody uses it. What they were typing stays on the screen until they leave the page |
+| The longest | One hour from signing in, however much somebody uses it. What they were typing stays on the screen until they leave the page. A folder that’s still being sent stops then, and carries on once they’ve signed in and chosen it again |
 | Signing out | Also signs out of Entra ID. Other Microsoft sites in the same browser may sign the person out too |
 | Addresses | The audit log has the network address of each request. Behind your own proxy or VPN, it’s the address of that |
 
@@ -80,6 +80,8 @@ Their browser goes to your sign-in page and comes straight back, usually without
 
 You can choose from 1 to 60 minutes. The ISM asks for 15 at most (ism-0428), so **Users** tells administrators if it’s longer. To turn all of it off again, use `--lock-after off`.
 
+**If you upgrade from a version between 1.109 and 1.118,** the **Folders** pages lock like every other page. In those versions they didn’t lock or warn by themselves, though the server still ended the session, and using them didn’t keep it open. There’s nothing to set.
+
 **With Docker or Helm,** put this in `config.toml`, and your provider’s `end_session_endpoint` in `identity.json` as `logout_url`:
 
 ``` toml
@@ -102,11 +104,16 @@ Who can sign, and with what, is decided by two things: **policies** and **keys**
 | **A new policy** | It waits on the **Policies** page, under **Waiting for a second administrator**. Nothing can use it. Any administrator or project administrator except whoever proposed it can choose **Confirm policy**. Any of them can choose **Remove proposal** |
 | **A key** | Whoever loaded its certificate can’t activate it. Another key custodian checks the certificate and chooses **Activate key**. For a key without a certificate, it’s whoever made the key |
 | **Email** | If it’s on, everybody who can confirm a policy gets one when it waits. Every administrator gets another when it’s confirmed. **Nobody gets one about a key that waits,** so whoever loads the certificate has to ask the other custodian |
+| **Overview and menu** | Whoever can be the second person sees what waits on the **Overview**, and a number next to **Policies** or **Keys** in the menu. Whoever proposed the policy, or got the key ready, doesn’t |
 | **Audit log** | `policy.proposed`, `policy.created` with `proposed_by`, and `policy.proposal_removed` |
 
 ![A policy that waits for a second administrator](images/policies-waiting.png)
 
 *Figure 3. A policy that waits for a second administrator*
+
+![The Overview of somebody who can be the second person](images/overview-second-person.png)
+
+*Figure 4. The Overview of somebody who can be the second person*
 
 **What it costs a small team:** you need at least two people who can make policies, and two key custodians, all the time. If one is on leave, a new policy or a new certificate waits until they’re back. Only these two things wait. Uploads, approvals and signing go on as before, and **disabling a key never needs a second person.** **Users** says so if there aren’t enough people.
 
@@ -141,7 +148,7 @@ An Australian Government organisation can show its marking on everything people 
 
 ![The marking at the top and bottom of a page](images/marked.png)
 
-*Figure 4. The marking at the top and bottom of a page*
+*Figure 5. The marking at the top and bottom of a page*
 
 **Where it is:**
 
@@ -193,7 +200,7 @@ Builds that were waiting end with **needs a reviewer**, and collect the file on 
 
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again](images/asked-again.png)
 
-*Figure 5. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
+*Figure 6. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
 
 |  |  |
 |----|----|

@@ -99,6 +99,12 @@ A few habits help a harmless script get through on its own:
 
 **Waiting for** names the people who can approve it. If anyone with the Approver role can, whoever signed in last is first. **Decide by** says when the request closes. You can’t approve your own upload, even if you’re an approver.
 
+**You can leave the page open.** It asks for news every half minute at first, and then every two minutes or so. Once somebody decides, the page changes by itself. A tab you aren’t looking at catches up when you go back to it. A folder’s page does the same.
+
+- **If you’re typing, or a box is open, the page doesn’t change.** A box in the corner says **There’s news about this file**. Choose **Show what’s new** when you’re ready. What you typed on that page is gone after that.
+- **Waiting doesn’t count as using the page.** It still locks, and you’re still signed out after an hour.
+- **If it says that the page has stopped updating,** you’ve been signed out or your access has changed. Choose the button in that box.
+
 ## 3.7 If you find a mistake while it waits
 
 You can take your own request back, so nobody spends time reading the wrong version.

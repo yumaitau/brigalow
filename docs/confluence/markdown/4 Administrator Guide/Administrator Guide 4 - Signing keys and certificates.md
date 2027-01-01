@@ -9,6 +9,7 @@ Only a key custodian can move a key from one stage to the next:
 | Stage | What it means |
 |----|----|
 | **Not active yet** | The key exists in the HSM, and Brigalow knows about it. It can’t sign yet |
+| **Issuer missing** | A certificate has been loaded, but this server doesn’t know who issued it. Load it again with every other certificate you were sent. If that’s all of them, the server needs your authority’s root first |
 | **Ready to activate** | Your authority’s certificate has been loaded and matches the key |
 | **Active** | It can sign |
 | **Disabled** | It can never sign again, and people can’t download files it signed |
@@ -18,9 +19,11 @@ Only a key custodian can move a key from one stage to the next:
 
 *Figure 2. The Keys page. One certificate ends soon, and another renews itself*
 
+A certificate that has ended or was revoked before anybody activated the key shows **Certificate expired** or **Certificate revoked** instead. The key can’t be activated with it.
+
 Administrators and auditors can open **Keys** too, but can’t change anything there. From 60 days before a certificate ends, a number appears next to **Keys** in the menu. It goes once uploads use a new key.
 
-On a new site, **Set up signing** at the top of **Keys** shows what’s done and what’s next, until files can be signed:
+On a new site, **Set up signing** at the top of **Keys** shows what’s done and what’s next, until files can be signed. The **Overview** names the step that’s stopping you:
 
 ![What’s left to do on a new site](images/setup-signing.png)
 
@@ -206,13 +209,30 @@ You need the Key custodian role.
 
 A key for Azure Artifact Signing has no request to send. Choose **Get the certificate from Artifact Signing** instead of steps 4 and 5.
 
-## 4.9 Renewing a certificate
+## 4.9 When nothing can be signed
+
+A box at the top of the **Overview**, **Keys** and **Policies** says so when a key that uploads need doesn’t sign. Administrators, project administrators, key custodians and auditors see it. It’s red, and it goes once uploads use a key that works.
+
+| What it says | What it means | What to do |
+|----|----|----|
+| **The authority has revoked the signing certificate** | Brigalow has turned off the key. Nothing more is signed, and nobody can download what it signed | Ask the authority why first. If somebody could have misused the key, follow SOP 9. Then replace the key |
+| **The signing key has been turned off** | Somebody disabled it. The same things stop | Replace the key |
+| **The signing certificate has expired** | Nothing more is signed. People can still download what’s signed already | Replace the key (SOP 8) |
+| **Brigalow can’t tell whether the signing certificate was revoked** | This one is yellow. Files wait for up to a day, and are signed once there’s a list | Ask whoever runs Brigalow to look at the address in the box |
+
+If only one of the two policies is affected, the heading says that **some** files can’t be signed. On **Keys**, an expired certificate has a box of its own.
+
+People who upload see a shorter warning on **Scripts** and **Folders**. It tells them to wait before they upload, or, if files will only wait, that they can go on.
+
+After a list comes back, the yellow box can stay for up to half an hour, until Brigalow looks again or signs a file.
+
+## 4.10 Renewing a certificate
 
 Brigalow never puts a second certificate on a key that’s in use. When a certificate is due to expire, you make a new key, get a certificate for it, and move the policies across. Start **two months** before it expires, because your certificate authority and your Windows team both need time.
 
 On Azure, both keys can be connected at once, so nobody has to stop signing while you wait for the certificate. SOP 8 has the steps.
 
-## 4.10 Check whether your authority has revoked it
+## 4.11 Check whether your authority has revoked it
 
 An authority can say that a certificate isn’t good any more, for example because somebody reported that its key was misused. It puts the certificate on a list that it publishes. **Brigalow only looks at that list if you say where it is.**
 
@@ -233,7 +253,7 @@ From then on:
 | What the list says | What happens |
 |----|----|
 | The certificate isn’t on it | Files are signed as usual |
-| It’s been revoked | It can’t be activated. **If a key was using it, Brigalow turns the key off,** as a key custodian would in an emergency. Nothing more is signed with it, and nobody can download what it signed. The key’s page says why. Administrators and key custodians get an email, if email is on |
+| It’s been revoked | It can’t be activated. **If a key was using it, Brigalow turns the key off,** as a key custodian would in an emergency. Nothing more is signed with it, and nobody can download what it signed. The **Overview**, **Keys**, **Policies** and the key’s page say why. Administrators and key custodians get an email, if email is on |
 | There’s no current list, or it’s from another authority | Files that are ready wait for up to a day, and are signed once there’s a list. Nobody has to approve them again. Files that a pipeline signs by their hash fail, and can be sent again |
 
 **It takes a while to notice.** Brigalow fetches the list about once an hour, and your authority may only publish a new one each day or each week. If Brigalow can’t get a new list, it goes on with the one it has until that runs out. So if you know that a key was misused, don’t wait for the list: follow SOP 9.
@@ -242,14 +262,18 @@ From then on:
 
 > **Warning:** **Don’t have an old certificate revoked just because it’s been replaced.** People could no longer download files it signed. Let it run out instead (SOP 8).
 
+![The Overview after the certificate was revoked](images/overview-key-revoked.png)
+
+*Figure 8. The Overview after the certificate was revoked*
+
 ![The key’s page after its certificate was revoked](images/key-revoked.png)
 
-*Figure 8. The key’s page after its certificate was revoked*
+*Figure 9. The key’s page after its certificate was revoked*
 
 **It doesn’t call back copies that people already have.** Windows can refuse those files, if your computers check for revoked certificates. It usually still accepts a file with a timestamp from before the date that the authority gives. Ask your Windows team.
 
 Certificates from Azure Artifact Signing aren’t checked. Microsoft looks after those, and they change each day.
 
-## 4.11 If a key might be compromised
+## 4.12 If a key might be compromised
 
 The key can’t be copied out of the HSM, but someone who took over the server could ask it to sign things. Follow SOP 9 straight away. In short: disable the key, find out what it signed, then decide whether to stop trusting the certificate.

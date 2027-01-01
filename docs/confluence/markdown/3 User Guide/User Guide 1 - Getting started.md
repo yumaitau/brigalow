@@ -44,7 +44,7 @@ Your role is shown beside your name, at the top right. You can have more than on
 
 *Figure 2. What you see if nobody has given you a role. It names the account you used*
 
-You stay signed in for up to an hour. If you leave the page for 15 minutes, it locks, and you sign in again. Two minutes before, a box in the corner says so. Choose **Keep it open**, press a key or move the mouse, and it stays. Your organisation may have chosen another time.
+You stay signed in for up to an hour. If you leave the page for 15 minutes, it locks, and you sign in again. Two minutes before, a box in the corner says so. Choose **Keep it open**, press a key or move the mouse, and it stays. The box then says **This page will stay open** for a few seconds, and goes. Nothing else on the page closes, and what you were typing stays. Your organisation may have chosen another time.
 
 ![The warning in the corner, two minutes before a page locks](images/lock-warning.png)
 

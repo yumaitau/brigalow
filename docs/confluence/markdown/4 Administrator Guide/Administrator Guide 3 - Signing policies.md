@@ -56,7 +56,7 @@ Your Azure operator changes this with SOP 22. **Agree it with your security team
 3.  Choose the key. A key made for uploaded files gives you a policy for uploaded files.
 4.  Choose the rest, using the table below.
 5.  Check everything, because you can’t change it later. Then choose **Create policy**.
-6.  For uploaded files, ask whoever runs the server to switch to the new policy. SOP 7 in the *Standard Operating Procedures* has the steps. Nothing changes until they do.
+6.  The page says whether uploads use it already, as on a new site. If they don’t yet, ask whoever runs the server to switch to the new policy. SOP 7 in the *Standard Operating Procedures* has the steps. Nothing changes until they do.
 
 | Setting | Our advice |
 |----|----|
@@ -82,3 +82,10 @@ A signature covers a fingerprint of the file, and the hash is how that fingerpri
 ## 3.4 Policies can’t be edited
 
 This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name and switch to it.
+
+## 3.5 What the page says after you make a policy
+
+- **A policy for uploaded files:** whether uploads use it already. If they don’t, ask whoever runs the server to put its name in the settings. If the settings want approvers for that name and the policy has none, uploads can’t use it, so make another one with a new name. If its key is offline, files are only signed while a release window is open. Outside one they fail, and have to be uploaded again.
+- **Any other policy:** pipelines can use it straight away. If its key is offline, they can only use it while a release window is open.
+
+**In lab mode** with a real HSM, a policy for uploaded files can’t use the HSM’s keys. The form leaves them out and says why. Lab mode is only for tests, so whoever runs the server has to change the mode to production.

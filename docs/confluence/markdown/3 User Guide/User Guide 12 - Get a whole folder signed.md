@@ -42,6 +42,16 @@ If yours is bigger, send the folders inside it one at a time, or use a script (s
 
 If it stops, open the folder in Brigalow and choose the same folder again. It carries on from there.
 
+**A big folder can take longer than you can stay signed in.** That’s an hour, however much you use the page. When it ends, the page says how many files were sent. Nothing you sent is lost:
+
+1.  Choose **Sign in and carry on**. After you’ve signed in, you’re on the folder’s page.
+2.  Under **Send this folder again**, choose the same folder.
+3.  Choose **Send what’s new**. It carries on where it stopped.
+
+To get the most out of an hour, sign out and in again just before you start. For hundreds of files, `Send-ForSigning.ps1` can sign in again by itself (see *Without a browser*).
+
+While files are being sent, the page doesn’t lock. Lock your computer if you walk away.
+
 ## 12.4 Read the result
 
 Once everything is sent, you can close the page. If your organisation has turned on email, you get one message at the end.
@@ -107,7 +117,7 @@ Before version 1.102, the checks only noted **that** a script starts something w
 
 ## 12.6 Use the signed copies
 
-1.  On the folder’s page, download the signed copies. They come as a `.zip` file with the same folders inside. A big folder has several. **If some files aren’t signed, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. Files that somebody else had signed already aren’t counted. Don’t give that one to anybody as the finished module: with `AllSigned` on, Windows won’t load it.
+1.  On the folder’s page, download the signed copies. They come as a `.zip` file with the same folders inside. **If it doesn’t have everything, the name says so,** such as `Contoso.Tools - only 3 of 5 signed.zip`. It has whatever is signed when you choose the button, even if the page is older than that. A folder with more than 250 signed files, or over 100 MB of them, has several `.zip` files. Each name says which ones are in it, such as `Contoso.Tools - only 250 of 600 signed (251 to 500).zip`, and you need them all. Files that somebody else had signed already aren’t counted. Don’t give one with **only** in its name to anybody as the finished module: with `AllSigned` on, Windows won’t load it.
 
 2.  In File Explorer, right-click the `.zip` file and choose **Properties**. If there’s an **Unblock** box, tick it, then choose **OK**.
 
