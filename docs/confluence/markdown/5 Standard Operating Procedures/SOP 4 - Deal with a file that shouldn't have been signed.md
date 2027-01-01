@@ -9,6 +9,8 @@
 
 A signed file keeps working wherever it is, even if you block whoever uploaded it. So stop it in Brigalow first, then on the computers.
 
+**If your teams each see only their own files, an administrator has to do this.** An approver in a team can’t stop another team’s copy of a harmful file. Brigalow tells them **You can’t stop this one**, and nothing is stopped, not even their own copy. When an administrator stops any one of them, every copy is stopped, in every team.
+
 1.  Open the file’s page. **If all you have is a copy from a computer,** run this in PowerShell, then open **Scripts**, choose **Signed files** and search for the result:
 
     ``` powershell
@@ -17,7 +19,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     It finds the original or the signed copy, unless someone has changed the file since. **Finding nothing doesn’t prove that Brigalow didn’t sign it.** Search for its name as well.
 
-    At the bottom of the file’s page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, its owner, whoever uploaded it and everybody who downloaded it get an email that says not to run it, with your reason. You can’t undo this, and Brigalow won’t sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file’s name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
+    At the bottom of the file’s page, choose **Stop this file** and say why. Nobody can download it after that. Administrators, its owner, whoever uploaded it and everybody who downloaded it get an email that says not to run it. It has your name and your reason, except for people who can’t open the file any more, because they’ve changed teams or lost their role. You can’t undo this, and Brigalow won’t sign the same file again. **If you stop the wrong one,** tell its author. They change something in it, such as a comment, upload it again and replace the old copies. Write to the people who got the email, because nothing takes it back. Note the file’s name, who uploaded it, who approved it and when. For a program or installer, note what **The uploader says** too.
 
     ![A signed script’s page](images/signed.png)
 
