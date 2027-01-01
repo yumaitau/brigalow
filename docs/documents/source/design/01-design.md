@@ -171,7 +171,7 @@ This is off unless you set `macros = true` for a project. Then the portal also a
 | **Refuse** | Older formats, files with a password, Excel 4.0 macro sheets, documents already signed as a whole, and files with no macros. The page says what to do about each |
 | **Scan** | ClamAV scans the file in a new container. It isn't opened or run there, because the sandbox is Linux and has no Office |
 | **Look for risks** | Almost 30 rules look at the code and the file: macros that run by themselves, start programs, use the internet or hide text, hidden modules, and links to other files |
-| **Say what it can do** | Fixed rules list what the code can do in plain words, what they can't tell, and what they saw no sign of. It's for the reviewer to read, and decides nothing |
+| **Say what it can do** | Fixed rules list what the code can do in plain words, what they can't tell, and what they didn't recognise. It's for the reviewer to read, and decides nothing |
 | **Review** | A person decides unless the checks block the file, even if nothing was found. They see all the code, with the line numbers Office's editor shows, and the plain English text Brigalow finds in forms. Pictures and other data in a form are signed but not shown |
 
 A reviewer who downloads the code gets a text file, never the Office file, so nothing they open can run.
@@ -358,7 +358,7 @@ Some names say *script* because scripts came first. Those tables hold every kind
 | Request | Does |
 |---|---|
 | `POST /v1/orgs/{org}/projects/{project}/scripts` | Uploads a file. For a program or installer, `origin` says where it came from, and is required |
-| `GET /v1/orgs/{org}/scripts/{id}` | Gets its status. `waiting_for` says which service an approved file is waiting for, and is empty otherwise. For an Office file, `macros` says what its code can do, in the same lines as its page: `may_be_incomplete`, `can`, `cannot_tell`, `looked_for_and_not_found` and `cannot_see`. It's empty for other files, until the checks finish, and once the file is deleted. It isn't a verdict, so don't let a build decide by it |
+| `GET /v1/orgs/{org}/scripts/{id}` | Gets its status. `waiting_for` says which service an approved file is waiting for, and is empty otherwise. For an Office file, `macros` says what its code can do, in the same lines as its page: `may_be_incomplete`, `can`, `cannot_tell`, `not_recognised`, `not_recognised_means` and `cannot_see`. Something under `not_recognised` can still be in the code. It's empty for other files, until the checks finish, and once the file is deleted. It isn't a verdict, so don't let a build decide by it |
 | `GET /v1/orgs/{org}/scripts/{id}/signed` | Downloads the signed copy |
 | `POST /v1/orgs/{org}/projects/{project}/policies` | Creates a policy, and answers 201. If the site asks for a second person, it answers 202: the policy waits, and can't be used or found until somebody confirms it on the **Policies** page |
 | `POST /v1/orgs/{org}/projects/{project}/keys` | Registers a key |
@@ -545,7 +545,7 @@ The likelihoods are our judgement. Replace them with your own.
 | F10 SIEM | AT-SIEM-01, and the Azure results in `docs/proof/operations` and `docs/proof/windows-lab` |
 | F11 Email | AT-MAIL-01, against a stand-in for Microsoft Graph |
 | F12 Threat lists | AT-INTEL-01, against a stand-in TAXII server |
-| F13 Office macros | AT-MAC-01 to AT-MAC-06, and the Office results in `docs/proof/office-macros` |
+| F13 Office macros | AT-MAC-01 to AT-MAC-07, and the Office results in `docs/proof/office-macros` |
 | F14 Programs and installers | AT-PRG-01 to AT-PRG-04, and the Windows results in `docs/proof/windows-lab` |
 | N1 Keys can't be copied | AT-KEY-03, with a software HSM. On Azure, Brigalow refuses to start with a key that can be exported |
 | N2 Data stays in Australia | The templates refuse other regions. There's no automated test |

@@ -46,19 +46,30 @@ The same file and signature always give the same bytes. A [fuzz target](../../fu
 
 ## What the code can do, in plain words
 
-Added after version 1.120. The person who approves a workbook is often the one who owns it, and may not read VBA. So the page starts with a short list: what the code can do, what the rules can't tell, what they looked for and saw no sign of, and what they can't see.
+Added after version 1.120. The person who approves a workbook is often the one who owns it, and may not read VBA. So the page starts with a short list: what the code can do, what the rules can't tell, what they didn't recognise, and what they can't see.
 
 - **Fixed rules make it, and never a language model.** They're in `crates/brigalow-core/src/macros/summary.rs`, and read the code with the same reader as the findings.
 - **It describes and doesn't judge.** There's no score, no colour and no "safe". A test fails if the page has words like that.
-- **It decides nothing.** What's blocked, what needs a person and what the findings say are the same as before. It isn't kept in the record either. Brigalow works it out from the code each time, so it goes when the file is deleted.
-- **It needs more proof than a finding.** A finding points at a word wherever it is. "It can" needs the word to be used as a call, so a comment or a message doesn't count. Anything a finding points at that this can't confirm is under "The rules can't tell", and never under "saw no sign of". A test checks that for every rule.
-- **"Saw no sign of" comes from the table of rules,** so the page can't claim to look for something that no rule looks for.
+- **It decides nothing.** What's blocked and what needs a person never depend on it. It isn't kept in the record either. The server works it out when somebody first opens the file's page, and keeps the lines of up to 200 files in memory, for the page and the API. Only two Office files are read at once, and others wait their turn. A deleted file has no list.
+- **It needs more proof than a finding.** A finding points at a word wherever it is. "It can" needs the word to be used as a call, so a comment or a message doesn't count. Anything a finding points at that this can't confirm is under "The rules can't tell", and never under "Not recognised". A test checks that for every rule.
+- **"Not recognised, but still possible" is there so that people look for those things themselves.** It comes from the table of rules, so the page can't claim to look for something that no rule looks for. If the code hides something, or uses an object that no rule knows, the page leaves the list out and says why. It would only be true of the part that can be read.
 - **If the code hides what it does, that's said first.** Examples are a program's name that's worked out as it runs, code that's kept as text, and a call into Windows or another library.
 - **If the file has its own macro with the name of one of VBA's commands,** such as `Kill`, the list says that it can't tell which one is used.
 
 The API's answer about a file has the same lines in `macros`. Emails and webhooks don't.
 
-Brigalow looks at signed files again when its rules for Office files change. Adding this touched the same source file, so the first start after the upgrade does that once.
+### What the findings learnt
+
+Comparing the two showed code that the findings missed, so version 1.121 changes them too:
+
+- A value that starts with a dot, as it can inside `With`: `Shell .Path`.
+- Code after a name in square brackets with an apostrophe in it, such as `['Data Sheet'!A1]`. The apostrophe was taken for the start of a comment.
+- Programs made with `New`, such as `New Outlook.Application`, and not only with `CreateObject`.
+- Other ways to start a program, open a web address, change a setting or have a macro run by itself: `DDEInitiate`, `ActivateMicrosoftApp`, a formula that asks another program, `Navigate`, `PrivateProfileString`, `OnTime`, `OnCalculate`, and a browser's own events on a sheet or form.
+
+They only find more, and every Office file still needs a person. The first two can also block a file, because that code now goes through the same rules as any other. The others only explain. We compared the findings for about 12,800 samples in Microsoft's own documentation before and after: 38 say more, none says less, and none changed between blocked and not blocked.
+
+**Files that were signed already:** the version of the rules is a fingerprint of their source, so it changes by itself. After the upgrade, Brigalow reads every signed Office file and program that it still keeps once more. A person has approved each macro, so a new finding that only explains asks nobody again. If the new reading shows something that Brigalow never signs, the file is stopped like any other: nobody can download it, and its page says why. Copies that people have still run.
 
 ## What we proved in Office
 

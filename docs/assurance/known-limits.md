@@ -42,8 +42,8 @@ What Brigalow 1.121 doesn't do, and what that means for you. None of these has a
 
 ## Reading macros
 
-- **The list of what a macro can do is a help, and not a check.** Fixed rules read the code and never run it. They can't see code that's put together while it runs, what a library, add-in or other program does, code in other files, anything that depends on what's in the cells, or what happens when somebody presses a button. "Saw no sign of" means the rules didn't recognise it. Somebody has to read all of the code ([decision 0006](../decisions/0006-office-macros.md#what-the-code-can-do-in-plain-words)).
-- The rules know Office's usual commands and the Windows parts that macros use most. Anything else is listed as something they don't know.
+- **The list of what a macro can do is a help, and not a check.** Fixed rules read the code and never run it. They can't see code that's put together while it runs, what a library, add-in or other program does, code in other files, anything that depends on what's in the cells, or what happens when somebody presses a button. "Not recognised, but still possible" means what it says: the rules know the usual ways, and there are others. Somebody has to read all of the code ([decision 0006](../decisions/0006-office-macros.md#what-the-code-can-do-in-plain-words)).
+- The rules know Office's usual commands and the Windows parts that macros use most. An object that they don't know is listed as that, and then there's no list of what they didn't recognise. But a less common command of Word, Excel or PowerPoint can go unnoticed.
 - Files with old Excel 4.0 macro sheets are refused, so there's no list for them.
 
 ## Handling information

@@ -1014,7 +1014,7 @@ This list is near the top of the file's page. Fixed rules read the code to make 
 | **This list may be incomplete** | Only there if the code hides some of what it does, such as picking a program by a name that it works out as it runs. Look at these lines first, and ask the uploader about them |
 | **It can** | The code has something that does this. It doesn't mean that it will, or that it does it every time |
 | **The rules can't tell** | There's a sign of something, such as a web address in a message, or a call that could be one of several things. Look at the line to find out |
-| **Looked for, and saw no sign of** | The rules know how this is usually done, and didn't see it. The code could still do it another way |
+| **Not recognised, but still possible** | Things to look for yourself. The rules know the usual ways to do them, and didn't recognise any here. The code could still do them another way. If the code hides something, or uses something that the rules don't know, there's no list, and the page says why |
 | **What this can't see** | The same for every file. It's what no rule can work out from the code alone |
 
 Words in comments and messages don't count as doing something. If a comment or message mentions something that the rules look for, it can be under **The rules can't tell**.
@@ -1025,7 +1025,9 @@ Use the list to compare the file with what it's for:
 
 1. Is there anything under **It can** that this workbook has no reason to do? A budget that sends email may be fine. A budget that starts other programs needs a good answer.
 2. Is anything missing that you know it does? Then the rules didn't recognise it, and they may have missed more.
-3. Does it say **This list may be incomplete**? Ask the uploader to explain each line.
+3. Does it say **This list may be incomplete**, or that the code uses something that the rules don't know? Ask the uploader to explain each line.
+
+**Not recognised, but still possible** isn't a list of things that the file doesn't do. Don't use it to rule anything out.
 
 **Don't approve a file from the list alone.** It doesn't know which files get deleted, who gets an email or what's in your cells. If you can't read the code, ask somebody who can to read all of it before you decide.
 
