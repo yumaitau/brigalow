@@ -11,7 +11,7 @@ How Brigalow relates to the controls in the Australian Government's [Information
 | **Agency's task** | Brigalow does nothing for this one |
 | **Not applicable** | The control is about something Brigalow doesn't have |
 
-Evidence was checked against the source on 1 January 2027, for version 1.108. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+Evidence was checked against the source on 1 January 2027, for version 1.109. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
 
 ## Application control
 
@@ -55,7 +55,7 @@ Brigalow has no passwords of its own. People sign in through your identity provi
 | ism-1546: users are authenticated first | Supports | Every page and every API call needs a session, a token or a build's own identity, apart from signing in, health checks and the site's own pictures and styles | | AT-ID-01, AT-TEN-01 |
 | ism-0974, 1173, 1401, 1504 and 1505: multi-factor authentication | Agency's task | Accepts your provider's answer. It doesn't check how somebody signed in | Require it in your provider, for everyone who uses Brigalow | [Azure guide](../documents/source/azure/01-guide.md), section "Protect sign-in" |
 | ism-1682, 1872 and 2011: phishing-resistant | Agency's task | The same | The same | |
-| ism-1683: multi-factor authentication events are logged | Agency's task | Logs who signed in, but can't tell whether they used multi-factor authentication | Collect your provider's log | |
+| ism-1683: multi-factor authentication events are logged | Agency's task | Logs who signed in and sign-ins that weren't finished, but can't tell whether they used multi-factor authentication | Collect your provider's log | |
 | ism-1403: lockout after five failures | Not applicable | It has no passwords to guess | Set it in your provider | |
 | ism-1559: password strength | Not applicable | The same | The same | |
 | ism-2044: no default credentials | Supports | There are none. The installation makes every secret it needs | Look after the private folder | [Azure guide](../documents/source/azure/01-guide.md), section "Where the passwords are" |
@@ -63,10 +63,10 @@ Brigalow has no passwords of its own. People sign in through your identity provi
 | ism-2049: signing in again when privileges change | Partly supports | A change made in Brigalow ends that person's sessions at once. **After a change to a group, they aren't asked again straight away:** it counts within 5 minutes for approving and giving access on the website, and within an hour for the rest | Block people who leave in Brigalow, and not only in the group | AT-USR-01, AT-ID-08 |
 | ism-0430: access ends the same day | Partly supports | Blocking somebody ends their sessions and API tokens at once. A build that's trusted without a token stays open until you cut it off (SOP 27). There's no automatic link to your staff system | Follow SOP 3, which says how long each way in stays open | AT-USR-01 |
 | ism-1404 and 1648: access ends after 45 days without use | Partly supports | Lists how long ago each person signed in. It doesn't turn anyone off | Use that list in your access review (SOP 5) | AT-USR-01 |
-| ism-0428: session lock after 15 minutes, 12 hours at most | Partly supports | A session lasts one hour at most. **It doesn't lock after 15 minutes without activity** | Lock the computer's screen after 15 minutes | AT-WEB-01 |
+| ism-0428: session lock after 15 minutes, 12 hours at most, then signing in with everything again | Supports | Locks after 15 minutes without use, hides the page, and ends after an hour whatever happens. Then it asks your provider for a full sign-in. **A site from before version 1.109 doesn't lock until you turn it on** | Turn it on with `--lock-after 15`. Your provider decides what a full sign-in is | AT-ID-09 |
 | ism-2063: cookie flags | Supports | `HttpOnly`, `Secure` and `SameSite=Strict` | | AT-WEB-01 |
 | ism-2065 and 2066: session identifiers, kept on the server | Supports | 256 random bits. The server keeps only a hash, and can end any session | | AT-WEB-01, AT-USR-01 |
-| ism-2067: single logout | Partly supports | **Signing out ends the session in Brigalow only.** Your provider's own session goes on | Tell people to sign out of their account on a shared computer | |
+| ism-2067: single logout | Partly supports | Signing out of Brigalow signs you out of your provider too, once it's set up. **Signing out somewhere else doesn't end the session in Brigalow,** which then lasts an hour at most | Set `logout_url` if you don't use the Azure tool | AT-ID-09 |
 | ism-0408: logon banner | Agency's task | Has no banner of its own | Use your provider's sign-in page, such as company branding in Entra ID | |
 | ism-1611, 1612, 1614 and 1615: break glass accounts | Agency's task | Nothing special: such an account is an administrator like any other | Keep one in your provider, and test it | [Azure guide](../documents/source/azure/01-guide.md), section "Protect sign-in" |
 | ism-1613: their use is logged | Supports | Their sign-ins, decisions, downloads and changes are logged. Pages they open aren't | Set an alert for the account's name in your SIEM | AT-AUD-01 |
@@ -75,8 +75,8 @@ Brigalow has no passwords of its own. People sign in through your identity provi
 
 | Control | Brigalow | What it does | What you do | Evidence |
 | --- | --- | --- | --- | --- |
-| ism-2051: enough events to detect an attack | Partly supports | Logs uploads, results, decisions, signatures, downloads, exports, and changes to people, keys, policies, tokens and settings. **Opening a page and most refused actions aren't logged** | Decide which events you want alerts for | [Audit events](audit-events.md) |
-| ism-0585: what each event holds | Partly supports | Time, person, file and what happened. **It doesn't hold the network address or the computer** | Use your provider's sign-in log or your firewall's log for addresses | [Audit events](audit-events.md) |
+| ism-2051: enough events to detect an attack | Partly supports | Logs uploads, results, decisions, signatures, downloads, exports, and changes to people, keys, policies, tokens and settings. Refused actions are logged once an hour for each person and kind of page, and failed sign-ins once an hour for each address, with a limit of 50 an hour for each. **Opening a page isn't logged** | Decide which events you want alerts for | [Audit events](audit-events.md) |
+| ism-0585: what each event holds | Partly supports | Time, person, file, what happened and the network address. **It doesn't know which computer it was,** and a site from before version 1.109 has no addresses until you turn them on | Match addresses with your own network's log | [Audit events](audit-events.md) |
 | ism-1910 and 2015: API calls are logged | Partly supports | Calls that change something are logged. Calls that only read aren't | | AT-AUD-01 |
 | ism-1911: errors and crashes are logged centrally | Partly supports | On Azure they go to your Log Analytics workspace. They aren't part of the audit feed | Keep that log too | |
 | ism-1405: a central log | Supports | Sends each entry to Sentinel, Splunk, or anything that takes syslog over TLS or HTTPS | Connect it, and look at it | AT-SIEM-01 |

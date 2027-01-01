@@ -116,6 +116,7 @@ Verification uses independent tools where possible (OpenSSL and `osslsigncode`),
 
 ## Web
 
+- **AT-ID-09 Sessions, addresses and refusals.** A session that nobody has used for 15 minutes is refused, and a page that refreshes itself doesn't count as use. Signing in after that asks the identity provider for everything again. Signing out goes on to the provider. A refused action is in the audit log once an hour for each kind of page, with the address that our own front door wrote and not the one the browser sent. So is a sign-in that couldn't be finished. Run: as AT-ID-08.
 - **AT-WEB-01 Browser safety.** Every state-changing form rejects requests without a valid CSRF token. Responses carry a CSP with no `unsafe-inline` script, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and cookies flagged `Secure; HttpOnly; SameSite=Strict`. They also tell browsers to use HTTPS for a year, and keep other sites from holding on to a window or loading Brigalow's files. Template output escapes `<script>` in project names.
 
 ## Phase 0 automation

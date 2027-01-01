@@ -88,7 +88,7 @@ Create the app registration. The address must match exactly.
 
 ```bash
 APP=$(az ad app create --display-name Brigalow --sign-in-audience AzureADMyOrg \
-  --public-client-redirect-uris "$B/auth/$ORG/entra/callback" --query appId -o tsv)
+  --public-client-redirect-uris "$B/auth/$ORG/entra/callback" "$B/orgs/$ORG/signed-out" --query appId -o tsv)
 az ad app update --id "$APP" --set groupMembershipClaims=SecurityGroup
 az ad sp create --id "$APP" --query id -o tsv
 ```

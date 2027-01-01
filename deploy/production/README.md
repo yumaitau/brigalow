@@ -65,6 +65,7 @@ file = "/run/brigalow/code-signing-root.der"
     "human": {
       "client_id": "brigalow",
       "authorization_url": "https://idp.internal.example/authorize",
+      "logout_url": "https://idp.internal.example/logout",
       "token_url": "https://idp.internal.example/token",
       "group_roles": {
         "signing-admins": "org_admin",

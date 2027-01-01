@@ -44,6 +44,48 @@ Their browser goes to your sign-in page and comes straight back, usually without
 - The API's own routes for keys, policies and API tokens don't ask again, because the installation uses them before anyone can sign in to the website. They still need the right role. None of them gets an uploaded file past a reviewer. **Signing a fingerprint is different:** an administrator or project administrator can make a policy for it that needs no approval, and Brigalow never sees that file. Don't activate a key for fingerprints unless you need one.
 - What someone sent waits for up to 15 minutes while they sign in. If they start again in another tab, only the latest one is kept.
 
+## When nobody is using a page
+
+| | |
+|---|---|
+| What it does | Locks a session that nobody has used for 15 minutes, and hides what's on the screen. The page says **You're signed out**, and **Sign in** leads back to it |
+| What counts as use | Moving the mouse, typing, scrolling, or opening a page. Somebody reading a long script stays signed in. A page that refreshes itself doesn't count |
+| After that | Your sign-in service is asked for a full sign-in, even if it still remembers the browser |
+| What isn't lost | A reason that a reviewer was typing, if it was for a rejection. Anything else on a form that wasn't sent is gone |
+| The longest | One hour from signing in, however much somebody uses it |
+| Signing out | Also signs out of Entra ID. Other Microsoft sites in the same browser may sign the person out too |
+| Addresses | The audit log has the network address of each request. Behind your own proxy or VPN, it's the address of that |
+
+![Signing out goes on to your organisation's sign-in](images/signing-out.png){.part}
+
+**A new site starts with this.** A site from before version 1.109 has none of it until you turn it on, and **Users** says so under **Check who has these roles**:
+
+1. Tell people that signing out of Brigalow will sign them out of Microsoft in that browser.
+2. Let Entra ID send people back to Brigalow afterwards. Without this, they end on Microsoft's own page:
+
+   ```bash
+   az ad app update --id "$APP" --public-client-redirect-uris "$B/auth/$ORG/entra/callback" "$B/orgs/$ORG/signed-out"
+   ```
+
+   `$APP` is the client ID in `entra.json`.
+3. Add `--lock-after 15` to `$W/app-command`, then run `source "$W/app-command"`.
+4. Sign in, leave the page alone for 15 minutes, and check that it locks. Then open **Audit log**, open your own newest entry, and check that `network_address` is yours.
+
+You can choose from 1 to 60 minutes. The ISM asks for 15 at most (ism-0428), so **Users** tells administrators if it's longer. To turn all of it off again, take `lock_after` out of `state.json` in the private folder, and run the app command.
+
+**With Docker or Helm,** put this in `config.toml`, and your provider's `end_session_endpoint` in `identity.json` as `logout_url`:
+
+```toml
+[session]
+lock_after_minutes = 15
+
+[client_address]
+header = "x-forwarded-for"
+proxies = 1
+```
+
+`proxies` is how many of your own servers pass the request on. Brigalow believes only what those wrote. **If nothing of yours is in front of Brigalow, leave `[client_address]` out,** because then anyone could write that header.
+
 ## When a file needs two approvals
 
 A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can't ask your sign-in about someone who isn't there. So when the last approval comes, it checks what it knows about everyone who approved earlier.
@@ -362,7 +404,7 @@ The key can't be copied out of the HSM, but someone who took over the server cou
 
 ![The audit log and its copies](diagrams/audit-chain.png)
 
-These actions add an entry: sign-ins, uploads, results, decisions, downloads, stopped files, exports, build pipelines that were refused, and changes to access, keys, policies, projects, API tokens, how long files are kept and the server's rules. Someone who signs in but is blocked, or has no role yet, gets one too. **Opening a page, a sign-in that failed for another reason, and most refused actions don't.** Your sign-in service has its own log of sign-ins. Entries don't say which network address somebody used. For a program or installer, the upload's entry includes what the uploader said about where it came from. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
+These actions add an entry: sign-ins, uploads, results, decisions, downloads, stopped files, exports, build pipelines that were refused, and changes to access, keys, policies, projects, API tokens, how long files are kept and the server's rules. Someone who signs in but is blocked, or has no role yet, gets one too. So does an action that was refused, and a sign-in that couldn't be finished, once an hour for each person or address. **Opening a page doesn't.** Your sign-in service has its own log of sign-ins. Entries have the network address somebody used, if your site is set up for it (*When nobody is using a page*, in guide 1). For a program or installer, the upload's entry includes what the uploader said about where it came from. Entries can't be edited or deleted through Brigalow, and its database login isn't allowed to either.
 
 ![The Audit log page](images/audit-log.png)
 

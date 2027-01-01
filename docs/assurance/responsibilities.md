@@ -8,7 +8,7 @@ A model to agree with whoever supplies Brigalow to you (ism-1569). It assumes th
 | **Building it** | Publish the source, and give you the version's code to compare | Compare it, build the images, scan them, and keep a build log | Run the registry |
 | **Servers and network** | Templates that keep the database, vault and sandbox off the internet | Choose who can reach the site, and add a firewall if you need one | The platform and its buildings |
 | **Signing key** | Never ask for it, and never make a way to export it | Decide who the key custodians are, and get the certificate | The HSM |
-| **Sign-in** | Accept only genuine answers from your provider | Multi-factor authentication, managed computers, and who's in which group | Entra ID |
+| **Sign-in** | Accept only genuine answers from your provider, and lock a session nobody uses | Multi-factor authentication, managed computers, and who's in which group | Entra ID |
 | **People who leave** | End their sessions and API tokens when you block somebody | Block them the same day (SOP 3, and SOP 26 for an administrator). Cut off any build that was theirs (SOP 27) | |
 | **What gets signed** | Checks that find risky commands, and no way to skip a required approval on an upload | Choose reviewers who can read the code, and check a sample of their approvals | |
 | **What can run** | | App Control, `AllSigned`, Office policies, and Trusted Publishers | Windows checks the signatures |

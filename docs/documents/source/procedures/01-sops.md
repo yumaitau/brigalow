@@ -92,7 +92,7 @@ You can't change your own access. Ask another administrator.
 
 | Way in | If you block them in Brigalow | If you only take them out of the group in Entra ID |
 |---|---|---|
-| A browser they're signed in with | Closed at once | One hour. Approving, and giving anyone access on the **Users** page, stop after 5 minutes, or as soon as Microsoft notices if that takes longer. **An administrator can go on making policies and API tokens with commands for the whole hour** |
+| A browser they're signed in with | Closed at once | 15 minutes without use, if your site locks sessions. Otherwise one hour. Approving, and giving anyone access on the **Users** page, stop after 5 minutes, or as soon as Microsoft notices if that takes longer. **An administrator can go on making policies and API tokens with commands for the whole hour** |
 | An approval they've given on a file that needs two | Stops counting at once | 12 hours after they last signed in |
 | An API token they made as an administrator | Closed at once | **30 days from when it was made,** unless they sign in again. Brigalow only hears about a group when somebody signs in |
 | A build that needs no token | Stays open. It belongs to the repository, not to a person | Stays open. SOP 27 cuts it off |

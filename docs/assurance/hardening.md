@@ -12,7 +12,8 @@ Each line says where the steps are. SOP numbers are in the [Standard Operating P
 | Only managed computers can open it | The same | The same |
 | At least two administrators and two approvers | Nobody can change their own access, or approve what they sent | **Users** |
 | Different people as administrator and key custodian | One person could otherwise make a key, a policy and an approver | **Users** says so if somebody is both |
-| Screens lock after 15 minutes | Brigalow's own session lasts an hour, and doesn't lock sooner | Group Policy or Intune |
+| Sessions lock after 15 minutes: `--lock-after 15` | An unlocked browser is somebody else's chance. A new site starts this way. One from before version 1.109 doesn't | *Administrator Guide*, guide 1 |
+| Screens lock after 15 minutes too | A lock in Brigalow doesn't cover the rest of the computer | Group Policy or Intune |
 | People who leave are blocked in Brigalow the same day | Taking them out of a group isn't enough | SOP 3, and SOP 26 for an administrator |
 
 ## 2. What gets signed

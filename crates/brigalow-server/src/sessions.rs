@@ -66,6 +66,15 @@ impl ClientAddress {
         Some(address.to_canonical())
     }
 }
+/// What to tell an administrator when sessions stay open for longer than the ISM asks for.
+pub(crate) fn too_long(lock: Option<i64>) -> Option<String> {
+    let now = match lock {
+        Some(seconds) if seconds <= LONGEST => return None,
+        Some(seconds) => format!("Sessions lock after {} minutes without use", seconds / 60),
+        None => "Sessions don\u{2019}t lock when nobody uses them. They end after an hour".into(),
+    };
+    Some(format!("{now}. The ISM asks for 15 minutes at most. Whoever runs the server can change it. The Administrator Guide, guide 1, says how."))
+}
 /// A page that refreshes itself says so. Anything else is somebody doing something.
 pub(crate) fn in_use(headers: &HeaderMap) -> bool {
     !headers.contains_key("hx-request")
@@ -203,6 +212,14 @@ mod tests {
         assert!(
             kind_of_page("/static/app.css").is_none() && kind_of_page("/orgs/x/users").is_none()
         );
+    }
+    #[test]
+    fn administrators_are_told_when_sessions_stay_open_too_long() {
+        assert_eq!((too_long(Some(60)), too_long(Some(LONGEST))), (None, None));
+        assert!(too_long(Some(1800))
+            .unwrap()
+            .starts_with("Sessions lock after 30 minutes"));
+        assert!(too_long(None).unwrap().starts_with("Sessions don"));
     }
     #[test]
     fn a_lock_is_from_one_minute_to_an_hour() {

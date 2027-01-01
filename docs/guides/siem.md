@@ -104,4 +104,5 @@ We [tested this with real Azure logs](../proof/operations/README.md). In [a late
 | `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed`. `retention.changed` means someone chose how long to keep files, and `script.deleted` is one file going at the end of its period. `pipeline.refused` is a build pipeline that wasn't let in. The ones that start with `script.` cover every kind of file, including Office files, programs and installers |
 | `Subject` | What they did it to |
 | `Details` | More about it, such as file names, ticket numbers, where a program came from and reviewers' reasons. It never has the file itself. An entry about a file that was signed before a threat list named it includes the address that matched |
+| `Details.network_address` | Where the request came from, if the site is set up to record that |
 | `PrevHash`, `EntryHash` | Links each entry to the one before, so an edited entry shows, and so does a gap in the middle |

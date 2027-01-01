@@ -420,6 +420,10 @@ pub async fn list(
             )
         }
     };
+    let mut gaps = gaps;
+    if wanted.is_empty() {
+        gaps.extend(crate::sessions::too_long(state.portal.lock));
+    }
     html(
         ListTemplate {
             shell: Shell::load(&state, org, &session, "users").await?,

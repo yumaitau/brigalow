@@ -16,7 +16,9 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 | `Details` | The rest, which depends on the action |
 | `PrevHash`, `EntryHash` | Link the event to the one before |
 
-**What's missing:** the network address, Brigalow's version, and a number that ties together the events of one request. Use `Subject` to follow one file. Your identity provider's log has addresses for sign-ins.
+`Details.network_address` is where the request came from, if the site is set up for that. It's the address your front door saw, so behind your own proxy it's the proxy's. Work that Brigalow does by itself has none.
+
+**What's missing:** Brigalow's version, and a number that ties together the events of one request. Use `Subject` to follow one file.
 
 **Did it work?** There's no separate field. An action that ends in `.refused`, `.failed` or `.rejected` didn't. Anything else did what it says. For a decision, `Details.decision` says which.
 
@@ -29,6 +31,9 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 | `key.activated`, `key.disabled` | A key can sign now, or can't any more |
 | `access.changed` | Somebody's role changed. `Details.was` says what it was |
 | `access.refused` | Somebody who's blocked or has no role tried to get in |
+| `access.denied` | Somebody tried something their role doesn't allow. `Subject` is the kind of page. Once an hour for each person and kind of page |
+| `access.sign_in_failed` | A sign-in came back and couldn't be finished. Once an hour for each address |
+| `access.denials_suppressed`, `access.sign_ins_suppressed`, `pipeline.refusals_suppressed` | There were more than 50 in an hour. Somebody may be trying things, or hiding one |
 | `credential.issued` with `Details.kind` of `api` | A new API token |
 | `retention.changed`, `script.hold_ended` | Files can be deleted sooner |
 | `script.stopped`, `script.found_later` | Somebody stopped a signed file, or a later check found something in it |
@@ -37,8 +42,8 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 ## What isn't logged
 
 - Opening a page, or reading through the API.
-- A sign-in that fails at your identity provider, or that never finishes.
-- Most actions that Brigalow refuses because somebody doesn't have the role.
+- A sign-in that fails at your identity provider, or that never comes back.
+- The second and later refusals of the same kind in an hour.
 
 ## What's never in an event
 

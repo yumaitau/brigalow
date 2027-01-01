@@ -3038,6 +3038,10 @@ fn pages() -> Vec<(&'static str, String)> {
             page.why_mistaken = Some("I meant Get-OldReports.ps1, which was open in another tab.".into());
             render(page.render())
         }),
+        (
+            "sign-in-over",
+            render(crate::web::LogoutTemplate { url: "https://login.example/logout?client_id=x".into() }.render()),
+        ),
         ("about", {
             let page = help::AboutTemplate { shell: developer("help"), built_from: Some("ec92fe23dfb1fbbdc0038bce23191657b1ee73d8") };
             let html = render(page.render());

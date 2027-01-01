@@ -1,19 +1,20 @@
 # Known limits
 
-What Brigalow 1.108 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.109 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 
 - **No SAML.** Sign-in is OpenID Connect only. Entra ID and most other providers offer it.
 - **No SCIM.** Brigalow hears about a change to a group when that person next signs in. Block people who leave in Brigalow itself (SOP 3).
-- **No session lock after 15 minutes, and signing out doesn't sign people out of your identity provider.** Lock the computer instead.
+- **Signing out of your identity provider somewhere else doesn't end the session in Brigalow.** It locks after 15 minutes, and ends after an hour.
+- A site from before version 1.109 doesn't lock, sign people out everywhere or record addresses until you turn that on.
 - **It doesn't check how somebody signed in.** Your identity provider has to require multi-factor authentication.
 - **One person can do some things alone:** keys need one custodian, and policies, API tokens and roles need one administrator. If email is on, every administrator hears about most of them.
 - **Brigalow can't tell that two accounts belong to one person,** or who wrote a file that came from a build or through an API token.
 
 ## Audit log
 
-- It doesn't record network addresses, pages that people open, or most refused actions.
+- It doesn't record pages that people open. Refused actions and failed sign-ins have a limit of 50 an hour each, and one entry says when there were more.
 - Somebody who controls the database could rewrite all of it. Only a copy somewhere else shows that.
 
 ## Running it
