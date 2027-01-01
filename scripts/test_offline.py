@@ -61,12 +61,13 @@ class Offline(unittest.TestCase):
         exact, said = self.quietly(offline.load, folder, "here", "registry.example:5000")
         self.assertEqual(exact["brigalow"], "registry.example:5000/brigalow@sha256:" + "1" * 64)
         self.assertIn(f"export BRIGALOW_PROXY_IMAGE={exact['brigalow-proxy']}", said)
+        self.assertIn(["pull", "--quiet", exact["brigalow-proxy"]], self.asked())
         self.assertIn(["push", "--quiet", f"registry.example:5000/brigalow-sandbox:{about['version']}"], self.asked())
 
     def test_it_takes_an_image_somebody_made_themselves(self):
         self.packed(app_image="example-hsm:1")
         builds = [words for words in self.asked() if words[0] == "build"]
-        self.assertEqual([words[-1] for words in builds], ["deploy/sandbox"])
+        self.assertEqual([words[-1] for words in builds], ["deploy/sandbox", "-"])
         self.assertIn("example-hsm:1", [words[1] for words in self.asked() if words[0] == "tag"])
 
     def test_only_a_published_version_is_packed_by_itself(self):

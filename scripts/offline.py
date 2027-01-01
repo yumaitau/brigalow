@@ -65,8 +65,8 @@ def pack(a):
         show(*docker, "build", *platform, "--target", "production", "--build-arg", f"COMMIT={commit}", "-t", f"brigalow:{version}", ".", cwd=root)
     show(*docker, "build", *platform, "-t", f"brigalow-sandbox:{version}", "deploy/sandbox", cwd=root)
     proxy = proxy_image(root)
-    show(*docker, "pull", "--quiet", *platform, proxy)
-    show(*docker, "tag", proxy, f"brigalow-proxy:{version}")
+    # The original is for many kinds of computer at once. Saved as it is, its digest names parts that aren't in the folder.
+    subprocess.run([*docker, "build", "--quiet", "--pull", *platform, "-t", f"brigalow-proxy:{version}", "-"], input=f"FROM {proxy}\n", text=True, check=True)
     images = []
     for name in NAMES:
         file = f"{name}.tar"
@@ -133,6 +133,8 @@ def load(folder, context, registry):
         mine = [d for d in found if d.startswith(f"{registry}/{image['name']}@sha256:")]
         if len(mine) != 1:
             raise SystemExit(f"The registry didn't give one digest for {theirs}. Look at it there.")
+        # Your servers will ask for it by this name, so the registry has to know it.
+        show(*docker, "pull", "--quiet", mine[0])
         exact[image["name"]] = mine[0]
     print("\nThe images are in your registry. These are their exact names:\n")
     print(f"export BRIGALOW_IMAGE={exact['brigalow']}")

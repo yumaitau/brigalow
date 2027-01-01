@@ -190,21 +190,21 @@ with tempfile.TemporaryDirectory(prefix="brigalow-offline-") as temporary:
     def serve(host):
         """deploy/production, started the way its guide says."""
         folder = private(work / f"config-{host}", {"config.toml": CONFIG.format(host=host), "identity.json": json.dumps(people), "db-ca.pem": ca, "db-password": secret["app"], "hsm-pin": secret["pin"]}, 10001)
-        env = {**os.environ, **names, "BRIGALOW_CONFIG_DIR": str(folder), "BRIGALOW_TLS_DIR": str(tls)}
+        env = {**names, "BRIGALOW_CONFIG_DIR": folder, "BRIGALOW_TLS_DIR": tls}
         # It looks at who owns the files, so it has to be able to read those folders.
-        compose = ["sudo", "--preserve-env", sys.executable, site / "scripts/production.py", "--context", a.context]
-        run(*compose, "config", "--quiet", env=env)
-        run(*compose, "create", env=env)
+        compose = ["sudo", "env", *(f"{k}={v}" for k, v in env.items()), sys.executable, site / "scripts/production.py", "--context", a.context]
+        run(*compose, "config", "--quiet")
+        run(*compose, "create")
         server = ask(*docker, "ps", "-aq", "--filter", "label=com.docker.compose.service=server", text=True).split()
         assert len(server) == 1, server
         # Your own network would already let the server reach the database.
         run(*docker, "network", "connect", "example-servers", server[0])
-        run(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120", env=env)
+        run(*compose, "up", "-d", "--pull", "never", "--wait", "--wait-timeout", "120")
         trust = ssl.create_default_context(cafile=str(work / "ca.pem"))
         client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trust))
         with client.open("https://localhost:8443/healthz", timeout=10) as answer:
             assert json.loads(answer.read()) == {"status": "ok", "mode": "production", "signing_available": True}
-        return lambda: run(*compose, "down", env=env)
+        return lambda: run(*compose, "down")
 
     try:
         stop = serve("postgres")
