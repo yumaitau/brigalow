@@ -26,8 +26,12 @@ param networkRange string = '10.60.0.0/16'
 param privateRegistry bool = false
 @description('A private way to Azure Monitor. The workspace then refuses logs sent to it from outside. Questions still work from anywhere, with a role.')
 param privateMonitor bool = false
+@description('For a site that has turned that off. Leaving the setting out might leave the workspace closed.')
+param reopenMonitor bool = false
 @description('The private address of a firewall on a connected network. Everything the website sends out then goes there.')
 param firewallAddress string = ''
+@description('The ID of a route table that somebody else put on the website\'s subnet, so that this leaves it there.')
+param otherRouteTable string = ''
 @description('Keeps a second copy of the database in another data centre. Needs a General Purpose size, and Australia East.')
 param zoneRedundantDatabase bool = false
 param databaseSize string = 'Standard_B1ms'
@@ -132,7 +136,7 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         properties: {
           addressPrefix: cidrSubnet(networkRange, 23, 0)
           delegations: [{ name: 'apps', properties: { serviceName: 'Microsoft.App/environments' } }]
-          ...(empty(firewallAddress) ? {} : { routeTable: { id: routes.id } })
+          ...(!empty(firewallAddress) ? { routeTable: { id: routes.id } } : !empty(otherRouteTable) ? { routeTable: { id: otherRouteTable } } : {})
         }
       }
       {
@@ -325,7 +329,7 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
     workspaceCapping: { dailyQuotaGb: 1 }
     // No shared key works here, so only an Azure identity with a role can write to it.
     features: { disableLocalAuth: true }
-    ...(privateMonitor ? { publicNetworkAccessForIngestion: 'Disabled', publicNetworkAccessForQuery: 'Enabled' } : {})
+    ...(privateMonitor || reopenMonitor ? { publicNetworkAccessForIngestion: privateMonitor ? 'Disabled' : 'Enabled', publicNetworkAccessForQuery: 'Enabled' } : {})
   }
 }
 module monitorLink 'private-monitor.bicep' = if (privateMonitor) {

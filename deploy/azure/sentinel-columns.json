@@ -1,0 +1,14 @@
+[
+  { "name": "TimeGenerated", "type": "datetime" },
+  { "name": "Product", "type": "string" },
+  { "name": "Organisation", "type": "string" },
+  { "name": "Seq", "type": "long" },
+  { "name": "Actor", "type": "string" },
+  { "name": "ActorName", "type": "string" },
+  { "name": "ActorLogin", "type": "string" },
+  { "name": "Action", "type": "string" },
+  { "name": "Subject", "type": "string" },
+  { "name": "Details", "type": "dynamic" },
+  { "name": "PrevHash", "type": "string" },
+  { "name": "EntryHash", "type": "string" }
+]

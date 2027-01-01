@@ -54,7 +54,7 @@ class DeployHelpersTest(unittest.TestCase):
             if sent is not None and "deployment group create" in said:
                 sent[command[command.index("-n") + 1]] = {name: value["value"] for name, value in json.loads(how["input"])["parameters"].items()}
             if mine := next((part for part in azure or {} if part in said), None):
-                answer = azure[mine]
+                answer = azure[mine](said, how) if callable(azure[mine]) else azure[mine]
                 code = 1 if answer is None else 0
             elif " group show -n" in said and "deployment" not in said:
                 answer = {"location": "australiaeast"}
@@ -472,6 +472,8 @@ class DeployHelpersTest(unittest.TestCase):
                                        "subnets": [{"name": "app", "routeTable": route}, {"name": "sandbox"}]}],
                 "flexibleServers/brigalow-pg-abc234?": {"name": "brigalow-pg-abc234", "sku": {"name": size[0], "tier": size[1]}, "properties": {"storage": {"storageSizeGB": storage}, "highAvailability": {"mode": mode}}}}
 
+    OURS = {"id": "/subscriptions/s/resourceGroups/G/providers/Microsoft.Network/routeTables/brigalow-routes"}
+    THEIRS = {"id": "/subscriptions/s/resourceGroups/rg-hub/providers/Microsoft.Network/routeTables/spokes"}
     HUB = {"name": "to-hub", "peeringState": "Connected", "remoteAddressSpace": {"addressPrefixes": ["fd00::/64", "10.0.0.0/16"]}}
     BIG = ("Standard_D2ds_v5", "GeneralPurpose")
 
@@ -510,7 +512,7 @@ class DeployHelpersTest(unittest.TestCase):
         known = set(re.findall(r"(?m)^param (\w+) ", (pathlib.Path(deploy.__file__).parent / "main.bicep").read_text()))
         self.assertEqual(set(first) - known, set())
         # Somebody who only wants a new password, and knows nothing of this.
-        now = self.site("brigalowabc234private", "brigalow-monitor", storage=128, mode="ZoneRedundant", size=self.BIG, route={"id": "r"}, peerings=[self.HUB])
+        now = self.site("brigalowabc234private", "brigalow-monitor", storage=128, mode="ZoneRedundant", size=self.BIG, route=self.OURS, peerings=[self.HUB])
         printed, ended, again, after = self.azure_stage(azure=now, known=kept["azure"])
         self.assertIsNone(ended, ended)
         self.assertEqual({name: again.get(name) for name in wanted}, wanted)
@@ -521,7 +523,7 @@ class DeployHelpersTest(unittest.TestCase):
         self.assertEqual(after["org"], "org")
 
     def test_a_private_folder_that_doesnt_know_undoes_nothing_either(self):
-        for name, azure in (("private-registry", self.site("brigalowabc234private")), ("private-monitor", self.site("brigalow-monitor")), ("firewall", self.site(route={"id": "theirs"})),
+        for name, azure in (("private-registry", self.site("brigalowabc234private")), ("private-monitor", self.site("brigalow-monitor")), ("firewall", self.site(route=self.OURS)),
                             ("zone-redundant-database", self.site(mode="ZoneRedundant", size=self.BIG))):
             for known in (None, {}):
                 _, ended, _, _ = self.azure_stage(azure=azure, known=known)
@@ -534,15 +536,20 @@ class DeployHelpersTest(unittest.TestCase):
             self.assertEqual(given["databaseStorageGB"], 256)
 
     def test_turning_an_azure_option_off(self):
-        printed, ended, given, kept = self.azure_stage("--turn-off", "private-registry,private-monitor,firewall", azure=self.site("brigalowabc234private", "brigalow-monitor", route={"id": "r"}, peerings=[self.HUB]),
+        printed, ended, given, kept = self.azure_stage("--turn-off", "private-registry,private-monitor,firewall", azure=self.site("brigalowabc234private", "brigalow-monitor", route=self.OURS, peerings=[self.HUB]),
                                                        known={"private-registry": True, "private-monitor": True, "firewall": "10.0.1.4"})
         self.assertIsNone(ended, ended)
         self.assertFalse({"privateRegistry", "privateMonitor", "firewallAddress"} & set(given))
         self.assertIn("charges for it, until you delete it", printed)
-        # What's left behind isn't a surprise next time. A route that somebody adds is.
+        # Leaving the setting out might leave the workspace closed, so it's opened by name. Nobody else gets that.
+        self.assertEqual(given["reopenMonitor"], True)
+        self.assertIn("publicNetworkAccessForIngestion: privateMonitor ? 'Disabled' : 'Enabled'", (pathlib.Path(deploy.__file__).parent / "main.bicep").read_text())
+        # What's left behind isn't a surprise next time.
         left = self.site("brigalowabc234private", "brigalow-monitor")
         self.assertIsNone(self.azure_stage(azure=left, known=kept["azure"])[1])
-        self.assertIn("--firewall: ", self.azure_stage(azure=self.site(route={"id": "theirs"}), known=kept["azure"])[1])
+        # Our route still being there means that run didn't finish, so this one does.
+        _, ended, given, _ = self.azure_stage(azure=self.site(route=self.OURS), known=kept["azure"])
+        self.assertEqual((ended, {"firewallAddress", "otherRouteTable"} & set(given)), (None, set()))
         for wrong, said in (("macros", "The app stage has that one"), ("nonsense", "doesn't know nonsense"), ("database-storage", "can't make a database's storage smaller")):
             self.assertIn(said, self.azure_stage("--turn-off", wrong, azure=self.site(), known={})[1])
         self.assertIn("both uses and turns off", self.azure_stage("--private-registry", "--turn-off", "private-registry", azure=self.site(), known={})[1])
@@ -578,12 +585,71 @@ class DeployHelpersTest(unittest.TestCase):
         _, ended, given, kept = self.azure_stage(*off, azure=self.site(size=self.BIG), known={"zone-redundant-database": True})
         self.assertEqual((ended, "databaseSize" in given, kept["azure"]), (None, False, {"zone-redundant-database": False}))
 
+    def moved_stage(self, *more, first=None, restored=None, chosen=None, version="2.93.0", stage="azure", statuses=()):
+        """On a site that uses a restored database. `first` is the template's own, or nothing if somebody deleted it."""
+        azure = self.site(**first) if first is not None else {"resource list": [{"type": "Microsoft.KeyVault/vaults", "name": "brigalow-kv-abc234"}]}
+        azure |= {"flexibleServers/restored?": lambda said, how: restored if "--method get" in said else {}, "az version": {"azure-cli": version}}
+        return self.run_stage(*statuses, stage=stage, more=more, azure=azure, state={"database_server": "restored", "azure": chosen or {}}, sent=self.sent, keep=self.kept, runs=(None, None))
+
+    @staticmethod
+    def server(tier="Burstable", storage=32, mode="Disabled"):
+        return {"name": "restored", "sku": {"name": "x", "tier": tier}, "properties": {"storage": {"storageSizeGB": storage}, "highAvailability": {"mode": mode}}}
+
+    def setUp(self):
+        self.sent, self.kept = {}, {}
+
     def test_a_restored_database_isnt_the_one_the_template_changes(self):
         for option in (("--database-storage", "64"), ("--zone-redundant-database",)):
-            printed, ended, _, asked = self.run_stage(stage="azure", more=option, azure=self.site(), state={"database_server": "restored"})
+            printed, ended, _, asked = self.moved_stage(*option, first={}, restored=self.server())
             self.assertIn("Nothing was changed. This site uses the database restored", ended)
             self.assertIn("-n restored --storage-size", ended)
+            self.assertNotIn("brigalow-pg-abc234", ended)
             self.assertFalse([said for said in asked if "deployment group create" in said])
+
+    def test_what_was_chosen_for_the_first_database_isnt_claimed_for_a_restored_one(self):
+        chosen = {"zone-redundant-database": True, "database-storage": 128, "private-registry": True}
+        # The first one keeps its copy until somebody removes it. The one in use has none, and is told how to get one.
+        printed, ended, _, _ = self.moved_stage(first={"storage": 128, "mode": "ZoneRedundant", "size": self.BIG}, restored=self.server("GeneralPurpose", 128), chosen=chosen)
+        self.assertEqual(ended, "None")
+        given = self.sent["brigalow"]
+        self.assertEqual([given.get(name) for name in ("zoneRedundantDatabase", "databaseSize", "databaseStorageGB")], [True, "Standard_D2ds_v5", 128])
+        self.assertIn("parts that are on: private-registry\n", printed)
+        self.assertIn("-n restored --zonal-resiliency Enabled", printed)
+        self.assertIn("-n brigalow-pg-abc234 --zonal-resiliency Disabled", printed)
+        self.assertNotIn("-n restored --zonal-resiliency Disabled", printed)
+        # If somebody deleted the first one, the template makes it again. It gets the small size, and no copy.
+        self.setUp()
+        printed, ended, _, _ = self.moved_stage(restored=self.server(), chosen=chosen)
+        self.assertEqual((ended, {"zoneRedundantDatabase", "databaseSize", "databaseTier", "databaseStorageGB"} & set(self.sent["brigalow"])), ("None", set()))
+        for command in ("--storage-size 128", "--tier GeneralPurpose --sku-name Standard_D2ds_v5", "--zonal-resiliency Enabled"):
+            self.assertIn("-n restored " + command, printed)
+        # One that has it all isn't told again. The choice is kept, in case the site goes back.
+        printed = self.moved_stage(first={}, restored=self.server("GeneralPurpose", 256, "ZoneRedundant"), chosen=chosen)[0]
+        self.assertNotIn("-n restored", printed)
+        self.assertEqual(self.kept["azure"], chosen)
+
+    def test_turning_the_second_copy_off_names_the_right_server(self):
+        off, chosen = ("--turn-off", "zone-redundant-database"), {"zone-redundant-database": True}
+        printed, ended, _, _ = self.moved_stage(*off, first={"mode": "ZoneRedundant", "size": self.BIG}, restored=self.server("GeneralPurpose"), chosen=chosen)
+        self.assertEqual((ended, self.kept["azure"]), ("None", {"zone-redundant-database": False}))
+        self.assertIn("-n brigalow-pg-abc234 --zonal-resiliency Disabled", printed)
+        self.assertNotIn("-n restored", printed)
+        printed = self.moved_stage(*off, first={}, restored=self.server("GeneralPurpose", mode="ZoneRedundant"), chosen=chosen)[0]
+        self.assertIn("-n restored --zonal-resiliency Disabled", printed)
+        self.assertNotIn("-n brigalow-pg-abc234", printed)
+
+    def test_moving_to_a_restored_database_says_what_it_lacks(self):
+        printed, ended, _, _ = self.moved_stage("--server", "restored", stage="use-restored", statuses=("Succeeded", "Succeeded"), restored=self.server(), chosen={"zone-redundant-database": True})
+        self.assertIsNone(ended, printed)
+        self.assertIn("-n restored --zonal-resiliency Enabled", printed)
+        self.assertNotIn("zonal-resiliency", self.moved_stage("--server", "restored", stage="use-restored", statuses=("Succeeded", "Succeeded"), restored=self.server())[0])
+
+    def test_an_older_azure_cli_gets_the_option_it_knows(self):
+        for version, on, off in (("2.87.0", "--zonal-resiliency Enabled", "--zonal-resiliency Disabled"), ("2.86.1", "--high-availability ZoneRedundant", "--high-availability Disabled"),
+                                 ("3.1.0", "--zonal-resiliency Enabled", "--zonal-resiliency Disabled"), (None, "--zonal-resiliency Enabled", "--zonal-resiliency Disabled")):
+            self.assertEqual((deploy.second_copy_flag(version, True), deploy.second_copy_flag(version, False)), (on, off))
+        printed = self.moved_stage(first={}, restored=self.server(), chosen={"zone-redundant-database": True}, version="2.80.0")[0]
+        self.assertIn("-n restored --high-availability ZoneRedundant", printed)
 
     def test_a_firewall_that_cant_be_reached_never_gets_the_route(self):
         for azure, address, said in ((None, "10.0.1.4", "isn't connected"), (self.site(), "10.0.1.4", "isn't connected"), (self.site(peerings=[{**self.HUB, "peeringState": "Initiated"}]), "10.0.1.4", "isn't connected"),
@@ -591,17 +657,54 @@ class DeployHelpersTest(unittest.TestCase):
                                      (self.site(peerings=[self.HUB]), "203.0.113.4", "isn't connected"), (self.site(peerings=[self.HUB]), "8.8.8.8", "isn't a private address"), (self.site(), "hub", "isn't an address")):
             self.assertIn(said, self.azure_stage("--firewall", address, azure=azure)[1], address)
 
-    def test_it_says_if_a_connection_to_another_network_was_dropped(self):
-        with_hub = self.site(peerings=[self.HUB])
-        self.assertNotIn("dropped", self.azure_stage(azure=with_hub, known={})[0])
-        class Once(dict):
-            """The hub is there the first time only."""
-            def __getitem__(self, part):
-                answer = dict.__getitem__(self, part)
-                if part == "network vnet list":
-                    self[part] = [{**n, "virtualNetworkPeerings": []} for n in answer]
-                return answer
-        self.assertIn("dropped this site's connection to another network: to-hub", self.azure_stage(azure=Once(with_hub), known={})[0])
+    def test_somebody_elses_route_table_is_left_alone(self):
+        for known in (None, {}, {"firewall": False}):
+            printed, ended, given, _ = self.azure_stage(azure=self.site(route=self.THEIRS), known=known)
+            self.assertEqual((ended, given["otherRouteTable"], "firewallAddress" in given), (None, self.THEIRS["id"], False))
+            self.assertIn("route table, spokes, is on the website's subnet. It was left there", printed)
+        # One with our name in another group isn't ours either.
+        same_name = {"id": self.OURS["id"].replace("/G/", "/rg-hub/")}
+        self.assertEqual(self.azure_stage(azure=self.site(route=same_name), known={})[2]["otherRouteTable"], same_name["id"])
+        # It's never replaced, whether the firewall is asked for now or was before.
+        for more, known in ((("--firewall", "10.0.1.4"), {}), ((), {"firewall": "10.0.1.4"})):
+            self.assertIn("already has the route table spokes", self.azure_stage(*more, azure=self.site(route=self.THEIRS, peerings=[self.HUB]), known=known)[1])
+        _, ended, given, kept = self.azure_stage("--turn-off", "firewall", azure=self.site(route=self.THEIRS), known={"firewall": "10.0.1.4"})
+        self.assertEqual((ended, given["otherRouteTable"], kept["azure"]), (None, self.THEIRS["id"], {"firewall": False}))
+
+    def connections(self, *times, fail=False, more=(), state=None):
+        """Runs the azure stage while the peerings that Azure knows about change. None is Azure not answering."""
+        left = list(times)
+        def networks(said, how):
+            now = left.pop(0) if len(left) > 1 else left[0]
+            return None if now is None else self.site(peerings=[{**self.HUB, "name": name} for name in now])["network vnet list"]
+        azure = self.site() | {"network vnet list": networks} | ({"deployment group create": None} if fail else {})
+        self.kept = {}
+        return self.run_stage(stage="azure", more=more, azure=azure, state=state or True, keep=self.kept)[:2]
+
+    def test_a_lost_connection_is_never_forgotten(self):
+        self.assertNotIn("lost", self.connections(["to-hub"], ["to-hub"])[0])
+        self.assertNotIn("lost_connections", self.kept)
+        printed, _ = self.connections(["to-hub", "to-other"], ["to-other"])
+        self.assertIn("lost its connection to another network: to-hub.", printed)
+        self.assertEqual(self.kept["lost_connections"], ["to-hub"])
+        # Azure drops it, and then something else fails.
+        printed, ended = self.connections(["to-hub"], [], fail=True)
+        self.assertIn("failed", ended)
+        self.assertIn("lost its connection to another network: to-hub.", printed)
+        self.assertIn("password in Key Vault may not be the one the database has", printed)
+        # The next run still knows, and goes on saying so until it's back, or somebody says it's meant.
+        state = {"lost_connections": self.kept["lost_connections"]}
+        self.assertEqual(state, {"lost_connections": ["to-hub"]})
+        self.assertIn("--connection-gone to-hub", self.connections([], [], state=state)[0])
+        self.assertEqual(self.kept["lost_connections"], ["to-hub"])
+        self.assertNotIn("lost", self.connections(["to-hub"], ["to-hub"], state=state)[0])
+        self.assertNotIn("lost_connections", self.kept)
+        self.assertNotIn("lost", self.connections([], [], state=state, more=("--connection-gone", "to-hub"))[0])
+        self.assertNotIn("lost_connections", self.kept)
+        self.assertIn("doesn't know to-hbu. It can be: to-hub", self.connections([], [], state=state, more=("--connection-gone", "to-hbu"))[1])
+        # No answer isn't the same as still connected.
+        self.assertIn("Azure didn't say", self.connections(["to-hub"], None)[0])
+        self.assertEqual(self.kept["lost_connections"], ["to-hub"])
 
     def test_azure_options_only_work_in_the_azure_stage(self):
         for option in (("--private-registry",), ("--private-monitor",), ("--firewall", "10.0.1.4"), ("--zone-redundant-database",), ("--database-storage", "64")):
@@ -680,12 +783,18 @@ class DeployHelpersTest(unittest.TestCase):
     def test_where_the_audit_log_goes(self):
         sent = self.app_stage("--sentinel")[2]
         self.assertEqual(sent["brigalow-sentinel"], {"location": "australiaeast", "workspaceName": "workspaceName", "identityName": "brigalow-id"})
-        there = {"workspaces/security-logs?": {"location": "Australia East"}}
+        columns = [{"name": c["name"], "type": c["type"]} for c in deploy.COLUMNS]
+        table = {"properties": {"provisioningState": "Succeeded", "schema": {"columns": columns}}}
+        there = {"workspaces/security-logs?": {"location": "Australia East"}, "/tables/Brigalow_CL?": table}
         printed, ended, sent, _ = self.app_stage("--sentinel", "--sentinel-workspace", self.WORKSPACE, extra={"monitorScope": "brigalow-monitor"}, azure=there)
         self.assertIsNone(ended, printed)
         self.assertEqual((sent["brigalow-sentinel"]["securityWorkspaceId"], sent["brigalow-sentinel"]["privateScope"]), (self.WORKSPACE, "brigalow-monitor"))
         known = set(re.findall(r"(?m)^param (\w+) ", (pathlib.Path(deploy.__file__).parent / "sentinel.bicep").read_text()))
         self.assertEqual(set(sent["brigalow-sentinel"]) - known, set())
+        self.assertIn("loadJsonContent('sentinel-columns.json')", (pathlib.Path(deploy.__file__).parent / "sentinel.bicep").read_text())
+        # Their workspace's resource group is never asked to run a template. That would need a role on all of it.
+        _, _, _, asked = self.app_stage("--sentinel", "--sentinel-workspace", self.WORKSPACE, azure=there)
+        self.assertFalse([said for said in asked if "rg-security" in said and ("deployment" in said or "--method put" in said or "--method patch" in said)])
         for more, azure, said in ((("--sentinel-workspace", self.WORKSPACE), there, "needs --sentinel too"), (("--sentinel", "--sentinel-workspace", "security-logs"), there, "whole ID"),
                                   (("--sentinel", "--sentinel-workspace", self.WORKSPACE), {"workspaces/security-logs?": None}, "can't read it"),
                                   (("--sentinel", "--sentinel-workspace", self.WORKSPACE), {"workspaces/security-logs?": {"location": "japaneast"}}, "same region")):
@@ -693,6 +802,43 @@ class DeployHelpersTest(unittest.TestCase):
             self.assertIn("Nothing was changed", ended)
             self.assertIn(said, ended)
             self.assertEqual(sent, {})
+
+    def table(self, *answers, refuse=False):
+        """Makes the table, with what Azure says about it each time. Returns how it ended and what was sent."""
+        sent, left = [], list(answers)
+        def az(*args, quiet=False, parse=True, stdin=None):
+            self.assertEqual(args[4], "https://management.azure.com" + self.WORKSPACE + "/tables/Brigalow_CL?api-version=2023-09-01")
+            if args[2] == "get":
+                return left.pop(0) if len(left) > 1 else left[0]
+            if refuse:
+                raise SystemExit("az rest failed: AuthorizationFailed")
+            sent.append((args[2], json.loads(stdin)["properties"]))
+        try:
+            deploy.make_table(az, self.WORKSPACE, pause=0, checks=3)
+        except SystemExit as error:
+            return str(error), sent
+        return None, sent
+
+    def test_the_table_in_another_workspace(self):
+        made = lambda names, state="Succeeded": {"properties": {"provisioningState": state, "retentionInDays": 365, "schema": {"columns": [{"name": name, "type": "string"} for name in names]}}}
+        every = [c["name"] for c in deploy.COLUMNS]
+        # A new one is made, and this waits until it's there, because the rule needs it.
+        ended, sent = self.table(None, None, made(every, "Updating"), made(every))
+        self.assertEqual((ended, [how for how, _ in sent]), (None, ["put"]))
+        self.assertEqual(sent[0][1]["schema"], {"name": "Brigalow_CL", "columns": deploy.COLUMNS})
+        # One that's there isn't touched, so how long its owners keep entries stays as it is. One from an older version only gets what it lacks.
+        self.assertEqual(self.table(made(every)), (None, []))
+        ended, sent = self.table(made(every[:5]), made(every))
+        self.assertEqual((ended, [(how, set(what)) for how, what in sent]), (None, [("patch", {"schema"})]))
+        self.assertIn("Log Analytics Contributor role on the workspace itself", self.table(None, refuse=True)[0])
+        self.assertIn("still making", self.table(None, None, made(every, "Updating"))[0])
+
+    def test_the_options_say_they_havent_been_tried(self):
+        with mock.patch.object(sys, "argv", ["deploy.py", "--help"]), contextlib.redirect_stdout(io.StringIO()) as shown, self.assertRaises(SystemExit):
+            deploy.main()
+        about = {part.split()[0]: re.sub(r"\s+", " ", part.replace("-\n", "-")) for part in shown.getvalue().split("\n  --")[1:]}
+        for name in (*deploy.AZURE_FEATURES, "database-storage", "sentinel-workspace"):
+            self.assertIn("We haven't tried this in Azure yet", about[name], name)
 
     def test_every_option_that_turns_something_on_is_remembered(self):
         source = pathlib.Path(deploy.__file__).read_text()
