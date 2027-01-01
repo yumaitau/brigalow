@@ -150,6 +150,9 @@ const DOES: &[(&str, &[Ability])] = &[
         "d.ActionSettings(1).Action = ppActionRunProgram",
         &[Programs],
     ),
+    ("Shapes(1).OLEFormat.Activate", &[Programs, Open]),
+    ("ActiveSheet.OLEObjects(1).Activate", &[Programs, Open]),
+    ("x.Activate", &[]),
     ("q.Connection = source", &[Internet, Open, Data]),
     ("Application.SendKeys \"{F5}\"", &[Keys]),
     (
