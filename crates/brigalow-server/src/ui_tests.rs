@@ -1604,7 +1604,9 @@ fn macros_in(kind: Sample, viewer: &str, file: &[u8]) -> PageTemplate {
     }
     .into();
     listed.intake.size = file.len();
-    let reading = Reading::of(&listed.intake.name, file);
+    let mut reading = Reading::of(&listed.intake.name, file);
+    let fingerprint = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(file));
+    reading.summarise(&listed.intake.name, &fingerprint);
     if let Some(report) = listed.intake.report.as_mut() {
         report.detonation.completed = false;
         let more = brigalow_core::macros::review(&reading.text);
@@ -5023,7 +5025,8 @@ fn a_reviewer_reads_what_macros_can_do_before_the_code() {
         "Use another Office program, or another copy of this one (Outlook): <a",
         "Create, save or copy files: <a",
         ">Reports, line 7</a>, <a",
-        "Looked for, and saw no sign of",
+        "Not recognised, but still possible",
+        "so look for them yourself as you read the code.",
         "Starting programs, ",
         "You still need to read the code.",
         "What this can\u{2019}t see",
@@ -5057,6 +5060,7 @@ fn a_reviewer_reads_what_macros_can_do_before_the_code() {
         "Turn Office\u{2019}s own warnings on or off",
         "Runs something, and the rules can\u{2019}t tell what",
         "Mentions connecting to the internet or another computer, perhaps only in text",
+        "There\u{2019}s no list for this file, because the code hides some of what it does.",
     ] {
         place(text);
     }
@@ -5065,6 +5069,18 @@ fn a_reviewer_reads_what_macros_can_do_before_the_code() {
     let nothing = page("macro-words-nothing");
     assert!(words_on(&nothing).contains("That doesn\u{2019}t mean the code does nothing."));
     assert!(!words_on(&page("macro-review")).contains("recognise anything"));
+    // No list of what wasn't recognised when nobody can say, and the same title, so that people see why.
+    assert!(!hidden.contains("so look for them yourself"));
+    let strange =
+        macro_words("Sub A()\r\n    Set o = CreateObject(\"MMC20.Application\")\r\nEnd Sub\r\n");
+    let strange = strange.render().unwrap();
+    let words = words_on(&strange);
+    assert!(words.contains("uses something that the rules don\u{2019}t know. It could do anything"));
+    assert!(
+        words.contains("Not recognised, but still possible") && !words.contains("tarting programs")
+    );
+    // Nothing is said before the checks are done.
+    assert!(!page("macro-checking").contains("id=\"words\""));
     // Scripts and programs have none of this, and neither does a file whose code has gone.
     for other in ["script-review", "program-review", "installer-signed"] {
         assert!(!page(other).contains("id=\"words\""), "{other}");

@@ -2649,7 +2649,7 @@ pub(crate) struct Reading {
     /// One for each line. Empty for a script, where every line is code.
     spots: Vec<Spot>,
     /// What the code in an Office file can do.
-    pub summary: Option<summary::Summary>,
+    pub summary: Option<Arc<summary::Summary>>,
 }
 impl Reading {
     /// Slow for a large Office file, so never call it on an async thread.
@@ -2694,8 +2694,6 @@ impl Reading {
                 spots[form..end].fill(Spot::Form { module: at });
             }
         }
-        let names = listing.modules.iter().map(|m| m.name.as_str());
-        let summary = Some(summary::of(&listing.text, names));
         let block = |m: &office::Module| Block {
             name: m.name.clone(),
             kind: m.label(name).into(),
@@ -2709,7 +2707,7 @@ impl Reading {
             facts: vec![],
             libraries: listing.libraries,
             spots,
-            summary,
+            summary: None,
         }
     }
     pub(crate) fn program(listing: program::Listing) -> Self {
@@ -2734,11 +2732,30 @@ impl Reading {
             summary: None,
         }
     }
-    async fn load(name: &str, content: Vec<u8>) -> Self {
+    /// Reads a file without holding anybody else up. With a fingerprint, it also says what the code in an Office file can do.
+    async fn load(name: &str, content: Vec<u8>, fingerprint: Option<String>) -> Self {
         let name = name.to_string();
-        tokio::task::spawn_blocking(move || Self::of(&name, &content))
-            .await
-            .unwrap_or_default()
+        let turn = match intake::kind(&name) {
+            Kind::Macros => crate::macro_words::turn().await,
+            _ => None,
+        };
+        let work = move || {
+            let _turn = turn;
+            let mut reading = Self::of(&name, &content);
+            if let Some(sha256) = fingerprint {
+                reading.summarise(&name, &sha256);
+            }
+            reading
+        };
+        tokio::task::spawn_blocking(work).await.unwrap_or_default()
+    }
+    /// Slow for a large file that nobody has opened yet.
+    pub(crate) fn summarise(&mut self, name: &str, sha256: &str) {
+        if intake::kind(name) == Kind::Macros && !self.text.is_empty() {
+            let modules = self.modules.iter().map(|m| m.name.as_str());
+            let all = crate::macro_words::summary((name, sha256), &self.text, modules);
+            self.summary = Some(all);
+        }
     }
     /// "line 6", or "ThisWorkbook, line 2" in an Office file, counted the way Office's editor does.
     pub(crate) fn place(&self, line: u32) -> String {
@@ -2891,7 +2908,12 @@ async fn page(
             .unwrap_or_default(),
         _ if listed.deleted_at.is_some() => Reading::default(),
         _ => match content(&state, p, id).await {
-            Ok(bytes) => Reading::load(name, bytes).await,
+            Ok(bytes) => {
+                // What the code can do is there once the checks have said what they found in it, as in the API.
+                let checked = listed.intake.verdict.is_some();
+                let sha256 = checked.then(|| listed.intake.sha256.clone());
+                Reading::load(name, bytes, sha256).await
+            }
             Err(WebError(StatusCode::GONE)) => Reading::default(),
             Err(other) => return Err(other),
         },
@@ -3321,7 +3343,8 @@ pub(crate) fn view(
             .is_some_and(|r| r.antivirus.completed && r.antivirus.infected.is_none())
             && listed.deleted_at.is_none(),
         deleted: listed.deleted_at.map(When),
-        words: crate::macro_words::Words::of(reading, page),
+        words: (listed.intake.verdict.as_ref())
+            .and_then(|_| crate::macro_words::Words::of(reading, page)),
         changes: None,
         refused: None,
         newer: None,
@@ -3587,7 +3610,7 @@ async fn original_page(
     Ok(attachment(match intake::kind(name) {
         Kind::Script => (format!("{name}.txt"), content),
         Kind::Macros => {
-            let code = Reading::load(name, content).await.text;
+            let code = Reading::load(name, content, None).await.text;
             (format!("{name}.vba.txt"), code.into_bytes())
         }
         // Windows doesn't know what to do with this ending, so it can't be started by accident.
@@ -3781,7 +3804,7 @@ async fn macro_words(
     state: &AppState,
     p: &Principal,
     listed: &Listed,
-) -> Result<Option<Arc<serde_json::Value>>> {
+) -> Result<Option<serde_json::Value>> {
     let file = &listed.intake;
     if intake::kind(&file.name) != Kind::Macros
         || file.verdict.is_none()
@@ -3789,8 +3812,14 @@ async fn macro_words(
     {
         return Ok(None);
     }
-    if let Some(known) = crate::macro_words::said(&file.name, &file.sha256) {
-        return Ok(Some(known));
+    let known = || crate::macro_words::kept(&file.name, &file.sha256);
+    if let Some(all) = known() {
+        return Ok(Some(crate::macro_words::json(&all)));
+    }
+    // Before it's fetched, so that only a few are in memory. Somebody else may have read it while this one waited.
+    let turn = crate::macro_words::turn().await;
+    if let Some(all) = known() {
+        return Ok(Some(crate::macro_words::json(&all)));
     }
     let bytes = match content(state, p, file.id).await {
         Ok(bytes) => bytes,
@@ -3798,9 +3827,13 @@ async fn macro_words(
         Err(other) => return Err(other),
     };
     let (name, sha256) = (file.name.clone(), file.sha256.clone());
-    let work = move || crate::macro_words::answer(&name, &sha256, &bytes);
-    let answer = tokio::task::spawn_blocking(work).await;
-    answer.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+    let work = move || {
+        let _turn = turn;
+        crate::macro_words::read(&name, &sha256, &bytes)
+    };
+    let all = tokio::task::spawn_blocking(work).await;
+    let all = all.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok(all.map(|all| crate::macro_words::json(&all)))
 }
 async fn status_api(
     State(state): State<AppState>,

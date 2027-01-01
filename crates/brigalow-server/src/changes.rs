@@ -396,7 +396,12 @@ pub(crate) async fn before(
             None => Found::Gone,
             Some(content) => {
                 let name = old.intake.name.clone();
+                let turn = match brigalow_core::intake::kind(&name) {
+                    brigalow_core::intake::Kind::Macros => crate::macro_words::turn().await,
+                    _ => None,
+                };
                 let compared = tokio::task::spawn_blocking(move || {
+                    let _turn = turn;
                     let old = Reading::of(&name, &content);
                     compare(&old.text, &reading, showing)
                 });

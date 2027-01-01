@@ -47,9 +47,15 @@ pub(crate) async fn office_files_need_a_person(
     assert!(review.contains("What this code can do") && review.contains("recognise anything"));
     let words = &settled["macros"];
     assert_eq!(words["can"], json!([]));
-    let absent = words["looked_for_and_not_found"].as_array().unwrap();
+    let absent = words["not_recognised"].as_array().unwrap();
     assert!(absent.contains(&json!("starting programs")), "{words}");
-    for part in ["about", "may_be_incomplete", "cannot_tell", "cannot_see"] {
+    for part in [
+        "about",
+        "may_be_incomplete",
+        "cannot_tell",
+        "not_recognised_means",
+        "cannot_see",
+    ] {
         assert!(!words[part].is_null(), "{part}");
     }
     // Reading it never means opening it: the download is text.

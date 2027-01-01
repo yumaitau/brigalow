@@ -4,6 +4,6 @@
 <ul class="panel-body bullets">{% for line in &w.hides %}{% include "_macro_word.html" %}{% endfor %}</ul>{% endif %}
 <dl class="details"><dt>It can</dt><dd>{% if w.can.is_empty() %}{{ brigalow_core::macros::summary::NOTHING }}{% else %}<ul class="plain">{% for line in &w.can %}{% include "_macro_word.html" %}{% endfor %}</ul>{% endif %}</dd>
 {% if !w.unsure.is_empty() %}<dt>The rules can’t tell</dt><dd><ul class="plain">{% for line in &w.unsure %}{% include "_macro_word.html" %}{% endfor %}</ul></dd>{% endif %}
-{% if !w.absent.is_empty() %}<dt>Looked for, and saw no sign of</dt><dd>{{ w.absent }}. It could still do these in a way that the rules don’t know.</dd>{% endif %}
+{% if let Some(why) = w.left_out %}<dt>Not recognised, but still possible</dt><dd>{{ why }}</dd>{% else if !w.absent.is_empty() %}<dt>Not recognised, but still possible</dt><dd>{{ w.absent }}. {{ brigalow_core::macros::summary::LOOK }}</dd>{% endif %}
 <dt>What this can’t see</dt><dd><ul class="plain">{% for text in brigalow_core::macros::summary::UNSEEN %}<li>{{ text }}</li>{% endfor %}</ul></dd></dl>
 </section>
