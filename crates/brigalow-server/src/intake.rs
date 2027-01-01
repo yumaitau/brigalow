@@ -702,6 +702,26 @@ pub(crate) async fn page_for(state: &AppState, p: &Principal, id: Uuid) -> Strin
     let page = if script { "scripts" } else { "requests" };
     format!("/orgs/{}/{page}/{id}", p.org_id)
 }
+/// Kinds that Brigalow doesn't sign, though Windows can check a signature that something else puts on one. Tested on real
+/// Windows by scripts/windows/test_report.ps1.
+pub(crate) const WINDOWS_CHECKS: [&str; 5] = ["vbs", "vbe", "js", "jse", "wsf"];
+/// What to do about a file that can run something, or hold something that can, and that Brigalow never signs. Nobody has
+/// looked inside it, so this can't say that it does.
+fn other_kind(end: &str) -> Option<String> {
+    Some(match end {
+        "bat" | "cmd" => format!("Brigalow doesn\u{2019}t sign .{end} files, and Windows can\u{2019}t check a signature on one. Rewrite it in PowerShell. App Control can\u{2019}t stop it, only the programs it starts."),
+        "hta" | "wsh" => format!("Brigalow doesn\u{2019}t sign .{end} files, and Windows can\u{2019}t check a signature on one. Rewrite it in PowerShell, or stop it with App Control."),
+        _ if WINDOWS_CHECKS.contains(&end) => format!("Brigalow doesn\u{2019}t sign .{end} files, but Windows can check a signature on one. Rewrite it in PowerShell, or stop it with App Control."),
+        "reg" => "Brigalow doesn\u{2019}t sign .reg files, and Windows can\u{2019}t check a signature on one. Make the change with Group Policy or a PowerShell script instead.".into(),
+        "accdb" | "mdb" | "accda" => "Brigalow doesn\u{2019}t sign Access databases, and can\u{2019}t tell whether this one has macros or code. Ask its owner. If people need it, keep it in a trusted location that only a few people can change.".into(),
+        "accde" | "mde" => "Brigalow doesn\u{2019}t sign Access databases, and nobody can read any code in this kind. Ask its owner for the original. If people need it, keep it in a trusted location that only a few people can change.".into(),
+        "otm" => "Brigalow doesn\u{2019}t sign Outlook macros. Outlook keeps one person\u{2019}s macros in a file called VbaProject.otm. Ask whose it is. If they need the macros, they can sign them in Outlook\u{2019}s macro editor with a certificate of their own. If not, close Outlook and delete the file.".into(),
+        "vsdm" | "vssm" | "vstm" => format!("Brigalow doesn\u{2019}t sign Visio files, and didn\u{2019}t look for macros in this one. Ask its owner. If it doesn\u{2019}t need any, save it as .{}x in Visio.", &end[..3]),
+        "mpp" | "mpt" => "Brigalow doesn\u{2019}t sign Project files, and can\u{2019}t tell whether this one has macros. Ask its owner. If it has some that nobody needs, delete them in Project.".into(),
+        "py" | "pyw" => format!("Brigalow doesn\u{2019}t sign .{end} files, and Windows can\u{2019}t check a signature on one. Rewrite it in PowerShell, or keep it where only a few people can change it. Where nobody needs Python, App Control can stop Python itself."),
+        _ => return None,
+    })
+}
 /// Why a file with this name can't be uploaded, and what to do about it.
 pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
     let end = name.rsplit_once('.').map_or("", |(_, end)| end);
@@ -745,6 +765,9 @@ pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
             false => format!("Only {} and {last} can be signed.", all.join(", ")),
         }
     };
+    if let Some(why) = other_kind(&end) {
+        return Some(why);
+    }
     if !takes.macros {
         return Some(only());
     }
@@ -759,7 +782,8 @@ pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
         "xls" | "xlsb" => "xlsm",
         "xlt" => "xltm",
         "xla" => "xlam",
-        "ppt" | "pps" | "ppsm" => "pptm",
+        "ppt" => "pptm",
+        "pps" => "ppsm",
         "pot" => "potm",
         "ppa" => "ppam",
         _ => return Some(only()),
@@ -3601,6 +3625,36 @@ async fn download_api(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_file_that_brigalow_doesnt_sign_says_what_to_do() {
+        let all = Takes {
+            macros: true,
+            programs: true,
+            ..Default::default()
+        };
+        for takes in [Takes::default(), all] {
+            let why = |name: &str| refusal(name, takes).unwrap();
+            for end in WINDOWS_CHECKS {
+                let why = why(&format!("a.{end}"));
+                assert!(why.contains("Windows can check a signature"), "{why}");
+            }
+            // App Control doesn't stop batch files, and Windows has no signature for them.
+            assert!(why("a.BAT").contains("Windows can\u{2019}t check"));
+            assert!(why("a.bat").contains("App Control can\u{2019}t stop it"));
+            assert!(why("a.py").contains("doesn\u{2019}t sign .py files"));
+            assert!(why("a.vsdm").contains("save it as .vsdx"));
+            // It doesn't know whether there are any.
+            for name in ["a.accdb", "a.mdb", "a.accda", "a.mpp", "a.mpt"] {
+                assert!(why(name).contains("can\u{2019}t tell whether"), "{name}");
+            }
+            assert!(why("VbaProject.otm").contains("Outlook"));
+        }
+        assert_eq!(refusal("Show.ppsm", all), None);
+        assert!(refusal("Show.ppsm", Takes::default())
+            .unwrap()
+            .contains("isn\u{2019}t turned on"));
+        assert!(refusal("Show.pps", all).unwrap().contains("as .ppsm"));
+    }
     #[test]
     fn a_database_that_doesnt_answer_never_fails_a_file() {
         use brigalow_store::Error;

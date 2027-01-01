@@ -35,6 +35,8 @@ try {
     & $write 'Odd [names]/=1+1.ps1' "1`r`n"
     & $write 'Odd [names]/Unlucky.ps1' "UNLUCKY`r`n"
     & $write 'Old/Start.bat' 'echo'
+    & $write 'Old/Leave.accdb' 'a database'
+    & $write 'Show.ppsm' 'slides'
     & $write 'Old/Signed.ps1' "Get-Date`r`n# SIG # Begin signature block`r`n"
     & $write 'Old/notes.txt' 'nothing'
     & $write 'node_modules/thing/other.ps1' 'not ours'
@@ -77,7 +79,7 @@ try {
     $did = & $log
     $all = & $results
     Check 'the first run ends with files waiting' ($first.Code -eq 2 -and $first.Said -like '*1 needs a reviewer*')
-    Check 'one folder, with its name, number of files and ticket' (@($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1 -and $did[0].Name -eq 'To sign' -and $did[0].More -eq '9 CHG0031338')
+    Check 'one folder, with its name, number of files and ticket' (@($did | Where-Object { $_.What -eq 'folder' }).Count -eq 1 -and $did[0].Name -eq 'To sign' -and $did[0].More -eq '11 CHG0031338')
     $taken = @($did | Where-Object { $_.What -eq 'download' })
     Check 'each copy is collected with the ticket' ($taken.Count -gt 0 -and -not ($taken | Where-Object { $_.More -ne 'CHG0031338' }))
     Check 'harmless files come back signed, in the same folders' ((& $copy 'Get-Total.ps1') -like "Get-Date*# SIG # Begin*" -and (& $copy "Odd [names]/$odd") -like 'Get-Host*# SIG*')
@@ -85,11 +87,12 @@ try {
     Check 'the report says why' ($all['Finance/Month end/Restart.ps1'].Result -eq 'Needs review' -and $all['Finance/Virus.ps1'].Result -eq 'Blocked' -and $all['Odd [names]/Unlucky.ps1'].Result -eq 'Couldn''t finish')
     Check 'files that can''t be signed are listed' ($all['Old/Start.bat'].Result -eq 'Can''t be signed' -and $all['Old/Signed.ps1'].Details -like '*already*' -and $all['Huge.ps1'].Details -like '*big*')
     Check 'a name can''t become a formula' ($all.ContainsKey('Odd [names]/=1+1.ps1'))
-    Check 'other people''s code and Office leftovers aren''t sent' (-not ($did | Where-Object { $_.Name -like '*node_modules*' -or $_.Name -like '*~$*' }) -and $all.Count -eq 9)
+    Check 'other people''s code and Office leftovers aren''t sent' (-not ($did | Where-Object { $_.Name -like '*node_modules*' -or $_.Name -like '*~$*' }) -and $all.Count -eq 11)
     Check 'an answer can''t choose where a file goes' (-not [IO.File]::Exists((Join-Path $work 'escaped.ps1')))
 
     [void] (& $control 'approve')
     & $write 'Added later.ps1' "Get-Date`r`n"
+    & $write 'Old/Later.mdb' 'another database'
     & $write 'Get-Total.ps1' "Get-Culture`r`n"
     $second = & $run
     $did = & $log
@@ -97,6 +100,7 @@ try {
     $sent = @($did | Where-Object { $_.What -eq 'file' -and -not $_.More } | ForEach-Object { $_.Name } | Sort-Object)
     Check 'the next run collects what was approved' ((& $copy 'Finance/Month end/Restart.ps1') -like 'RISKY*# SIG*' -and $all['Finance/Month end/Restart.ps1'].Result -eq 'Signed')
     Check 'it sends what''s new, changed or didn''t finish, and nothing else' (($sent -join '|') -eq 'Added later.ps1|Get-Total.ps1|Odd [names]/Unlucky.ps1|Old/Signed.ps1')
+    Check 'a file that''s only listed has a reason, also when it comes later' ($all['Old/Leave.accdb'].Details -and $all['Old/Later.mdb'].Result -eq 'Can''t be signed' -and $all['Old/Later.mdb'].Details -like '*Brigalow didn''t check it')
     Check 'the changed file''s new copy replaces the old one' ((& $copy 'Get-Total.ps1') -like 'Get-Culture*# SIG*')
     Check 'nothing already saved is downloaded again' (@($did | Where-Object { $_.What -eq 'download' }).Count -eq 3)
     Check 'files that couldn''t be signed change the exit code' ($second.Code -eq 3)
@@ -133,7 +137,7 @@ try {
     $parts = Join-Path $work 'In parts'
     $split = & $run '-BatchSize', '5' $parts
     $names = @(& $log | Where-Object { $_.What -eq 'folder' } | ForEach-Object { "$($_.Name): $($_.More)" })
-    Check 'a big folder goes in parts' ($split.Code -eq 2 -and ($names -join '|') -eq 'To sign, part 1 of 3: 5|To sign, part 2 of 3: 5|To sign, part 3 of 3: 4')
+    Check 'a big folder goes in parts' ($split.Code -eq 2 -and ($names -join '|') -eq 'To sign, part 1 of 4: 5|To sign, part 2 of 4: 5|To sign, part 3 of 4: 5|To sign, part 4 of 4: 2')
     Check 'every part comes back' ((& $copy 'Newest.ps1' $parts) -and (& $copy 'Get-Total.ps1' $parts) -and (& $copy 'Zz two.ps1' $parts))
 
     $other = & $run -In (Join-Path $from 'Old')

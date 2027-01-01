@@ -7,6 +7,10 @@ Goes through every folder under -Path and writes one line for each file it finds
 It only reads files, and never runs, changes, moves or uploads one. It uses what Windows on this computer
 trusts, so run it on a computer that already has your signing certificates.
 
+It also lists files that can run things but that Brigalow doesn't sign, such as .bat and .vbs. If Windows can check a signature on
+one, the report says whether it has one and who made it. Access, Outlook, Visio, Project
+and Python files are listed as Not checked, with what to do about each. It goes by their names, and never opens them.
+
 With -BatchFolder, it also copies the unsigned scripts and Office files into folders of up to 1,000, ready to
 send to Brigalow one folder at a time. The originals stay where they are.
 
@@ -64,9 +68,19 @@ $ErrorActionPreference = 'Stop'
 $scriptTypes = '.ps1', '.psm1', '.psd1', '.ps1xml'
 $officeTypes = '.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.potm', '.ppam', '.ppsm'
 $programTypes = '.exe', '.dll', '.ocx', '.msi'
-# These can run things too, but nobody can put a signature Windows checks on them. Better to know they're there.
+# These can run things too, but Brigalow doesn't sign them. Better to know they're there.
 $otherTypes = '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta'
 $oldOfficeTypes = '.doc', '.dot', '.xls', '.xlt', '.xla', '.xlsb', '.ppt', '.pot', '.pps', '.ppa'
+# Windows can check a signature on these, if something else puts one there. The test for this script proves that, and that it
+# can't on the rest of $otherTypes.
+$windowsChecks = '.vbs', '.vbe', '.js', '.jse', '.wsf'
+# These can have macros or code too. Some are very big, so this never opens one, and never says that it has any.
+$accessTypes = '.accdb', '.mdb', '.accda'
+$lockedAccessTypes = '.accde', '.mde'
+$outlookTypes = '.otm'
+$visioTypes = '.vsdm', '.vssm', '.vstm'
+$projectTypes = '.mpp', '.mpt'
+$pythonTypes = '.py', '.pyw'
 
 $signed = 'Signed'
 $unsigned = 'Not signed'
@@ -75,7 +89,8 @@ $untrusted = 'Signed, but not trusted here'
 $outdated = 'Has an older macro signature'
 $macroSigned = 'Has the newest macro signature'
 $noMacros = 'No macros'
-$cannotSign = 'Can''t be signed'
+$cannotSign = 'Brigalow can''t sign it'
+$notChecked = 'Not checked'
 $unreadable = 'Couldn''t be read'
 # And what Brigalow says about it, with -SignedFiles.
 $current = 'Current'
@@ -134,6 +149,21 @@ function Get-MacroState {
         $state = $unsigned
     }
     [pscustomobject] @{ State = $state; Signer = ''; Ends = ''; Note = $note }
+}
+
+function Get-Advice {
+    # What to do about a file that Brigalow doesn't sign.
+    param([string] $Type)
+    if ($Type -in $oldOfficeTypes) { return 'If it has macros, save it in a newer format first, such as .xlsm' }
+    if ($Type -in $accessTypes) { return 'It may have macros or code. Ask its owner. If people need it, keep it in a trusted location that only a few people can change' }
+    if ($Type -in $lockedAccessTypes) { return 'Nobody can read any code in this kind. Ask its owner for the original. If people need it, keep it in a trusted location that only a few people can change' }
+    if ($Type -in $outlookTypes) { return 'Outlook keeps one person''s macros in a file called VbaProject.otm. Ask whose it is. If they need the macros, they can sign them in Outlook''s macro editor with a certificate of their own. If not, close Outlook and delete the file' }
+    if ($Type -in $visioTypes) { return "It may have macros. Ask its owner. If it doesn't need any, save it as $($Type.Substring(0, 4))x in Visio" }
+    if ($Type -in $projectTypes) { return 'It may have macros. Ask its owner. If it has some that nobody needs, delete them in Project' }
+    if ($Type -in $pythonTypes) { return 'Windows can''t check a signature on this kind. Rewrite it in PowerShell, or keep it where only a few people can change it. Where nobody needs Python, App Control can stop Python itself' }
+    $windows = if ($Type -in $windowsChecks) { 'It has no signature. Windows can check one on this kind, but Brigalow doesn''t sign it. ' } else { 'Windows can''t check a signature on this kind. ' }
+    # App Control leaves batch files to the programs that they start.
+    $windows + $(if ($Type -in '.bat', '.cmd') { 'Rewrite it in PowerShell. App Control can''t stop it, only the programs it starts' } else { 'Rewrite it in PowerShell, or stop it with App Control' })
 }
 
 function Protect-Cell {
@@ -215,13 +245,18 @@ $wanted = @{}
 foreach ($type in $scriptTypes) { $wanted[$type] = 'Script' }
 foreach ($type in $officeTypes) { $wanted[$type] = 'Office file' }
 foreach ($type in $otherTypes + $oldOfficeTypes) { $wanted[$type] = 'Other' }
+foreach ($type in $accessTypes + $lockedAccessTypes) { $wanted[$type] = 'Access' }
+foreach ($type in $outlookTypes) { $wanted[$type] = 'Outlook' }
+foreach ($type in $visioTypes) { $wanted[$type] = 'Visio' }
+foreach ($type in $projectTypes) { $wanted[$type] = 'Project' }
+foreach ($type in $pythonTypes) { $wanted[$type] = 'Python' }
 if ($Programs) { foreach ($type in $programTypes) { $wanted[$type] = 'Program' } }
 
 $known = if ($SignedFiles) { Read-SignedFiles $SignedFiles }
 $inBrigalow = [ordered] @{}
 foreach ($state in $blocked, $keyOff, $questioned, $replaced, $renamed, $current, $unknown) { $inBrigalow[$state] = 0 }
 $counts = [ordered] @{}
-foreach ($state in $unsigned, $changed, $untrusted, $outdated, $signed, $macroSigned, $noMacros, $cannotSign, $unreadable) { $counts[$state] = 0 }
+foreach ($state in $unsigned, $changed, $untrusted, $outdated, $signed, $macroSigned, $noMacros, $cannotSign, $notChecked, $unreadable) { $counts[$state] = 0 }
 $perFolder = @{}
 $seen = 0
 $folders = 0
@@ -278,9 +313,13 @@ try {
                 try {
                     if ($kind -eq 'Office file') {
                         $result = Get-MacroState $item.FullName
-                    } elseif ($kind -eq 'Other') {
-                        $note = if ($type -in $oldOfficeTypes) { 'If it has macros, save it in a newer format first, such as .xlsm' } else { 'Rewrite it in PowerShell, or stop it with App Control' }
-                        $result = [pscustomobject] @{ State = $cannotSign; Signer = ''; Ends = ''; Note = $note }
+                    } elseif ($kind -notin 'Script', 'Program') {
+                        $result = if ($type -in $windowsChecks) { Get-SignatureState $item.FullName }
+                        if ($result -and $result.State -notin $unsigned, $unreadable) {
+                            $result.Note = 'Brigalow doesn''t sign this kind, so something else signed it'
+                        } elseif (-not $result -or $result.State -eq $unsigned) {
+                            $result = [pscustomobject] @{ State = $(if ($kind -eq 'Other') { $cannotSign } else { $notChecked }); Signer = ''; Ends = ''; Note = (Get-Advice $type) }
+                        }
                     } else {
                         $result = Get-SignatureState $item.FullName
                     }
@@ -292,7 +331,7 @@ try {
                 $here = ''
                 $why = ''
                 $who = $null
-                if ($known -and $kind -ne 'Other' -and $result.State -ne $unreadable) {
+                if ($known -and $kind -in 'Script', 'Office file', 'Program' -and $result.State -ne $unreadable) {
                     try {
                         $said = $known[(Get-Print $item.FullName)]
                         $here = if ($said) { $said[1] } else { $unknown }
@@ -312,7 +351,7 @@ try {
                     } catch { $why = $_.Exception.Message }
                 }
                 & $write $result.State $kind $item.Name $folder $result.Signer $result.Ends $item.LastWriteTime.ToString('yyyy-MM-dd HH:mm') $item.Length $result.Note $here $why $who
-                if ($result.State -in $unsigned, $changed, $outdated) {
+                if ($kind -ne 'Other' -and $result.State -in $unsigned, $changed, $outdated) {
                     $perFolder[$folder] = 1 + $perFolder[$folder]
                 }
                 # Programs each need a note about where they came from, so they're sent one at a time.

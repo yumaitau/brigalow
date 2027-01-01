@@ -1675,9 +1675,17 @@ fn folder_with(
             line: Some(4),
         });
     }
+    let takes = Takes {
+        macros: true,
+        ..Default::default()
+    };
+    let [database, script] =
+        ["Stock.accdb", "inventory.vbs"].map(|name| crate::intake::refusal(name, takes).unwrap());
     let old = "Brigalow can\u{2019}t sign macros in .xls files. In Office, use Save As to save it as .xlsm, then upload that.";
     for (path, why) in [
         ("Budget/Forecast.xls", old),
+        ("Stock/Stock.accdb", &database),
+        ("Vendor/inventory.vbs", &script),
         (
             "Vendor/Setup.ps1",
             "It already has a signature. Check in Windows that it\u{2019}s one you trust.",
@@ -1701,7 +1709,7 @@ fn folder_with(
         blocked_since: 0,
         signed: count(&["signed"]),
         stopped: count(&["blocked", "rejected", "expired", "failed"]),
-        left_out: 2,
+        left_out: 4,
     };
     let project = (Uuid::from_u128(2), "Internal scripts".to_string());
     let about = Folder {
@@ -5011,12 +5019,12 @@ fn folders_say_what_happened_and_never_decide() {
         );
     }
     let finished = page("folder-finished");
-    assert!(finished.contains(">Finished: 3 signed, 0 not signed, 2 not checked<"));
+    assert!(finished.contains(">Finished: 3 signed, 0 not signed, 4 not checked<"));
     assert!(!finished.contains("hx-get"));
     // One that stopped part way never looks finished.
     let stopped = page("folder-stopped");
-    assert!(stopped.contains("Only 8 of 120 files were sent") && !stopped.contains(">Finished"));
-    assert!(page("folder-sending").contains("Sending: 8 of 120 so far"));
+    assert!(stopped.contains("Only 10 of 120 files were sent") && !stopped.contains(">Finished"));
+    assert!(page("folder-sending").contains("Sending: 10 of 120 so far"));
     assert!(page("script-from-folder-decided").contains("Review the next file in Finance scripts"));
     assert!(review.contains(">Review the next file</a>"));
     for name in ["folders", "folder", "scripts", "scripts-with-everything"] {

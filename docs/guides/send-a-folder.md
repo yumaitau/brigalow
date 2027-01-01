@@ -68,7 +68,7 @@ Signed copies are in the same places under `-SignedFolder`. `Signing results.csv
 | **Blocked** or **Rejected** | It's dangerous, a reviewer said no, or whoever sent it withdrew it. The details say which | Follow the link to see why. Fix the original, then run it again |
 | **Couldn't finish** | Something went wrong during the checks | Run it again |
 | **Not reviewed in time** | Nobody decided before the time limit | Run it again to ask again |
-| **Can't be signed** | It's already signed, too big, or a kind that can't have a signature, such as `.bat` | Read the details. If it's your own script and already signed, use `-RemoveSignatures` |
+| **Can't be signed** | It's already signed, too big, or a kind that can't be sent from here, such as a `.bat` file, an Access database or a program. Brigalow didn't look inside those | Read the details, which say what to do about each kind. If it's your own script and already signed, use `-RemoveSignatures` |
 
 `$LASTEXITCODE` is 0 if everything that can be signed is, 2 if some are waiting for a reviewer or for a service that Brigalow can't reach, 3 if some weren't signed, and 1 if it had to stop.
 

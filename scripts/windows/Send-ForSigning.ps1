@@ -143,10 +143,13 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
 $scriptTypes = '.ps1', '.psm1', '.psd1', '.ps1xml'
-$sendTypes = $scriptTypes + @('.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.potm', '.ppam', '.ppsm')
-# These can run things too, but can't be sent from here. Brigalow's report lists them, so nobody forgets them.
+$officeTypes = '.docm', '.dotm', '.xlsm', '.xltm', '.xlam', '.pptm', '.potm', '.ppam', '.ppsm'
+$sendTypes = $scriptTypes + $officeTypes
+# These can run things too, or hold something that can, but can't be sent from here. Brigalow's report lists them, so nobody
+# forgets them. A test compares these lists with Brigalow's own.
 $listTypes = '.bat', '.cmd', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.hta', '.reg', '.scr', '.com',
-    '.doc', '.dot', '.xls', '.xlt', '.xla', '.xlsb', '.ppt', '.pot', '.pps', '.ppa', '.exe', '.dll', '.ocx', '.msi'
+    '.doc', '.dot', '.xls', '.xlt', '.xla', '.xlsb', '.ppt', '.pot', '.pps', '.ppa', '.exe', '.dll', '.ocx', '.msi',
+    '.accdb', '.mdb', '.accde', '.mde', '.accda', '.otm', '.vsdm', '.vssm', '.vstm', '.mpp', '.mpt', '.py', '.pyw'
 $biggest = 20MB
 # That a person has to decide isn't something the checks found.
 $reminders = 'macro-review', 'program-review', 'script-review', 'format-review'
@@ -1015,6 +1018,9 @@ try {
             if ($said.status -eq 'awaiting_approval' -and (Get-Field $said 'waiting_for')) { $result = 'Waiting for a service' }
             if (-not $details) { $details = $said.message }
             if ($said.id) { $link = "$site/orgs/$Organisation/scripts/$($said.id)" }
+        } elseif (-not $file.Send -and -not $details) {
+            # Only the first run tells Brigalow about these, and a build never does.
+            $details = 'This tool doesn''t send this kind of file. Brigalow didn''t check it'
         }
         if ($file.Saved) {
             $result = 'Signed'

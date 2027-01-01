@@ -1,6 +1,6 @@
 # Find out what's signed before you turn anything on
 
-Once Windows only runs signed scripts, the unsigned ones stop. `Get-SigningReport.ps1` tells you which ones those are first. It goes through a folder or a file share and lists every script and Office file with macros that it finds, and whether each one is signed.
+Once Windows only runs signed scripts, the unsigned ones stop. `Get-SigningReport.ps1` tells you which ones those are first. It goes through a folder or a file share and lists every script and Office file with macros that it finds, and whether each one is signed. It also lists files that Brigalow doesn't sign, such as `.bat` files and Access databases, so that a clean result doesn't hide them.
 
 **It only reads.** It never runs, changes, moves or uploads a file. If you ask, it also puts copies of the unsigned ones in new folders, ready to send to Brigalow.
 
@@ -34,11 +34,40 @@ On our test computer, it checked about 90 files a second on its own disk, and 30
 | **Has the newest macro signature** | It has the kind of signature ASD recommends | Open it in Office to see who signed it. This report can't tell |
 | **Signed** | Windows says the signature is good, and trusts who made it | Nothing |
 | **No macros** | An Office file that could hold macros, but doesn't | Save it as an ordinary file, such as `.xlsx` |
-| **Can't be signed** | A kind that can run things but can't have a signature Windows checks, such as `.bat` | Rewrite it in PowerShell. App Control can stop the rest |
+| **Brigalow can't sign it** | A kind that can run things but that Brigalow doesn't sign, such as `.bat`, `.vbs` or `.xls` | Read the note beside it, or [the list below](#files-that-brigalow-doesnt-sign) |
+| **Not checked** | An Access, Outlook, Visio, Project or Python file. The report goes by its name and doesn't open it, so it doesn't know whether there are macros or a signature | Ask its owner. [What to do about each](#files-that-it-doesnt-check) |
 | **Couldn't be read** | You don't have permission, or it has a password | Ask its owner. **Don't assume it's fine** |
 | **Not followed** | A link to another folder | Add the folder it points to, if you want it checked |
 
 ![The report, sorted into columns](../proof/signing-report/report-grid.png)
+
+### Files that Brigalow doesn't sign
+
+| Files | Can Windows check a signature on one? | What to do |
+| --- | --- | --- |
+| `.vbs`, `.vbe`, `.js`, `.jse`, `.wsf` | **Yes,** if something other than Brigalow signed it. If so, the report says **Signed**, **Changed after signing** or **Signed, but not trusted here**, and who signed it | If it has no signature, rewrite it in PowerShell, or stop it with App Control |
+| `.bat`, `.cmd` | No | Rewrite it in PowerShell. **App Control can't stop a batch file itself,** only the programs it starts |
+| `.hta`, `.wsh` | No | Rewrite it in PowerShell, or stop it with App Control |
+| Older Office files, such as `.doc`, `.xls`, `.xlsb` and `.ppt` | Office does that, not Windows | If it has macros, save it in a newer format, such as `.xlsm`. Brigalow can sign that |
+
+We tested which kinds Windows can sign and check. **We didn't test whether Windows refuses to run an unsigned or changed `.vbs`, `.js` or `.wsf` file,** so don't count on it.
+
+A folder with a website in it can have thousands of `.js` files. The report checks each one's signature, so it takes longer than it did in 1.119.
+
+### Files that it doesn't check
+
+These have **Not checked** under **Result**, and their program's name under **Kind**, so you can filter for them. The report never says that one has macros, because it doesn't know. It doesn't read them either, so a big database doesn't slow it down.
+
+| Kind | Files | What to do |
+| --- | --- | --- |
+| **Access** | `.accdb`, `.mdb`, `.accda` | Ask its owner whether it has macros or code. If people need it, keep it in a trusted location that only a few people can change |
+| **Access** | `.accde`, `.mde` | The same, and ask for the original too. Nobody can read any code in these |
+| **Outlook** | `.otm` | Outlook keeps one person's macros in a file called `VbaProject.otm`. Ask whose it is. If they need the macros, they can sign them in Outlook's macro editor with a certificate of their own. If not, close Outlook and delete the file |
+| **Visio** | `.vsdm`, `.vssm`, `.vstm` | Ask its owner. If it doesn't need macros, save it as `.vsdx`, `.vssx` or `.vstx` in Visio |
+| **Project** | `.mpp`, `.mpt` | Ask its owner. If it has macros that nobody needs, delete them in Project |
+| **Python** | `.py`, `.pyw` | Windows can't check a signature on one. Rewrite it in PowerShell, or keep it where only a few people can change it. Where nobody needs Python, App Control can stop Python itself |
+
+**These lines are new after version 1.119.** Before that, the report didn't mention those files at all, **Brigalow can't sign it** was called **Can't be signed**, and a signed `.vbs` file got that result too. The columns are the same. If you compare with an older report, or filter on the old words, allow for both.
 
 Add `-Programs` to check `.exe`, `.dll`, `.ocx` and `.msi` files too. There are usually a lot more of them.
 
@@ -93,6 +122,7 @@ Nothing is sent anywhere. The script compares fingerprints on your computer. You
 ## What it can't tell you
 
 - **Whether a macro signature is good.** It can see which kind a file has. Only Office can check it.
+- **Whether an Access, Outlook, Visio, Project or Python file has macros, code or a signature.** It only says that the file is there.
 - **Whether a script is safe.** A signed one only shows who signed it.
 - **What's on people's own computers.** Run it there too, or use App Control's audit mode, which records what would have been stopped.
 

@@ -44,11 +44,12 @@ const PAGE: usize = 200;
 /// Signed copies in one .zip file, so a download can't outlast the network's patience.
 const ZIP_FILES: usize = 250;
 const ZIP_BYTES: usize = 100 * 1_048_576;
-/// Files that can run things on Windows, but that Brigalow can't sign. The report lists them, so nobody thinks
-/// a clean result covers them.
-const NOTED: [&str; 22] = [
+/// Files that can run things on Windows, or hold something that can, but that Brigalow doesn't sign. The report lists
+/// them, so nobody thinks a clean result covers them.
+const NOTED: [&str; 35] = [
     "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "scr", "com", "doc",
-    "dot", "xls", "xlt", "xla", "xlsb", "ppt", "pot", "pps", "ppa",
+    "dot", "xls", "xlt", "xla", "xlsb", "ppt", "pot", "pps", "ppa", "accdb", "mdb", "accde", "mde",
+    "accda", "otm", "vsdm", "vssm", "vstm", "mpp", "mpt", "py", "pyw",
 ];
 /// How long to wait for someone to read more of a download.
 const STALLED: Duration = Duration::from_secs(60);
@@ -1422,12 +1423,81 @@ async fn signed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     fn file(path: &str, size: usize) -> Ready {
         Ready {
             path: path.into(),
             id: Uuid::nil(),
             size,
             at: None,
+        }
+    }
+    /// The endings that a tool outside this program has under this name.
+    fn endings(tool: &str, name: &str) -> BTreeSet<String> {
+        let (_, rest) = tool.split_once(&format!("\n{name} = ")).expect(name);
+        // A list goes on to the next line after a comma.
+        let mut list = String::new();
+        for line in rest.lines() {
+            list += line;
+            if !line.trim_end().ends_with(',') {
+                break;
+            }
+        }
+        let found = list.split(['\'', '"']).filter_map(|s| s.strip_prefix('.'));
+        found.map(str::to_owned).collect()
+    }
+    /// The tools run without Brigalow, so each has lists of its own.
+    #[test]
+    fn the_tools_agree_about_what_can_be_signed() {
+        use brigalow_core::intake::{MACRO_ENDINGS, PROGRAM_ENDINGS, SCRIPT_ENDINGS};
+        let set = |all: &[&str]| all.iter().map(|e| e.to_string()).collect::<BTreeSet<_>>();
+        let send = include_str!("../../../scripts/windows/Send-ForSigning.ps1");
+        let report = include_str!("../../../scripts/windows/Get-SigningReport.ps1");
+        let sandbox = include_str!("../../../deploy/sandbox/supervisor.py");
+        for (tool, scripts, macros) in [
+            (send, "$scriptTypes", "$officeTypes"),
+            (report, "$scriptTypes", "$officeTypes"),
+            (sandbox, "SCRIPTS", "MACROS"),
+        ] {
+            assert_eq!(endings(tool, scripts), set(&SCRIPT_ENDINGS));
+            assert_eq!(endings(tool, macros), set(&MACRO_ENDINGS));
+        }
+        assert_eq!(endings(report, "$programTypes"), set(&PROGRAM_ENDINGS));
+        // And about what can't.
+        let noted = set(&NOTED);
+        let programs = set(&PROGRAM_ENDINGS);
+        assert_eq!(endings(send, "$listTypes"), &noted | &programs);
+        let listed: BTreeSet<_> = [
+            "$otherTypes",
+            "$oldOfficeTypes",
+            "$accessTypes",
+            "$lockedAccessTypes",
+            "$outlookTypes",
+            "$visioTypes",
+            "$projectTypes",
+            "$pythonTypes",
+        ]
+        .into_iter()
+        .flat_map(|name| endings(report, name))
+        .collect();
+        // The signing report never had these three.
+        assert_eq!(&listed | &set(&["reg", "scr", "com"]), noted);
+        assert_eq!(
+            endings(report, "$windowsChecks"),
+            set(&intake::WINDOWS_CHECKS)
+        );
+        // Everything that's only listed has a reason that says more than what Brigalow does sign.
+        let takes = Takes {
+            macros: true,
+            programs: true,
+            ..Default::default()
+        };
+        for end in NOTED {
+            let why = intake::refusal(&format!("a.{end}"), takes).expect(end);
+            let program = matches!(end, "scr" | "com");
+            assert!(program || !why.starts_with("Only "), "{end}: {why}");
+            // The most that the database keeps.
+            assert!(why.chars().count() <= 500, "{end}: {why}");
         }
     }
     #[test]

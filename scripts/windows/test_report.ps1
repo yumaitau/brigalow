@@ -41,6 +41,18 @@ try {
     & $write "$share\Odd [names]\=1+1.ps1"
     & $write "$share\Odd [names]\  =1+1.ps1"
     & $write "$share\Old\start.bat"
+    # One of each kind that Brigalow doesn't sign.
+    [void] (New-Item -ItemType Directory "$share\Kinds")
+    $advice = [ordered] @{
+        'a.bat' = 'can''t check*App Control can''t stop it'; 'a.cmd' = 'can''t check*App Control can''t stop it'; 'a.hta' = 'can''t check*'; 'a.wsh' = 'can''t check*'
+        'a.vbs' = 'can check*doesn''t sign*'; 'a.vbe' = 'can check*doesn''t sign*'; 'a.js' = 'can check*doesn''t sign*'; 'a.jse' = 'can check*doesn''t sign*'; 'a.wsf' = 'can check*doesn''t sign*'
+        'a.xls' = 'newer format*'; 'a.pps' = 'newer format*'
+    }
+    $byHand = [ordered] @{
+        'a.accdb' = 'Access'; 'a.mdb' = 'Access'; 'a.accda' = 'Access'; 'a.accde' = 'Access'; 'a.mde' = 'Access'; 'VbaProject.otm' = 'Outlook'
+        'a.vsdm' = 'Visio'; 'a.vssm' = 'Visio'; 'a.vstm' = 'Visio'; 'a.mpp' = 'Project'; 'a.mpt' = 'Project'; 'a.py' = 'Python'; 'a.PYW' = 'Python'
+    }
+    foreach ($name in @($advice.Keys) + @($byHand.Keys)) { & $write "$share\Kinds\$name" }
     & $write "$share\Old\notes.txt"
     & $write "$share\Old\figures.xls"
     & $write "$share\Old\password.xlsm" 'not a zip file'
@@ -48,11 +60,38 @@ try {
     [IO.File]::WriteAllText("$share\wide.ps1", $script, [Text.Encoding]::Unicode)
     & $zip "$share\none.xlsm" 'workbook.xml'
     & $zip "$share\macros.xlsm" 'vbaProject.bin'
+    & $zip "$share\show.ppsm" 'vbaProject.bin'
     & $zip "$share\older.xlsm" 'vbaProject.bin', 'vbaProjectSignature.bin', 'vbaProjectSignatureAgile.bin'
     & $zip "$share\newest.xlsm" 'vbaProject.bin', 'vbaProjectSignature.bin', 'vbaProjectSignatureV3.bin'
     [IO.File]::Copy("$env:SystemRoot\System32\whoami.exe", "$share\tool.exe")
     foreach ($name in 'signed', 'changed') { [void] (Set-AuthenticodeSignature "$share\$name.ps1" $ours -HashAlgorithm SHA256) }
     [void] (Set-AuthenticodeSignature "$share\theirs.ps1" $theirs -HashAlgorithm SHA256)
+    # What Windows can sign and check, whoever signs it. The report and Brigalow both say so to people.
+    $signable = [ordered] @{
+        'ps1' = '# Hello'; 'ps1xml' = '<Configuration><!-- Hello --></Configuration>'; 'vbs' = "' Hello"; 'vbe' = "' Hello"; 'js' = '// Hello'; 'jse' = '// Hello'
+        'wsf' = '<job><script language="VBScript">WScript.Echo "Hello"</script></job>'
+    }
+    [void] (New-Item -ItemType Directory "$share\Windows")
+    foreach ($type in $signable.Keys) {
+        foreach ($name in 'kept', 'edited') {
+            $file = "$share\Windows\$name.$type"
+            # Windows Script Host can't run a file that starts with a byte order mark.
+            [IO.File]::WriteAllText($file, "$($signable[$type])`r`n", [Text.Encoding]::ASCII)
+            [void] (Set-AuthenticodeSignature $file $ours -HashAlgorithm SHA256)
+        }
+        Check "Windows can sign a .$type file, and check it" ((Get-AuthenticodeSignature $file).Status -eq 'Valid')
+        # One letter, and every other byte stays as it was.
+        $plain = [Text.Encoding]::GetEncoding(28591)
+        $text = $plain.GetString([IO.File]::ReadAllBytes($file))
+        [IO.File]::WriteAllBytes($file, $plain.GetBytes($text.Remove($text.IndexOf('Hello') + 1, 1).Insert($text.IndexOf('Hello') + 1, 'u')))
+        Check "and sees that a .$type file was changed" ((Get-AuthenticodeSignature $file).Status -eq 'HashMismatch')
+    }
+    foreach ($type in 'bat', 'cmd', 'hta', 'wsh', 'reg', 'py') {
+        $file = Join-Path $work "refused.$type"
+        & $write $file
+        try { [void] (Set-AuthenticodeSignature $file $ours -HashAlgorithm SHA256) } catch { $null = $_ }
+        Check "Windows can't sign a .$type file" ((Get-AuthenticodeSignature $file).Status -ne 'Valid')
+    }
     $text = [IO.File]::ReadAllText("$share\changed.ps1")
     [IO.File]::WriteAllText("$share\changed.ps1", $text.Replace('Get-Date', 'Get-Host'), (New-Object Text.UTF8Encoding($true)))
     # A link that leads back to where it started, which would never end if it were followed.
@@ -63,7 +102,9 @@ try {
     $before = Get-ChildItem $share -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*\back\*' } | ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }
 
     $report = Join-Path $work 'report.csv'
-    $said = & $tool -Path $share -Report $report -BatchFolder "$work\ToSign" -BatchSize 4 | Out-String
+    # Somebody has this one open, so that nobody else can. The report only needs its name.
+    $open = [IO.File]::Open("$share\Kinds\a.accdb", 'Open', 'ReadWrite', 'None')
+    try { $said = & $tool -Path $share -Report $report -BatchFolder "$work\ToSign" -BatchSize 4 | Out-String } finally { $open.Dispose() }
     $rows = Import-Csv -LiteralPath $report
     $result = { param($Name, $Folder = $share) $rows | Where-Object { $_.File -eq $Name -and $_.Folder -eq $Folder } | ForEach-Object { $_.Result } }
 
@@ -79,8 +120,21 @@ try {
     Check 'letters from other languages' ((& $result $odd "$share\Odd [names]") -eq 'Not signed')
     Check 'a name Excel would run as a formula' ((& $result "'=1+1.ps1" "$share\Odd [names]") -eq 'Not signed')
     Check 'a name with leading spaces before a formula' ((& $result "'  =1+1.ps1" "$share\Odd [names]") -eq 'Not signed')
-    Check 'a batch file' ((& $result 'start.bat' "$share\Old") -eq "Can't be signed")
-    Check 'an old workbook' ((& $result 'figures.xls' "$share\Old") -eq "Can't be signed")
+    Check 'a batch file' ((& $result 'start.bat' "$share\Old") -eq "Brigalow can't sign it")
+    Check 'an old workbook' ((& $result 'figures.xls' "$share\Old") -eq "Brigalow can't sign it")
+    $kinds = @{}
+    foreach ($row in $rows | Where-Object Folder -eq "$share\Kinds") { $kinds[$row.File] = $row }
+    foreach ($name in $advice.Keys) { Check "what to do about $name" ($kinds[$name].Result -eq "Brigalow can't sign it" -and $kinds[$name].Kind -eq 'Other' -and $kinds[$name].Note -like "*$($advice[$name])*") }
+    foreach ($name in $byHand.Keys) { Check "$name has a group of its own" ($kinds[$name].Result -eq 'Not checked' -and $kinds[$name].Kind -eq $byHand[$name] -and $kinds[$name].Note) }
+    foreach ($type in 'vbs', 'vbe', 'js', 'jse', 'wsf') {
+        $row = $rows | Where-Object File -eq "kept.$type"
+        Check "who signed a .$type file" ($row.Result -eq 'Signed' -and $row.'Signed by' -eq 'Example Department' -and $row.Note -like '*something else signed it')
+        Check "a .$type file that was changed" (($rows | Where-Object File -eq "edited.$type").Result -eq 'Changed after signing')
+    }
+    Check 'it never says that one has macros' (-not ($kinds.Values | Where-Object { $_.Note -match '\bhas (macros|code)' -and $_.Note -notlike 'If it has*' }))
+    Check 'the columns haven''t changed' (($rows[0].PSObject.Properties.Name -join '|') -eq 'Result|Kind|File|Folder|Signed by|Certificate ends|Last changed|Bytes|Note')
+    Check 'the summary counts the ones it didn''t check' ($said -match '(?m)^\s+13\s+Not checked')
+    Check 'unsigned macros in a slide show' ((& $result 'show.ppsm') -eq 'Not signed')
     Check 'a workbook with a password' ((& $result 'password.xlsm' "$share\Old") -eq "Couldn't be read")
     Check 'a workbook without macros' ((& $result 'none.xlsm') -eq 'No macros')
     Check 'unsigned macros' ((& $result 'macros.xlsm') -eq 'Not signed')
@@ -90,11 +144,11 @@ try {
     Check 'programs are left out unless asked for' (-not (& $result 'tool.exe'))
     Check 'a link is listed and not followed' ((& $result 'back' "$share\Finance") -eq 'Not followed' -and -not ($rows | Where-Object { $_.Folder -like '*\back*' }))
     Check 'a folder it can''t open is listed' (@($rows | Where-Object { $_.Kind -eq 'Folder' -and $_.Folder -eq "$share\Locked" -and $_.Result -eq "Couldn't be read" }).Count -eq 1)
-    Check 'the summary counts the unsigned files' ($said -match '(?m)^\s+9\s+Not signed')
+    Check 'the summary counts the unsigned files' ($said -match '(?m)^\s+10\s+Not signed')
 
     $copies = @(Get-ChildItem -LiteralPath "$work\ToSign" -Recurse -File)
     $batches = @(Get-ChildItem -LiteralPath "$work\ToSign" -Directory)
-    Check 'unsigned files and older macros are copied, and nothing else' ($copies.Count -eq 10 -and -not ($copies | Where-Object { $_.Name -in 'signed.ps1', 'changed.ps1', 'theirs.ps1', 'none.xlsm', 'newest.xlsm', 'start.bat' }))
+    Check 'unsigned files and older macros are copied, and nothing else' ($copies.Count -eq 11 -and -not ($copies | Where-Object { $_.Name -like 'a.*' -or $_.Name -in 'VbaProject.otm', 'signed.ps1', 'changed.ps1', 'theirs.ps1', 'none.xlsm', 'newest.xlsm', 'start.bat' }))
     Check 'in batches of the size asked for' ($batches.Count -eq 3 -and -not ($batches | Where-Object { @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File).Count -gt 4 }))
     Check 'each keeps its folders' (@($copies | Where-Object { $_.FullName -match '\\Batch \d{3}\\scripts\\Finance\\Month end\\plain\.ps1$' }).Count -eq 1)
 
@@ -139,6 +193,7 @@ try {
     Check 'one whose key was turned off' ((& $here 'older.xlsm') -eq 'Signed with a key that was turned off')
     $one = $rows | Where-Object { $_.File -eq 'signed.ps1' -and $_.Folder -eq $share }
     Check 'who was behind each one' ($one.'Uploaded by' -eq 'Sam Riley' -and $one.'Approved by' -eq 'Alex Chen for signed.ps1' -and $one.'Ticket or change number' -eq 'CHG-7' -and $one.Link -eq 'https://brigalow.example/1')
+    Check 'files of a kind that Brigalow doesn''t sign aren''t compared' (-not ($rows | Where-Object { $_.Kind -notin 'Script', 'Office file', 'Program' -and ($_.'In Brigalow' -or $_.'About that') }))
     Check 'nobody is behind one that Brigalow didn''t sign' (-not ($rows | Where-Object File -eq 'plain.ps1' | Select-Object -First 1).'Approved by')
     Check 'the summary counts them' ($said -match '(?m)^\s+3\s+Current' -and $said -match '(?m)^\s+1\s+Signed under another name' -and $said -match '(?m)^\s+1\s+Blocked since')
     Check 'any other spreadsheet is refused' (& $refused @{ Path = $share; Report = "$work\e.csv"; SignedFiles = $report })

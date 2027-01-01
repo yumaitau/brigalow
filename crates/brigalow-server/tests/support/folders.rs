@@ -891,6 +891,7 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
         ("path=Big.ps1&skipped=big", b"", "left_out"),
         ("path=..%2FEscape.ps1", clean, "left_out"),
         ("path=Tools%2Fagent.exe", b"MZ", "left_out"),
+        ("path=Stock.accdb&skipped=not_sent", b"", "left_out"),
         // Windows would put one of these on top of the other, whatever is in them.
         ("path=print%2FGET-batch.ps1", b"Get-Date\r\n", "left_out"),
         ("path=PRINT%2FGet-Batch.ps1", clean, "left_out"),
@@ -916,7 +917,7 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         all = look().await;
     }
-    let counts = json!({"files":7,"busy":0,"review":1,"signed":1,"blocked_since_signed":0,"stopped":0,"left_out":5});
+    let counts = json!({"files":8,"busy":0,"review":1,"signed":1,"blocked_since_signed":0,"stopped":0,"left_out":6});
     assert_eq!(all["counts"], counts, "{all}");
     let file = |all: &Value, path: &str| {
         let files = all["files"].as_array().unwrap();
@@ -931,6 +932,11 @@ pub(crate) async fn a_token_can_send_one(f: &Fixture, tokens: [&str; 2], reviewe
         (&json!("signed"), &json!("awaiting_approval"))
     );
     assert_eq!(file(&all, "Tools/agent.exe")["status"], "left_out");
+    let why = file(&all, "Stock.accdb")["message"].to_string();
+    assert!(
+        why.contains("can\u{2019}t tell whether this one has macros"),
+        "{why}"
+    );
     for twin in ["print/GET-batch.ps1", "PRINT/Get-Batch.ps1"] {
         let why = file(&all, twin)["message"].to_string();
         assert!(why.contains("apart from capital letters"), "{why}");
