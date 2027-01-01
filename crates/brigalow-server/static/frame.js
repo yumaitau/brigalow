@@ -12,95 +12,156 @@
   });
   // The filters close with Escape, or when someone goes on with something else. Their button still opens and closes them
   // without this.
-  const open = () => document.querySelectorAll(".filter[open]");
+  const lists = () => document.querySelectorAll(".filter[open]");
   addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    for (const filter of open()) {
+    for (const filter of lists()) {
       if (filter.contains(document.activeElement)) filter.querySelector("summary").focus();
       filter.open = false;
     }
   });
   // A click, not the press before it: on a phone, closing moves the page up, and the finger would land on another file.
   addEventListener("click", (event) => {
-    for (const filter of open()) if (!filter.contains(event.target)) filter.open = false;
+    if (event.target.closest?.(".lock-warning")) return;
+    for (const filter of lists()) if (!filter.contains(event.target)) filter.open = false;
   });
   // A page that nobody is using locks. The server decides, and this hides what's on the screen. Reading sends nothing by
   // itself, so this says every half minute whether somebody has used the page since. Another tab may be in use, so it asks.
   const app = document.querySelector("[data-lock]");
-  if (app) {
-    const limit = app.dataset.lock * 1000;
-    let used = Date.now();
-    let told = used;
-    // Somebody was away for too long, even if they're back now. The computer may have been asleep.
-    let away = false;
-    const ask = (headers) => fetch(app.dataset.active, { headers });
-    const hide = () => location.replace(location.pathname + location.search);
-    // Two minutes before, it says so. Somebody who listens to a page with a screen reader may not have pressed a key that
-    // reaches it. An alert is only read out when its words arrive, so they're put in then. It's a popover so that it's above
-    // a box that asks for a reason.
-    const warning = document.querySelector("[data-lock-warning]");
-    const words = document.querySelector("[data-lock-words]");
-    const aloud = document.querySelector("[data-lock-aloud]");
-    let before;
-    const warn = (soon) => {
-      if (soon === !!warning.firstChild) return;
-      if (soon) {
-        aloud.textContent = "";
-        before = document.activeElement;
-        warning.showPopover();
-        warning.append(words.content.cloneNode(true));
-        return;
-      }
-      const inside = warning.contains(document.activeElement);
-      warning.replaceChildren();
-      warning.hidePopover();
-      aloud.textContent = away ? "" : "This page will stay open.";
-      // Back to where they were, without moving the page.
-      if (inside) (before?.isConnected && before !== document.body ? before : document.querySelector("main")).focus({ preventScroll: true });
-    };
-    // Somebody used this site in another tab, and the server counts that too.
-    const tabs = new BroadcastChannel(app.dataset.active);
-    tabs.addEventListener("message", ({ data }) => {
-      if (away || data <= used || data > Date.now()) return;
-      used = data;
-      told = Math.max(told, data);
-      warn(false);
-    });
-    const tell = () => {
-      told = Date.now();
-      tabs.postMessage(used);
-      return ask({});
-    };
-    const using = (event) => {
-      const now = Date.now();
-      away ||= now - used >= limit;
-      used = now;
-      if (away || !warning.firstChild) return;
-      // The button takes the warning away when it's let go, or there'd be nothing left to press.
-      if (event.type !== "click" && warning.contains(event.target)) return;
-      warn(false);
-      // The server hears at once. If it has already ended the session, they shouldn't go on typing.
-      tell().then((answer) => answer.status === 401 && hide(), () => {});
-    };
-    // Not scrolling by itself: a page that refreshes can scroll without anybody there.
-    for (const kind of ["pointerdown", "pointermove", "click", "keydown", "wheel", "touchmove"]) {
-      addEventListener(kind, using, { passive: true, capture: true });
+  if (!app) return;
+  const limit = app.dataset.lock * 1000;
+  let used = Date.now();
+  let told = used;
+  // Somebody was away for too long, even if they're back now. The computer may have been asleep.
+  let away = false;
+  const ask = (headers) => fetch(app.dataset.active, { headers });
+  const hide = () => location.replace(location.pathname + location.search);
+  // Two minutes before, it says so. Somebody who listens to a page with a screen reader may not have pressed a key that
+  // reaches it. An alert is only read out when its words arrive, so they're put in then. It's a popover so that it's above
+  // a box that asks for a reason.
+  const warning = document.querySelector("[data-lock-warning]");
+  const home = warning.parentElement;
+  const aloud = document.querySelector("[data-lock-aloud]");
+  const words = (which) => document.querySelector(`[data-lock-${which}]`).content.cloneNode(true);
+  // "soon" while it warns. "kept" once somebody is back, until they've had time to see that.
+  let shows = "";
+  let before;
+  let leaving;
+  const warn = () => {
+    aloud.textContent = "";
+    before = document.activeElement;
+    // A browser closes an open box when somebody presses outside it, and this has to be inside for that.
+    (document.querySelector(".dialog:popover-open") ?? home).prepend(warning);
+    warning.showPopover();
+    warning.append(words("words"));
+    shows = "soon";
+  };
+  const clear = () => {
+    clearTimeout(leaving);
+    shows = "";
+    const inside = warning.contains(document.activeElement);
+    warning.replaceChildren();
+    warning.hidePopover();
+    home.prepend(warning);
+    // Back to where they were, without moving the page.
+    if (inside) (before?.checkVisibility() && before !== document.body ? before : document.querySelector("main")).focus({ preventScroll: true });
+  };
+  // Never while somebody may be about to press it, or they'd press what's under it.
+  const leave = () => {
+    if (warning.matches(":hover") || warning.contains(document.activeElement)) leaving = setTimeout(leave, 1000);
+    else clear();
+  };
+  const stay = (pressed) => {
+    if (!shows) return;
+    if (pressed) {
+      clear();
+      aloud.textContent = "This page will stay open.";
+    } else if (shows === "soon") {
+      shows = "kept";
+      const old = warning.querySelector("p");
+      const { width, height } = old.getBoundingClientRect();
+      old.replaceWith(words("kept"));
+      // The button stays where it is, because somebody may be on the way to it.
+      Object.assign(warning.querySelector("p").style, { minWidth: `${width}px`, minHeight: `${height}px` });
+      leaving = setTimeout(leave, 5000);
     }
-    setInterval(() => {
-      const now = Date.now();
-      away ||= now - used >= limit;
-      // Only until it locks. If the server then says that it's still in use, there's nothing to warn about.
-      warn(!away && now - used >= limit - Math.min(120000, limit / 2));
-      if (away) {
-        // Without an answer, nobody knows, so it hides.
-        ask({ "HX-Request": "true" }).then((answer) => {
-          if (answer.status === 401) hide();
-          else away = Date.now() - used >= limit;
-        }, hide);
-      } else if (used > told && now - told >= 30000) {
-        // Once the hour is over, what somebody is typing stays on the screen until they leave it.
-        tell().catch(() => {});
-      }
-    }, 10000);
+  };
+  // Somebody used this site in another tab, and the server counts that too.
+  const tabs = new BroadcastChannel(app.dataset.active);
+  tabs.addEventListener("message", ({ data }) => {
+    if (away || data <= used || data > Date.now()) return;
+    used = data;
+    told = Math.max(told, data);
+    stay(false);
+  });
+  let telling = false;
+  let pressed = false;
+  // When the server last didn't answer.
+  let failed = 0;
+  const tell = async () => {
+    if (telling) return;
+    const warned = shows === "soon";
+    telling = true;
+    told = Date.now();
+    tabs.postMessage(used);
+    try {
+      const { ok, status } = await ask({});
+      if (ok) stay(pressed);
+      // If it has already ended the session, they shouldn't go on typing. Without a warning, what somebody is typing stays
+      // on the screen until they leave it.
+      else if (status === 401 && warned) hide();
+      else failed = Date.now();
+    } catch {
+      failed = Date.now();
+    }
+    telling = pressed = false;
+  };
+  const using = (event) => {
+    const now = Date.now();
+    away ||= now - used >= limit;
+    used = now;
+    // The server hears at once. The warning only says that the page stays open once the server has said so.
+    if (!away && shows === "soon" && (event.type === "click" || now - failed >= 5000)) tell();
+  };
+  // Not scrolling by itself: a page that refreshes can scroll without anybody there.
+  for (const kind of ["pointerdown", "pointermove", "click", "keydown", "wheel", "touchmove"]) {
+    addEventListener(kind, using, { passive: true, capture: true });
   }
+  warning.addEventListener("click", ({ target }) => {
+    if (!target.closest("button")) return;
+    if (telling) pressed = true;
+    else if (shows === "kept") stay(true);
+  });
+  // Pressing it doesn't take somebody out of what they're typing.
+  warning.addEventListener("mousedown", (event) => event.preventDefault());
+  // If a box opens or closes now, somebody is using the page, and the warning would be on the wrong side of it.
+  addEventListener("toggle", ({ target }) => shows && target.matches?.(".dialog") && clear(), true);
+  // The server counts every file of a folder that it's sent. So this page is in use, and so are the others.
+  addEventListener("brigalow:sent", () => {
+    if (away) return;
+    used = told = Date.now();
+    tabs.postMessage(used);
+    stay(false);
+  });
+  setInterval(() => {
+    const now = Date.now();
+    away ||= now - used >= limit;
+    if (away) {
+      // Only until it locks. If the server then says that it's still in use, there's nothing to warn about.
+      if (shows) clear();
+      // Without an answer, nobody knows, so it hides.
+      ask({ "HX-Request": "true" }).then((answer) => {
+        if (answer.status === 401) hide();
+        else away = Date.now() - used >= limit;
+      }, hide);
+    } else if (now - used >= limit - Math.min(120000, limit / 2)) {
+      if (shows === "kept") clear();
+      if (!shows) warn();
+    } else if (used > told && now - told >= 30000) {
+      tell();
+    } else if (shows === "soon" && now - used < 30000) {
+      // Somebody is back, and the server didn't answer. Not for long, because asking counts as use.
+      tell();
+    }
+  }, 10000);
 })();
