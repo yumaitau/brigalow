@@ -684,10 +684,10 @@ async fn at_siem_01_every_entry_arrives_even_after_an_outage() {
     f.store.close().await;
     f.admin.close().await;
 }
-/// AT-ID-09: a session that nobody uses locks, signing out also signs out of the identity provider, and the audit log has
+/// AT-ID-10: a session that nobody uses locks, signing out also signs out of the identity provider, and the audit log has
 /// the network address and what was refused.
 #[tokio::test]
-async fn at_id_09_an_unused_session_locks_and_refusals_are_written_down() {
+async fn at_id_10_an_unused_session_locks_and_refusals_are_written_down() {
     let mut f = fixture().await;
     let org = f.orgs[0];
     let mut state = people_state(&f, org);

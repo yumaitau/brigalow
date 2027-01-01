@@ -11,7 +11,7 @@ How Brigalow relates to the controls in the Australian Government's [Information
 | **Agency's task** | Brigalow does nothing for this one |
 | **Not applicable** | The control is about something Brigalow doesn't have |
 
-Evidence was checked against the source on 1 January 2027, for version 1.116. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+Evidence was checked against the source on 1 January 2027, for version 1.117. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
 
 ## Application control
 
@@ -63,10 +63,10 @@ Brigalow has no passwords of its own. People sign in through your identity provi
 | ism-2049: signing in again when privileges change | Partly supports | A change made in Brigalow ends that person's sessions at once. **After a change to a group, they aren't asked again straight away:** it counts within 5 minutes for approving and giving access on the website, and within an hour for the rest | Block people who leave in Brigalow, and not only in the group | AT-USR-01, AT-ID-08 |
 | ism-0430: access ends the same day | Partly supports | Blocking somebody ends their sessions and API tokens at once. A build that's trusted without a token stays open until you cut it off (SOP 27). There's no automatic link to your staff system | Follow SOP 3, which says how long each way in stays open | AT-USR-01 |
 | ism-1404 and 1648: access ends after 45 days without use | Partly supports | Lists how long ago each person signed in. It doesn't turn anyone off | Use that list in your access review (SOP 5) | AT-USR-01 |
-| ism-0428: session lock after 15 minutes, 12 hours at most, then signing in with everything again | Partly supports | Locks after 15 minutes without use, hides the page, and ends after an hour whatever happens. Then it asks your provider for a full sign-in. **Somebody who knows how can take that request out of the address, unless your provider sends the time of the last sign-in.** A site from before version 1.109 doesn't lock until you turn it on | Turn it on with `--lock-after 15`, add the `auth_time` claim, and lock the computer too | AT-ID-09 |
+| ism-0428: session lock after 15 minutes, 12 hours at most, then signing in with everything again | Partly supports | Locks after 15 minutes without use, hides the page, and ends after an hour whatever happens. Then it asks your provider for a full sign-in. **Somebody who knows how can take that request out of the address, unless your provider sends the time of the last sign-in.** A site from before version 1.109 doesn't lock until you turn it on | Turn it on with `--lock-after 15`, add the `auth_time` claim, and lock the computer too | AT-ID-10 |
 | ism-2063: cookie flags | Supports | `HttpOnly`, `Secure` and `SameSite=Strict` | | AT-WEB-01 |
 | ism-2065 and 2066: session identifiers, kept on the server | Supports | 256 random bits. The server keeps only a hash, and can end any session | | AT-WEB-01, AT-USR-01 |
-| ism-2067: single logout | Partly supports | Signing out of Brigalow signs you out of your provider too, once it's set up. **Signing out somewhere else doesn't end the session in Brigalow,** which then lasts an hour at most | Set `logout_url` if you don't use the Azure tool | AT-ID-09 |
+| ism-2067: single logout | Partly supports | Signing out of Brigalow signs you out of your provider too, once it's set up. **Signing out somewhere else doesn't end the session in Brigalow,** which then lasts an hour at most | Set `logout_url` if you don't use the Azure tool | AT-ID-10 |
 | ism-0408: logon banner | Agency's task | Has no banner of its own | Use your provider's sign-in page, such as company branding in Entra ID | |
 | ism-1611, 1612, 1614 and 1615: break glass accounts | Agency's task | Nothing special: such an account is an administrator like any other | Keep one in your provider, and test it | [Azure guide](../documents/source/azure/01-guide.md), section "Protect sign-in" |
 | ism-1613: their use is logged | Supports | Their sign-ins, decisions, downloads and changes are logged. Pages they open aren't | Set an alert for the account's name in your SIEM | AT-AUD-01 |

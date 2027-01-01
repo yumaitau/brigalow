@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AT-OPS-06: installs Brigalow with Docker from the folder that offline.py makes, with no internet access, then backs it up,
+"""AT-OPS-07: installs Brigalow with Docker from the folder that offline.py makes, with no internet access, then backs it up,
 loses the database and restores it. It follows deploy/production/README.md.
 
 Only for a Linux computer you can throw away, such as a GitHub runner: it changes the firewall, and needs sudo.
@@ -249,4 +249,4 @@ with tempfile.TemporaryDirectory(prefix="brigalow-offline-") as temporary:
     finally:
         run("sudo", "chmod", "-R", "u+rwX", work)
         run("sudo", "chown", "-R", str(os.getuid()), work)
-print("AT-OPS-06: packed, carried across, installed with no internet access, backed up, lost and restored")
+print("AT-OPS-07: packed, carried across, installed with no internet access, backed up, lost and restored")

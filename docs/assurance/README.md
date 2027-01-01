@@ -4,7 +4,7 @@ For whoever has to decide whether an organisation can use Brigalow: a security t
 
 **Brigalow isn't certified, and nobody outside the project has assessed or tested it.** These papers say what it does, how we know, and what you have to do yourself. An organisation authorises its own system.
 
-They describe version 1.116, and were checked against its source on 1 January 2027.
+They describe version 1.117, and were checked against its source on 1 January 2027.
 
 | | Paper | |
 | --- | --- | --- |

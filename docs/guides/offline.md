@@ -2,7 +2,7 @@
 
 Brigalow can run on a network that isn't connected to the internet. You prepare a folder on a computer that is, carry it across, and install from that. **This is for Docker or Kubernetes with your own HSM.** The Azure installation needs Azure's own services.
 
-We've done every step on this page on one Linux server, with Docker cut off from the internet and a software HSM standing in for yours ([what the test does](../acceptance-tests.md), AT-OPS-06). It runs again for every change. **We haven't tried it with a real HSM, on Kubernetes or through a gateway between networks.**
+We've done every step on this page on one Linux server, with Docker cut off from the internet and a software HSM standing in for yours ([what the test does](../acceptance-tests.md), AT-OPS-07). It runs again for every change. **We haven't tried it with a real HSM, on Kubernetes or through a gateway between networks.**
 
 ## What you need
 

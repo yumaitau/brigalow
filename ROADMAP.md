@@ -47,7 +47,7 @@ None of this was in the original phases.
 | **Azure DevOps pipelines** that sign a whole repository, with no password | AT-ID-07 and AT-SCR-21 | [A real organisation](docs/proof/azure-devops/README.md) |
 | **A ready-made GitHub workflow** that signs a whole repository | AT-SCR-21 | [GitHub's own computers](docs/proof/github-workflow/README.md), with a stand-in for Brigalow |
 | **Webhooks** for every step of a request, not just approvals | AT-APR-05 | A local stand-in only |
-| **`brig verify`**, which checks a signed file without Windows | AT-VER-01 | Files signed on the test site |
+| **`brig verify`**, which checks a signed file without Windows | AT-VER-02 | Files signed on the test site |
 | **Signing report** for a folder or file share, which sorts unsigned files into batches | A Windows test on every change | [Windows 11](docs/proof/signing-report/README.md) |
 | **Sending a folder without a browser,** from PowerShell or a pipeline | AT-FLD-07 and AT-FLD-08 | [Azure and Windows 11](docs/proof/folders/README.md#with-powershell-on-windows) |
 | **Formatting files** (`.ps1xml`), so a whole module works with `AllSigned` | AT-SCR-20 | [Windows Server 2025](docs/proof/formatting-files/README.md) |
