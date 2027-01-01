@@ -272,13 +272,17 @@ const REVOKED: &str = "key.certificate_revoked";
 
 /// How long a page believes that a certificate nobody uses yet wasn't revoked. Another server may have heard since.
 const BELIEVED: Duration = Duration::from_secs(3_600);
+/// An organisation, a key, and the fingerprint of one of its certificates.
+type Which = (Uuid, Uuid, String);
+/// The revision of a key that the answer is for, and who got that one ready.
+type Prepared = (i64, Option<String>);
 /// What the audit log says about keys. Nothing there is ever changed, so each server reads it once for each certificate.
 #[derive(Default)]
 pub struct Known {
-    /// Whether a certificate was revoked, by organisation, key and fingerprint.
-    revoked: tokio::sync::Mutex<HashMap<(Uuid, Uuid, String), (bool, Instant)>>,
-    /// Who got a key ready, by organisation and key, for that revision of it.
-    prepared: tokio::sync::Mutex<HashMap<(Uuid, Uuid), (i64, Option<String>)>>,
+    /// Whether a certificate was revoked, and when the log was read.
+    revoked: tokio::sync::Mutex<HashMap<Which, (bool, Instant)>>,
+    /// By organisation and key.
+    prepared: tokio::sync::Mutex<HashMap<(Uuid, Uuid), Prepared>>,
 }
 /// What the authority said about keys, as far as this server knows without asking it again.
 #[derive(Default)]
@@ -320,7 +324,7 @@ pub(crate) async fn said(
     // Held while the log is read, so that several pages at once read it once.
     let mut known = state.portal.known.revoked.lock().await;
     let off = |state| matches!(state, KeyState::Disabled | KeyState::Retired);
-    let fresh = |(which, state): &((Uuid, Uuid, String), KeyState)| {
+    let fresh = |(which, state): &(Which, KeyState)| {
         let answer = known.get(which);
         answer.is_some_and(|(revoked, at)| *revoked || off(*state) || at.elapsed() < BELIEVED)
     };

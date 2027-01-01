@@ -1413,9 +1413,12 @@ pub(crate) fn policies_view(
         second_person: false,
         halt: None,
         left_out: (left_out > 0).then(|| match left_out {
-            1 => format!("1 active key isn\u{2019}t in the list. {}", no_policy(lab)),
+            1 => format!(
+                "1 active key can\u{2019}t be in a policy. {}",
+                no_policy(lab)
+            ),
             n => format!(
-                "{n} active keys aren\u{2019}t in the list. {}",
+                "{n} active keys can\u{2019}t be in a policy. {}",
                 no_policy(lab)
             ),
         }),
@@ -1541,7 +1544,7 @@ pub(crate) fn setup_steps(
         },
         SetupStep {
             title: "Say what the key may sign",
-            next: "make the two signing policies",
+            next: "make the signing policies that uploads use",
             detail: "An administrator makes two policies that use it: one for harmless scripts, and one for files a reviewer decides on. They need the names that the server\u{2019}s settings use.",
             link: Some(("policies".into(), "Open Policies")),
             done: false,

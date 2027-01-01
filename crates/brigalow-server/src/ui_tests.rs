@@ -5532,7 +5532,7 @@ fn at_key_09_a_new_site_says_what_is_left_before_anything_can_be_signed() {
     let steps = crate::manage::setup_steps(std::slice::from_ref(&active), &[], &used, false, false);
     assert_eq!(
         crate::manage::next_step(&steps.unwrap()),
-        Some("make the two signing policies")
+        Some("make the signing policies that uploads use")
     );
     let steps = crate::manage::setup_steps(&[], &[], &used, false, false);
     assert_eq!(
