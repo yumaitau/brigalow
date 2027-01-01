@@ -9,7 +9,7 @@ use brigalow_core::{
     intel::Compared,
     policy::RequestState,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 pub struct Listed {
     pub intake: Intake,
     pub created_at: i64,
@@ -133,6 +133,16 @@ pub struct Daily {
     pub closing: i64,
     /// The last three scripts that had a turn in the Windows sandbox all came back with nothing.
     pub windows_down: bool,
+}
+/// The last file with the same name that somebody sent after another one of theirs.
+pub struct Newer {
+    pub id: Uuid,
+    /// When it came.
+    pub at: i64,
+    /// Nothing in it is different.
+    pub same: bool,
+    /// When it was signed, if it was.
+    pub signed: Option<i64>,
 }
 impl Tenant {
     /// `place` is where it goes in its owner's folder, if it came with one.
@@ -401,11 +411,13 @@ impl Tenant {
     /// The last file the same person or build has sent since with the same name, for the same project, and when. It may well
     /// replace this one. If both came in folders, they were in the same place there. One whose checks couldn't finish doesn't
     /// count. If the last one is exactly this file, there's nothing newer, whatever came in between.
-    pub async fn newer(&self, than: Uuid) -> Result<Option<(Uuid, i64)>, Error> {
+    pub async fn newer(&self, than: Uuid) -> Result<Option<Newer>, Error> {
         let mut tx = self.begin().await?;
-        let last: Option<(Uuid, i64, bool)> = sqlx::query_as(
+        let last: Option<(Uuid, i64, bool, Option<i64>)> = sqlx::query_as(
             "SELECT i.id, floor(extract(epoch FROM i.created_at))::bigint,
-                    i.record->>'sha256' IS NOT DISTINCT FROM n.record->>'sha256'
+                    i.record->>'sha256' IS NOT DISTINCT FROM n.record->>'sha256',
+                    (SELECT floor(extract(epoch FROM r.closed_at))::bigint FROM brigalow.sign_requests r
+                     WHERE r.org_id=i.org_id AND r.id=i.id AND r.state='signed')
              FROM brigalow.script_intakes n
              JOIN brigalow.script_intakes i ON i.org_id=n.org_id AND i.project_id=n.project_id AND i.submitter=n.submitter
                   AND lower(i.record->>'name')=lower(n.record->>'name') AND i.created_at > n.created_at
@@ -418,7 +430,30 @@ impl Tenant {
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(last.and_then(|(id, at, same)| (!same).then_some((id, at))))
+        Ok(last.map(|(id, at, same, signed)| Newer {
+            id,
+            at,
+            same,
+            signed,
+        }))
+    }
+    /// Which of these have been sent again since, by the same person, and signed. Files in folders are left out.
+    pub async fn newer_signed(&self, waiting: &[Uuid]) -> Result<HashSet<Uuid>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT n.id FROM brigalow.script_intakes n
+             WHERE n.org_id=$1 AND n.id=ANY($2) AND n.folder_id IS NULL AND EXISTS (
+                 SELECT 1 FROM brigalow.script_intakes i
+                 JOIN brigalow.sign_requests r ON r.org_id=i.org_id AND r.id=i.id AND r.state='signed'
+                 WHERE i.org_id=n.org_id AND i.project_id=n.project_id AND lower(i.record->>'name')=lower(n.record->>'name')
+                   AND i.created_at > n.created_at AND i.submitter=n.submitter AND i.folder_id IS NULL)",
+        )
+        .bind(self.org_id)
+        .bind(waiting)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
     }
     /// The same file, byte for byte, that somebody else sent for the same project: one that's been signed since this one came,
     /// or else one that's waiting too. Its ID, who sent it, and when it was signed.

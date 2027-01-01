@@ -648,7 +648,7 @@ Most emoji aren't marked. One that's made by joining others, such as a family, i
 
 **If you've been away,** the ones that close soonest are at the top. The list shows the ticket or change number the uploader typed, so an incident number stands out. Those are their words, so check anything that sounds urgent. After each decision, the button at the top takes you on to what's left. Requests that were withdrawn, or that nobody decided in time, are gone from the list.
 
-**If the list says *They've sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it.
+**If the list says *They've sent a newer one since*,** the same person has sent another file with that name. Open both before you decide. The newer one may replace it. **If the list says that it's signed already,** ask whether anybody still needs the older one. Signing that now would bring it back.
 
 ## Reject a script
 

@@ -239,6 +239,13 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     let mut ends = [one.0, two.0];
     ends.sort_unstable();
     assert_eq!(ends, [303, 422]);
+    // Somebody with an older page open can't take it away again, and isn't told that they have.
+    let (status, _, page) = form(r, &ana, &remove(both), &[]).await;
+    assert!(
+        status == 422 && page.contains("Another administrator has confirmed that policy"),
+        "{status} {page}"
+    );
+    assert!(tenant.policy(both).await.unwrap().is_some());
 
     let log = tenant.audit_page(0, 1000).await.unwrap();
     let of = |id: Uuid| -> Vec<(&str, &str)> {
@@ -262,7 +269,13 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     let made = log
         .iter()
         .find(|e| e.action == "policy.created" && e.subject == first.to_string());
-    assert_eq!(made.unwrap().details["proposed_by"], "ana-first");
+    let made = &made.unwrap().details;
+    assert_eq!(made["proposed_by"], "ana-first");
+    // Whoever watches the log sees which policy it is, and that nobody has to approve.
+    assert_eq!(
+        (&made["name"], &made["approvals"]),
+        (&json!("tools"), &json!(0))
+    );
     f.store.close().await;
     f.admin.close().await;
 }

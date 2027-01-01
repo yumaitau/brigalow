@@ -156,8 +156,23 @@ pub async fn remove_proposal(
         .remove_proposal(&credential.principal.actor, id)
         .await
     {
-        // Somebody else was quicker. It's gone, which is what they asked for.
-        Ok(()) | Err(brigalow_store::Error::NotFound) => {}
+        Ok(()) => {}
+        // Somebody else was quicker. If they removed it, that's what was asked for. If they confirmed it, files can be signed
+        // with it now.
+        Err(brigalow_store::Error::NotFound) => {
+            if tenant.policy(id).await?.is_some() {
+                let why = "Nothing was removed. Another administrator has confirmed that policy since you opened this page, so files can be signed with it now. Nobody can remove a policy. If it\u{2019}s wrong, have its key turned off.";
+                let page = manage::policies_page(
+                    &state,
+                    org,
+                    &credential,
+                    Default::default(),
+                    None,
+                    Some(why.into()),
+                );
+                return page.await;
+            }
+        }
         Err(other) => return Err(other.into()),
     }
     Ok(Redirect::to(&format!("/orgs/{org}/policies?done=removed")).into_response())

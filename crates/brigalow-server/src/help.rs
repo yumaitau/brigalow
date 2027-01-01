@@ -473,14 +473,14 @@ pub async fn certificate_js() -> impl IntoResponse {
     )
 }
 const SENDER: &str = "Send-ForSigning.ps1";
-/// The script itself, for anyone who can upload. It has no addresses, IDs or passwords in it.
+/// The script itself, for anyone who can sign in, because administrators set up builds with it. It has no addresses, IDs or passwords in it.
 pub async fn sender(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
     headers: HeaderMap,
 ) -> Result<Response> {
     let session = web::session(&state, &headers, org).await?;
-    if !session.principal.allows(Action::Submit) {
+    if !session.principal.allows(Action::Read) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     // With Windows line endings, so that saving the signed copy can't break it.
@@ -531,5 +531,78 @@ pub async fn topic_page(
         _ => (None, None),
     };
     let page = topic(shell, &p, &slug, provider, ready).ok_or(WebError(StatusCode::NOT_FOUND))?;
-    html(page.render())
+    html(page.render().map(|text| only_open(&text, org, &p)))
+}
+/// Whether somebody can open one of our own pages. These are the same rules as the pages' own.
+fn opens(page: &str, p: &Principal) -> bool {
+    match page {
+        "users" => p.allows(Action::ManageIdentity),
+        "keys" | "policies" => crate::manage::may_see(p),
+        "audit" | "siem" | "threats" | "email" | "retention" | "signed/numbers" => {
+            p.allows(Action::Audit)
+        }
+        "signed" => crate::intake::sees_all(p),
+        _ => true,
+    }
+}
+/// A guide can be about somebody else's job. Its links to pages that this person can't open become plain words, because
+/// following one only says no, and writes that in the audit log.
+fn only_open(text: &str, org: Uuid, p: &Principal) -> String {
+    let ours = format!("href=\"/orgs/{org}/");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<a ") {
+        let (before, link) = rest.split_at(start);
+        out.push_str(before);
+        rest = link;
+        let (Some(open), Some(end)) = (link.find('>'), link.find("</a>")) else {
+            break;
+        };
+        let page = link[..open].split(&ours).nth(1);
+        let page = page.and_then(|l| l.split(['"', '?', '#']).next());
+        match page.is_none_or(|page| opens(page, p)) {
+            true => out.push_str(&link[..end + 4]),
+            false => out.push_str(&link[open + 1..end]),
+        }
+        rest = &link[end + 4..];
+    }
+    out.push_str(rest);
+    out
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brigalow_core::rbac::Role;
+
+    /// AT-WEB-04: following a link in a guide never ends in a refusal.
+    #[test]
+    fn a_guide_only_links_to_pages_that_its_reader_can_open() {
+        let org = Uuid::from_u128(1);
+        let text = format!("Open <a href=\"/orgs/{org}/users\">Users</a>, <a data-slot=\"button\" href=\"/orgs/{org}/audit?q=a#b\">the <b>log</b></a>, <a href=\"/orgs/{org}/scripts#upload\">Scripts</a> or <a href=\"https://example.com/users\">theirs</a>. Done");
+        let person = |role| Principal {
+            org_id: org,
+            credential_owner: None,
+            actor: "a".into(),
+            human: true,
+            roles: [role].into_iter().collect(),
+            claims: Default::default(),
+            scope: None,
+        };
+        let seen = |role| only_open(&text, org, &person(role));
+        assert_eq!(seen(Role::OrgAdmin), text);
+        let author = seen(Role::Submitter);
+        assert!(
+            author.starts_with("Open Users, the <b>log</b>, <a href="),
+            "{author}"
+        );
+        assert!(author.contains("/scripts#upload\">Scripts</a> or <a href=\"https://example.com/users\">theirs</a>. Done"));
+        assert!(
+            seen(Role::Auditor).contains("/audit?q=a#b")
+                && seen(Role::Auditor).contains("Open Users,")
+        );
+        assert_eq!(
+            only_open("no links <a broken", org, &person(Role::Submitter)),
+            "no links <a broken"
+        );
+    }
 }

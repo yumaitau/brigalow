@@ -674,9 +674,16 @@ pub(crate) async fn accept(
     let service = state.intake.as_ref();
     let gb_a_day = service.map_or(intake::GB_A_DAY, |s| s.gb_a_day);
     let most = intake::most_bytes(name);
-    if content.is_empty() || content.len() > most {
+    if content.is_empty() {
+        return Err(
+            "This file is empty. Check that it was saved, then upload it again."
+                .to_string()
+                .into(),
+        );
+    }
+    if content.len() > most {
         return Err(format!(
-            "Files like this must have something in them and be {} MB or smaller.",
+            "This file is too big. One like this can be {} MB at most.",
             most / 1_048_576
         )
         .into());
@@ -1061,6 +1068,14 @@ async fn stopped_before(
         ));
     }
     Ok(found)
+}
+/// A later file with the same name from the same person, while this one waits for a reviewer.
+pub(crate) struct SentAgain {
+    pub id: Uuid,
+    pub at: When,
+    /// Nothing in it is different.
+    pub same: bool,
+    pub signed: Option<When>,
 }
 /// A script that uses a file, and that a person approved or is being asked to.
 struct LoadedBy {
@@ -2196,7 +2211,7 @@ pub(crate) struct PageTemplate {
     pub changes: Option<Changes>,
     pub refused: Option<TurnedDown>,
     /// What the same person has sent since, while this one waits.
-    pub newer: Option<(Uuid, When)>,
+    pub newer: Option<SentAgain>,
     /// The same, for one that wasn't signed.
     pub sent_since: Option<(Uuid, When)>,
     /// A signed file with the same name that's newer than this one, which is signed too.
@@ -2537,12 +2552,21 @@ async fn page(
     }
     if outcome::state(&listed) == "awaiting_approval" {
         // Whoever may see this one may see that one: it's from the same person, for the same project.
-        page.newer = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
+        // The same file sent twice only matters once one of them is signed.
+        let newer = tenant.newer(id).await?;
+        let newer = newer.filter(|n| !n.same || n.signed.is_some());
+        page.newer = newer.map(|n| SentAgain {
+            id: n.id,
+            at: When(n.at),
+            same: n.same,
+            signed: n.signed.map(When),
+        });
     }
     // Somebody who comes back by an old email would do it all again.
     let over = ["rejected", "blocked", "withdrawn", "expired", "failed"];
     if over.contains(&outcome::state(&listed)) {
-        page.sent_since = tenant.newer(id).await?.map(|(id, at)| (id, When(at)));
+        let newer = tenant.newer(id).await?.filter(|n| !n.same);
+        page.sent_since = newer.map(|n| (n.id, When(n.at)));
     }
     let signed = outcome::state(&listed) == "signed";
     page.same_code = signed && sees_all(p) && page.kind != Kind::Program && page.deleted.is_none();

@@ -2377,12 +2377,22 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-review-newer", {
             let mut page = script(Sample::Waiting, "alex");
-            page.newer = Some((Uuid::from_u128(9), When(NOW - 600)));
+            page.newer = Some(sent_again(false, None));
+            render(page.render())
+        }),
+        ("script-review-newer-signed", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.newer = Some(sent_again(false, Some(NOW - 60)));
+            render(page.render())
+        }),
+        ("script-review-same-signed", {
+            let mut page = script(Sample::Waiting, "alex");
+            page.newer = Some(sent_again(true, Some(NOW - 60)));
             render(page.render())
         }),
         ("script-newer-author", {
             let mut page = script(Sample::Waiting, "sam");
-            page.newer = Some((Uuid::from_u128(9), When(NOW - 600)));
+            page.newer = Some(sent_again(false, None));
             render(page.render())
         }),
         ("script-review-same", {
@@ -3672,6 +3682,30 @@ fn key_page(record: &KeyRecord, managed: bool) -> crate::manage::KeyTemplate {
         ];
     }
     page
+}
+fn sent_again(same: bool, signed: Option<i64>) -> crate::intake::SentAgain {
+    crate::intake::SentAgain {
+        id: Uuid::from_u128(9),
+        at: When(NOW - 600),
+        same,
+        signed: signed.map(When),
+    }
+}
+/// A reviewer who opens the older of two files hears what became of the newer one.
+#[test]
+fn an_older_file_says_what_became_of_the_newer_one() {
+    let all = pages();
+    let page = |name: &str| &all.iter().find(|(n, _)| *n == name).unwrap().1;
+    let waiting = page("script-review-newer");
+    assert!(waiting.contains("sent another file with this name</h2>"));
+    assert!(waiting.contains("Read it too, before you decide."));
+    let signed = page("script-review-newer-signed");
+    assert!(signed.contains("sent another file with this name, and it\u{2019}s signed</h2>"));
+    assert!(signed.contains("signing this would bring the old one back"));
+    let same = page("script-review-same-signed");
+    assert!(same.contains("sent the same file again, and it\u{2019}s signed</h2>"));
+    assert!(same.contains("Nothing in it is different, so nobody needs this one."));
+    assert!(!same.contains("Read it too"));
 }
 #[test]
 fn long_scripts_are_split_and_say_so() {

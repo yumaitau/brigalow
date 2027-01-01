@@ -939,3 +939,41 @@ async fn tenant_pairs(f: &Fixture, org: Uuid) -> Vec<brigalow_store::register::P
 async fn page_of(f: &Fixture, who: &Who, path: &str) -> String {
     String::from_utf8(fetch(f, who, path).await.2).unwrap()
 }
+/// AT-VER-01: the older of two waiting files says so once the newer one is signed, and not only while both wait.
+pub(crate) async fn an_older_one_is_marked_after_the_newer_is_signed(
+    f: &Fixture,
+    author: &(String, String),
+    reviewer: &(String, String),
+) {
+    let org = f.orgs[0];
+    let mut sent = vec![];
+    for text in ["RISKY first", "RISKY second"] {
+        let id = id_from(
+            &upload(f, author, &[("Two-Of-Them.ps1", text.as_bytes())])
+                .await
+                .1,
+        );
+        assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
+        sent.push(id);
+    }
+    let list = || async {
+        let page = fetch(f, reviewer, &format!("/orgs/{org}/requests")).await.2;
+        String::from_utf8(page).unwrap()
+    };
+    let both = "They\u{2019}ve sent a newer one since";
+    let before = list().await;
+    assert!(before.contains(both) && !before.contains("and it\u{2019}s signed"));
+    let decide = format!("/v1/orgs/{org}/requests/{}/decisions", sent[1]);
+    let yes = json_as(f, &decide, reviewer, json!({"decision":"approve"})).await;
+    assert!(yes.0.is_success(), "{}", yes.2);
+    assert_eq!(settle(f, author, sent[1]).await["status"], "signed");
+    assert!(list().await.contains("since, and it\u{2019}s signed"));
+    let page = fetch(f, reviewer, &format!("/orgs/{org}/scripts/{}", sent[0]))
+        .await
+        .2;
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains("signing this would bring the old one back"));
+    let decide = format!("/v1/orgs/{org}/requests/{}/decisions", sent[0]);
+    let no = json!({"decision":"deny","reason":"The newer one is signed."});
+    assert!(json_as(f, &decide, reviewer, no).await.0.is_success());
+}

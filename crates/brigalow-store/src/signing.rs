@@ -13,6 +13,15 @@ pub struct Proposal {
 }
 /// Why an upload is tried a second time: the server stopped during the first.
 const INTERRUPTED: &str = "signing_interrupted";
+/// What the log says about a new policy. Nobody can change one, so this stays true. No approval means that nobody has to.
+fn about(policy: &Policy, proposed_by: Option<&str>) -> serde_json::Value {
+    let approvals = policy.approval.as_ref().map_or(0, |a| a.required);
+    let mut all = serde_json::json!({"name":policy.name,"project":policy.project,"key":policy.key,"purpose":policy.purpose,"approvals":approvals});
+    if let Some(by) = proposed_by {
+        all["proposed_by"] = by.into();
+    }
+    all
+}
 impl Tenant {
     /// What can be signed now. New work first: after a long outage, hundreds of files can become due together, and an urgent
     /// one shouldn't have to wait for them.
@@ -240,7 +249,7 @@ impl Tenant {
             actor,
             "policy.created",
             &policy.id.to_string(),
-            serde_json::json!({"key":policy.key,"purpose":policy.purpose}),
+            about(policy, None),
         )
         .await?;
         tx.commit().await?;
@@ -329,7 +338,7 @@ impl Tenant {
             actor,
             "policy.created",
             &policy.id.to_string(),
-            serde_json::json!({"key":policy.key,"purpose":policy.purpose,"proposed_by":by}),
+            about(&policy, Some(&by)),
         )
         .await?;
         tx.commit().await?;

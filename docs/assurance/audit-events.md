@@ -27,7 +27,7 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 | Action | Why |
 | --- | --- |
 | `settings.changed` | The server's rules changed, such as what's signed without a person |
-| `policy.created` | Somebody made a rule for signing. Look for one with no approval. `Details.proposed_by` is there if a second person confirmed it |
+| `policy.created` | Somebody made a rule for signing. `Details.name` says which, and `Details.approvals` how many people have to approve. Look for `0`. Entries from before 1.119 don't have those two. `Details.proposed_by` is there if a second person confirmed it |
 | `policy.proposed`, `policy.proposal_removed` | A rule that waits for a second administrator, or one that nobody will use |
 | `key.activated`, `key.disabled` | A key can sign now, or can't any more |
 | `key.certificate_revoked` | The certificate authority has revoked a signing certificate, and Brigalow turns the key off. Only if the site checks for that |

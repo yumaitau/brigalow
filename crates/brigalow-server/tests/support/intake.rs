@@ -1175,7 +1175,9 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         .ends_with(".ps1.txt"));
     let huge = vec![b'#'; 20 * 1_048_576 + 1];
     let (status, _, page) = upload(&f, &author, &[("Huge.ps1", &huge)]).await;
-    assert!(status == 422 && page.contains("20 MB or smaller"));
+    assert!(status == 422 && page.contains("too big. One like this can be 20 MB at most"));
+    let (status, _, page) = upload(&f, &author, &[("Nothing.ps1", b"")]).await;
+    assert!(status == 422 && page.contains("This file is empty"));
     // Search looks at every upload, not just the page of recent ones.
     let list = html(&author, format!("/orgs/{org}/scripts?q=big%20scr")).await;
     assert!(list.contains("Big Script.ps1") && !list.contains("reject.ps1"));
@@ -1276,6 +1278,10 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     versions::old_and_stopped_versions_need_a_person(&f, &reviewer, &admin).await;
     let reader = role_session(&f, "script-reviewer", vec![Role::Approver]).await;
     versions::a_changed_helper_needs_a_person(&f, &reader).await;
+    Box::pin(versions::an_older_one_is_marked_after_the_newer_is_signed(
+        &f, &author, &reader,
+    ))
+    .await;
     each_part_of_the_list_goes_all_the_way_back(&f, &reviewer).await;
 
     // Two that need a person, for when there's no key to sign them with.

@@ -735,6 +735,7 @@ pub async fn queue(
     };
     let uploaded = state.store.tenant(org).sent(&ids).await?;
     let outdated = outdated(&requests, &sources, &uploaded);
+    let signed_since = state.store.tenant(org).newer_signed(&ids).await?;
     let mut again: HashMap<Uuid, Vec<String>> = HashMap::new();
     for (id, actor) in state.store.tenant(org).lapsed_approvals().await? {
         again.entry(id).or_default().push(actor);
@@ -752,7 +753,8 @@ pub async fn queue(
     let reading = People::load(&state.store.tenant(org), &p.actor, by).await?;
     let (mut mine, mut others) = (vec![], vec![]);
     for r in requests {
-        let replaced = outdated.contains(&r.submission.request_id);
+        let signed = signed_since.contains(&r.submission.request_id);
+        let replaced = signed || outdated.contains(&r.submission.request_id);
         let source = sources.get(&r.submission.request_id);
         let can_decide = r.approval.as_ref().is_some_and(|a| a.may_decide(p, now));
         let key_off = request_key_off(&r, &active);
@@ -778,7 +780,10 @@ pub async fn queue(
                     false => "Changed since it was rejected",
                 })
                 .filter(|_| !replaced)
-                .or(replaced.then_some("They\u{2019}ve sent a newer one since")),
+                .or(replaced.then_some(match signed {
+                    true => "They\u{2019}ve sent a newer one since, and it\u{2019}s signed",
+                    false => "They\u{2019}ve sent a newer one since",
+                })),
             ticket: tickets.remove(&r.submission.request_id),
             again: again.get(&r.submission.request_id).map(|who| {
                 let who: Vec<_> = who.iter().map(|a| approved.mention(a)).collect();

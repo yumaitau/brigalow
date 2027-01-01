@@ -171,7 +171,7 @@ struct StatementType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ScriptError {
-    #[error("The script is already signed. Remove its signature block and upload it again.")]
+    #[error("The script is already signed. Upload the original, from before it was signed. If you don\u{2019}t have it, take out everything from the line that says Begin signature block to the end.")]
     AlreadySigned,
     #[error("Save the script as UTF-8 with BOM, then upload it again. In Notepad, that\u{2019}s Encoding under Save as. Windows PowerShell reads other encodings of non-English characters differently, which breaks signatures.")]
     Encoding,

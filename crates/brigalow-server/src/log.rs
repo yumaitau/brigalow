@@ -382,11 +382,12 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "policy.created" if d["proposed_by"].is_string() => (
             "confirmed a signing policy".into(),
             format!(
-                "Proposed by {}",
+                "{}Proposed by {}",
+                policy(d),
                 people.mention(d["proposed_by"].as_str().unwrap_or_default())
             ),
         ),
-        "policy.created" => said("created a signing policy"),
+        "policy.created" => ("created a signing policy".into(), policy(d).trim().into()),
         "policy.proposed" => ("proposed a signing policy".into(), text("name")),
         "policy.proposal_removed" => ("removed a proposed signing policy".into(), text("name")),
         "key.generated" => ("generated a signing key".into(), text("backend")),
@@ -569,13 +570,26 @@ pub(crate) fn sealed(
         },
     )
 }
+/// Which policy, and how many people have to approve. Entries from before 1.119 don't say.
+fn policy(d: &serde_json::Value) -> String {
+    let Some(name) = d["name"].as_str() else {
+        return String::new();
+    };
+    let who = match d["approvals"].as_u64() {
+        None => String::new(),
+        Some(0) => "Nobody has to approve. ".into(),
+        Some(1) => "1 person has to approve. ".into(),
+        Some(n) => format!("{n} people have to approve. "),
+    };
+    format!("{name}. {who}")
+}
 /// Which certificate an entry is about. Nothing for one from before 1.100, or for a key without one.
 fn certificate(d: &serde_json::Value) -> String {
     let c = &d["certificate"];
     let text = |key: &str| c[key].as_str().unwrap_or_default();
     match c["ends"].as_i64() {
         Some(ends) => format!(
-            "Issued to {} by {}. Ends {}. SHA-256 {}",
+            "Issued to {} by {}. Ends {} UTC. SHA-256 {}",
             text("issued_to"),
             text("issued_by"),
             When(ends).plain(),
