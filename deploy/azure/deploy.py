@@ -110,6 +110,121 @@ def network_choice(options, environments, networks):
     return {"internalOnly": options.internal, "networkRange": range_}
 
 
+# What the azure stage can add, by its option, and what a site would lose without it. Each starts off.
+AZURE_FEATURES = {
+    "private-registry": "the private registry that the website's image comes from",
+    "private-monitor": "the private way to Azure Monitor",
+    "firewall": "sending what goes out through your firewall",
+    "zone-redundant-database": "the second copy of the database in another data centre",
+}
+# Turning these off leaves things in Azure that somebody has to delete, so finding them there doesn't mean they're on.
+LEFT_BEHIND = ("private-registry", "private-monitor")
+STORAGE_SIZES = (32, 64, 128, 256, 512, 1024, 2048, 4096)
+
+
+def storage_size(value):
+    if not value.isdecimal() or int(value) not in STORAGE_SIZES:
+        raise argparse.ArgumentTypeError("has to be one of the sizes Azure sells: " + ", ".join(map(str, STORAGE_SIZES)))
+    return int(value)
+
+
+def azure_asked(options):
+    """Which of those this run asks for, with what it says about each."""
+    asked = {name: getattr(options, name.replace("-", "_"), None) for name in (*AZURE_FEATURES, "database-storage")}
+    return {name: value for name, value in asked.items() if value}
+
+
+def names_to_turn_off(options):
+    return [name.strip().lstrip("-") for name in (options.turn_off or "").split(",") if name.strip()]
+
+
+def azure_choices(state, options, found):
+    """Each option stays as it was until somebody chooses again, because people run this stage for other reasons, such as a new
+    password. `found` is what Azure has now, in case the private folder doesn't know about it. False means turned off on purpose."""
+    known, now, meant = state.get("azure", {}), azure_asked(options), names_to_turn_off(options)
+    if "database-storage" in meant:
+        raise SystemExit("Nothing was changed. Azure can't make a database's storage smaller, so there's no way to turn that off")
+    if unknown := [name for name in meant if name not in AZURE_FEATURES]:
+        where = " The app stage has that one." if any(name in FEATURES for name in unknown) else ""
+        raise SystemExit(f"Nothing was changed. In the azure stage, --turn-off doesn't know {', '.join(unknown)}.{where} Here it takes: {', '.join(AZURE_FEATURES)}")
+    if both := [name for name in meant if name in now]:
+        raise SystemExit(f"Nothing was changed. This both uses and turns off {', '.join(both)}. Take one of them out")
+    settled = lambda name: name in known if name in LEFT_BEHIND else known.get(name)
+    surprises = [name for name in AZURE_FEATURES if name in found and not settled(name) and name not in now and name not in meant]
+    if surprises:
+        listed = "".join(f"\n  --{name}: {AZURE_FEATURES[name]}" for name in surprises)
+        raise SystemExit(f"Nothing was changed. Azure has these, but state.json in your private folder doesn't say so, and this run could undo them:{listed}\n"
+                         f"Add them to this command to keep them. If you mean to turn them off, add --turn-off {','.join(surprises)} this once.")
+    return {**known, **now, **{name: False for name in meant}}
+
+
+def firewall_reachable(address, range_, networks):
+    """Once the route is there, everything the website sends goes to this address. If nothing answers, the site stops."""
+    try:
+        where = ipaddress.ip_address(address)
+    except ValueError:
+        raise SystemExit(f"Nothing was changed. --firewall {address} isn't an address. Write the firewall's private one, such as 10.0.1.4")
+    if where.version != 4 or not where.is_private:
+        raise SystemExit(f"Nothing was changed. --firewall {address} isn't a private address. Use the one the firewall has on your own network, such as 10.0.1.4")
+    if where in ipaddress.ip_network(range_):
+        raise SystemExit(f"Nothing was changed. --firewall {address} is inside Brigalow's own network, {range_}. The firewall has to be on another one, connected to it")
+    ours = [n for n in networks if n["name"] == "brigalow-net"]
+    joined = [p for n in ours for p in n.get("virtualNetworkPeerings") or [] if p.get("peeringState") == "Connected"]
+    reached = [r for p in joined for r in (p.get("remoteAddressSpace") or {}).get("addressPrefixes") or []]
+    if not any(where in ipaddress.ip_network(r, strict=False) for r in reached if ":" not in r):
+        raise SystemExit(f"Nothing was changed. Brigalow's network isn't connected to one that has {address}, so nothing could get out and the site would stop. "
+                         "Make the site without --firewall first. Then have your network team peer brigalow-net with the firewall's network and add the rules, and run this again")
+
+
+def database_plan(options, chosen, server, moved, location, where):
+    """What the template needs for the database, and a note of the storage it'll have. `server` is what Azure has now, or None."""
+    now, live = azure_asked(options), (server or {}).get("properties") or {}
+    asked = [name for name in ("zone-redundant-database", "database-storage") if name in now]
+    update = f"az postgres flexible-server update {where} -n {moved or (server or {}).get('name')}"
+    if moved and asked:
+        raise SystemExit(f"Nothing was changed. This site uses the database {moved}, which was restored from a backup, and the template only knows the first one. Change that one yourself:\n"
+                         f"{update} --storage-size <GB>\n{update} --tier {GENERAL_PURPOSE[1]} --sku-name {GENERAL_PURPOSE[0]}\n{update} --zonal-resiliency Enabled")
+    has = (live.get("storage") or {}).get("storageSizeGB") or 0
+    wanted = chosen.get("database-storage") or 32
+    if "database-storage" in now and wanted < has:
+        raise SystemExit(f"Nothing was changed. The database has {has} GB, and Azure can't make it smaller. Choose {has} or more, or leave out --database-storage")
+    size = (server or {}).get("sku") or {}
+    mode = (live.get("highAvailability") or {}).get("mode") or "Disabled"
+    values = {"databaseStorageGB": max(has, wanted)} if max(has, wanted) != 32 else {}
+    if not chosen.get("zone-redundant-database"):
+        if mode != "Disabled":
+            raise SystemExit(f"Nothing was changed. The database still has its second copy, and has to lose it before it can go back to the small size. Run this, wait for it to finish, then try again:\n{update} --zonal-resiliency Disabled")
+        return values
+    if location != "australiaeast":
+        raise SystemExit("Nothing was changed. --zone-redundant-database needs Australia East. Australia Southeast doesn't have separate zones")
+    if size and size.get("tier") == "Burstable":
+        raise SystemExit("Nothing was changed. The database is too small a size to have a second copy. Move it to a bigger one first. The site stops for a few minutes while that happens:\n"
+                         f"{update} --tier {GENERAL_PURPOSE[1]} --sku-name {GENERAL_PURPOSE[0]}\nThen run this again straight away, because another run without the option puts the small size back")
+    if mode == "SameZone":
+        raise SystemExit(f"Nothing was changed. The database's second copy is in the same data centre, and Azure can't move it. Remove it, then run this again:\n{update} --zonal-resiliency Disabled")
+    # Someone may have chosen a bigger one since.
+    name, tier = (size["name"], size["tier"]) if size.get("name") and size.get("tier") else GENERAL_PURPOSE
+    return {**values, "zoneRedundantDatabase": True, "databaseSize": name, "databaseTier": tier}
+
+
+GENERAL_PURPOSE = ("Standard_D2ds_v5", "GeneralPurpose")
+WORKSPACE = re.compile(r"/subscriptions/[0-9a-f-]{36}/resourceGroups/[^/?#\s]{1,90}/providers/Microsoft\.OperationalInsights/workspaces/[A-Za-z0-9-]{4,63}", re.I)
+
+
+def workspace_id(value):
+    if not WORKSPACE.fullmatch(value):
+        raise SystemExit("Nothing was changed. --sentinel-workspace needs the workspace's whole ID. Its owner can get it with: az monitor log-analytics workspace show -g <group> -n <name> --query id -o tsv")
+    return value
+
+
+def workspace_fits(found, location):
+    if not found or not found.get("location"):
+        raise SystemExit("Nothing was changed. That workspace isn't there, or you can't read it. Check the ID, and ask its owner for the Log Analytics Contributor role on it")
+    region = found["location"].replace(" ", "").lower()
+    if region != location:
+        raise SystemExit(f"Nothing was changed. That workspace is in {region}, and Brigalow is in {location}. They have to be in the same region")
+
+
 def render_threat_feed(org: str, feed: dict, secret_url: str | None = None, client_id: str | None = None) -> str:
     if not isinstance(feed, dict):
         raise SystemExit("Each threat feed entry must be a JSON object")
@@ -277,6 +392,7 @@ FEATURES = {
     "programs": "programs and installers",
     "revocation-list": "checking whether your authority has revoked the signing certificate",
     "sentinel": "sending the audit log to Microsoft Sentinel",
+    "sentinel-workspace": "using your security team's workspace for it, so new entries would go to Brigalow's own",
     "support": "your help desk's details",
     "threat-feeds": "threat lists",
     "tsa": "timestamps, so new signatures would stop working when the certificate expires",
@@ -295,9 +411,10 @@ def turned_on(options):
 
 def check_nothing_is_lost(state, options):
     """Every run starts from nothing, so an option someone forgot would quietly turn that feature off. This stops first."""
-    meant = [name.strip().lstrip("-") for name in (options.turn_off or "").split(",") if name.strip()]
+    meant = names_to_turn_off(options)
     if unknown := [name for name in meant if name not in FEATURES]:
-        raise SystemExit(f"--turn-off doesn't know {', '.join(unknown)}. It takes: {', '.join(FEATURES)}")
+        where = " The azure stage has that one." if any(name in AZURE_FEATURES for name in unknown) else ""
+        raise SystemExit(f"--turn-off doesn't know {', '.join(unknown)}.{where} It takes: {', '.join(FEATURES)}")
     now = turned_on(options)
     if both := [name for name in meant if name in now]:
         raise SystemExit(f"This both uses and turns off {', '.join(both)}. Take one of them out")
@@ -396,6 +513,7 @@ def main():
     p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
     p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
     p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
+    p.add_argument("--sentinel-workspace", metavar="ID", help="with --sentinel: put that table in another Log Analytics workspace, such as your security team's. It can be in another resource group or subscription, and has to be in the same region and Entra ID tenant. You need the Log Analytics Contributor role on it each time the app stage runs")
     for name in ("name", "email", "phone", "url"):
         p.add_argument("--support-" + name, help="shown on every page as the place to get help")
     p.add_argument("--logo", help="your organisation's logo, shown on every page: a PNG or SVG file, 256 KB or smaller")
@@ -412,8 +530,20 @@ def main():
     p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
     p.add_argument("--internal", action="store_true", help="for a new site, in the azure stage: keep it off the internet, so only your own network can reach it. It can't be changed later")
     p.add_argument("--network", metavar="RANGE", help="for a new site, in the azure stage: a private /16 for Brigalow's own network, if 10.60.0.0/16 is already used on a network it will be connected to")
+    kept = "For the azure stage. It stays on until you use --turn-off. We haven't tried this in Azure yet"
+    p.add_argument("--private-registry", action="store_true", help="fetch the website's image from a second registry that's closed to the internet. Images are still built in the first one, and sandboxes still come from there. " + kept)
+    p.add_argument("--private-monitor", action="store_true", help="send the audit log to Azure Monitor through a private address, and refuse logs from outside. " + kept)
+    p.add_argument("--firewall", metavar="ADDRESS", help="send everything the website sends out through a firewall with this private address. Connect the networks and add the firewall's rules first. " + kept)
+    p.add_argument("--zone-redundant-database", action="store_true", help="keep a second copy of the database in another data centre. It needs a bigger database, and Australia East. Brigalow itself still runs as one copy. " + kept)
+    p.add_argument("--database-storage", type=storage_size, metavar="GB", help="for the azure stage: the database's storage, 32 GB unless you choose. Azure can't make it smaller again. We haven't tried this in Azure yet")
     p.add_argument("--stage", choices=["azure", "prepare", "database", "migrate", "passwords", "feed-password", "webhook-key", "check-restore", "use-restored", "rename", "new-key", "finish-key", "app"], required=True)
     a = p.parse_args()
+    if a.stage != "azure" and (wrong := azure_asked(a)):
+        raise SystemExit(f"Nothing was changed. {', '.join('--' + name for name in wrong)} only works with --stage azure")
+    if a.sentinel_workspace:
+        workspace_id(a.sentinel_workspace)
+        if not a.sentinel:
+            raise SystemExit("Nothing was changed. --sentinel-workspace needs --sentinel too")
     here, work = pathlib.Path(__file__).resolve().parent, pathlib.Path(a.work)
     validate_work_dir(work)
     os.umask(0o077)
@@ -475,25 +605,65 @@ def main():
             print(f"Couldn't check that this subscription can run containers. If it's new, someone who owns it has to run: az provider register --subscription {a.subscription} -n Microsoft.ContainerInstance --wait", flush=True)
         # A vault's recovery period can't be changed once it's made, so keep whatever it has.
         vaults = az("keyvault", "list", "-g", a.group, "--query", "[].properties.softDeleteRetentionInDays")
+        networks = az("network", "vnet", "list", "-g", a.group) or []
         # Neither of these can be changed once they're made, so a site keeps what it has.
-        where = network_choice(a, az("containerapp", "env", "list", "-g", a.group) or [], az("network", "vnet", "list", "-g", a.group) or [])
+        where = network_choice(a, az("containerapp", "env", "list", "-g", a.group) or [], networks)
+        state_file = work / "state.json"
+        state = json.loads(state_file.read_text()) if state_file.exists() else {}
+        there = {(r["type"].lower(), r["name"]) for r in az("resource", "list", "-g", a.group, "--query", "[].{type:type,name:name}") or []}
+        # Every name ends the same way, so the vault's says which database is the template's and which was restored.
+        ending = next((found[1] for _, name in sorted(there) if (found := re.fullmatch(r"brigalow-kv-([a-z0-9]{6})", name))), None)
+        server = None
+        if ("microsoft.dbforpostgresql/flexibleservers", f"brigalow-pg-{ending}") in there:
+            server = az("rest", "--method", "get", "--url", f"https://management.azure.com/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.DBforPostgreSQL/flexibleServers/brigalow-pg-{ending}?api-version=2024-08-01")
+        website_subnets = [s for n in networks if n["name"] == "brigalow-net" for s in n.get("subnets") or [] if s["name"] == "app"]
+        found = {name for name, here_now in {
+            "private-registry": ("microsoft.containerregistry/registries", f"brigalow{ending}private") in there,
+            "private-monitor": ("microsoft.insights/privatelinkscopes", "brigalow-monitor") in there,
+            "firewall": any(s.get("routeTable") for s in website_subnets),
+            "zone-redundant-database": ((((server or {}).get("properties") or {}).get("highAvailability") or {}).get("mode") or "Disabled") != "Disabled",
+        }.items() if here_now}
+        chosen = azure_choices(state, a, found)
+        if a.firewall:
+            firewall_reachable(a.firewall, where["networkRange"], networks)
+        more = database_plan(a, chosen, server, state.get("database_server"), location, f"--subscription {a.subscription} -g {a.group}")
+        more |= {"privateRegistry": True} if chosen.get("private-registry") else {}
+        more |= {"privateMonitor": True} if chosen.get("private-monitor") else {}
+        more |= {"firewallAddress": chosen["firewall"]} if chosen.get("firewall") else {}
+        # Saved first, so that running this again after a problem carries on with the same choices.
+        if chosen != state.get("azure", {}):
+            state_file.write_text(json.dumps({**state, "azure": chosen}))
+        joined = {p["name"] for n in networks if n["name"] == "brigalow-net" for p in n.get("virtualNetworkPeerings") or []}
         # The database owner gets a new password every time, set on the server and in the vault together.
         owner = secrets.token_hex(24)
         # The template only knows the first server. If Brigalow has moved to a restored one, that needs the password too.
-        moved = json.loads((work / "state.json").read_text()).get("database_server") if (work / "state.json").exists() else None
+        moved = state.get("database_server")
         if moved:
             print(f"This site uses the database {moved}. If this stops before it says created, run it again, or run --stage use-restored --server {moved}. Set-up jobs can't sign in to the database until one of them works.", flush=True)
-        deploy("main.bicep", {"location": location, "databaseOwnerPassword": owner, **where, **({"vaultRecoveryDays": vaults[0]} if vaults else {})}, "brigalow")
+        deploy("main.bicep", {"location": location, "databaseOwnerPassword": owner, **where, **({"vaultRecoveryDays": vaults[0]} if vaults else {}), **more}, "brigalow")
         if moved:
             set_owner_password(moved, owner)
+        if joined:
+            # Microsoft says a template can reset what it leaves out, and this one can't know about other people's networks.
+            after = {p["name"] for n in az("network", "vnet", "list", "-g", a.group) or [] if n["name"] == "brigalow-net" for p in n.get("virtualNetworkPeerings") or []}
+            if gone := sorted(joined - after):
+                print(f"Azure dropped this site's connection to another network: {', '.join(gone)}. Ask your network team to make it again now. Until then, people on that network can't reach the site, and nothing gets to a firewall there.", flush=True)
+        if any(chosen.values()):
+            print("Optional parts that are on:", ", ".join(f"{name} ({value})" if value is not True else name for name, value in chosen.items() if value))
+        if any(name in azure_asked(a) or name in names_to_turn_off(a) for name in LEFT_BEHIND):
+            print("Run the app stage now, or for a new site when you get to it. That's when the website starts or stops using the private registry and the private way to Azure Monitor.")
+        if left := [name for name in names_to_turn_off(a) if name in LEFT_BEHIND]:
+            print(f"Azure keeps what was made for {' and '.join(left)}, and charges for it, until you delete it. Run the app stage first. The Azure Deployment Guide, section 11, has the commands.")
         print("created")
         sys.exit()
     out = {k: v["value"] for k, v in az("deployment", "group", "show", "-g", a.group, "-n", "brigalow", "--query", "properties.outputs").items()}
     sandbox_group = a.group + "-sandbox"
     state_file = work / "state.json"
-    if a.stage != "prepare" and not state_file.exists():
-        raise SystemExit(f"{state_file} is missing. It says which organisation and keys this site has, so nothing was changed. Copy the private folder back from wherever your team keeps it. If this is a new installation, run --stage prepare first.")
-    state = json.loads(state_file.read_text()) if state_file.exists() else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")} | {"vault_label": "azure-key-vault", "lock_after": 15}
+    stored = json.loads(state_file.read_text()) if state_file.exists() else {}
+    # The azure stage can come first, and only writes down its own choices.
+    if a.stage != "prepare" and "org" not in stored:
+        raise SystemExit(f"{state_file} {'is only partly filled in' if stored else 'is missing'}. It says which organisation and keys this site has, so nothing was changed. Copy the private folder back from wherever your team keeps it. If this is a new installation, run --stage prepare first.")
+    state = stored if "org" in stored else {k: str(uuid.uuid4()) for k in ("org", "project", "script_key", "file_key")} | {"vault_label": "azure-key-vault", "lock_after": 15} | stored
     website, setup = out["identityPrincipalId"], out["setupPrincipalId"]
     first_host = out["databaseHost"]
     if state.get("database_server"):
@@ -506,9 +676,9 @@ def main():
                   "--query", "properties", quiet=True)
 
 
-    if not state_file.exists():
+    if "org" not in stored:
         if in_vault("keys", "script-signing"):
-            raise SystemExit(f"This site already has signing keys, but {state_file} is missing, so nothing was changed. Copy the private folder back from wherever your team keeps it.")
+            raise SystemExit(f"This site already has signing keys, but {state_file} {'is only partly filled in' if stored else 'is missing'}, so nothing was changed. Copy the private folder back from wherever your team keeps it.")
         state_file.write_text(json.dumps(state))
 
 
@@ -550,7 +720,27 @@ def main():
         if not az("acr", "repository", "show", "-n", out["registryName"], "--image", "postgres@" + POSTGRES, quiet=True):
             raise SystemExit("Nothing was changed. Your registry doesn't have the exact database tools that this version of Brigalow uses. Fetch them, then run this again:\n"
                              f"az acr import --subscription {a.subscription} -n {out['registryName']} --source docker.io/library/postgres@{POSTGRES} -t postgres:16-alpine --force")
-        return out["registryServer"] + "/postgres@" + POSTGRES
+        return for_the_website("postgres@" + POSTGRES, "postgres:16-alpine")
+
+
+    copied = set()
+
+
+    def for_the_website(image, tag):
+        """Where the website and the database jobs fetch an image from. With a private registry, it's copied there first. Azure does
+        that itself, because nothing outside the network can reach that registry, and it keeps the same digest."""
+        if not out.get("privateRegistryName"):
+            return f"{out['registryServer']}/{image}"
+        if image not in copied:
+            print(f"Copying {tag} to the private registry", flush=True)
+            az("acr", "import", "-n", out["privateRegistryName"], "--registry", f"/subscriptions/{a.subscription}/resourceGroups/{a.group}/providers/Microsoft.ContainerRegistry/registries/{out['registryName']}",
+               "--source", image, "-t", tag, "--force")
+            copied.add(image)
+        return f"{out['privateRegistryServer']}/{image}"
+
+
+    def website_image():
+        return for_the_website(digest("brigalow").split("/", 1)[1], "brigalow:1")
 
 
     def psql(name, sql):
@@ -585,7 +775,7 @@ def main():
         if any_running(runs()):
             raise SystemExit(f"{name} is still running from an earlier time, so nothing was started. {by_hand}")
         try:
-            deploy("job.bicep", {"jobName": name, "location": location, "image": image, "registryServer": out["registryServer"], "command": command,
+            deploy("job.bicep", {"jobName": name, "location": location, "image": image, "registryServer": out.get("privateRegistryServer") or out["registryServer"], "command": command,
                                  "settings": list(settings), "vaultName": out["vaultName"]}, name)
         except BaseException:
             print(f"{name} wasn't started, but it may have been made. {by_hand}", flush=True)
@@ -664,10 +854,10 @@ def main():
         print(f"{state['script_key_name']} is now the only script key. Run the app stage to disconnect {state['old_script_key_names'][-1]}. Leave that one active in Brigalow, so people can still download files it signed.")
     elif a.stage == "migrate":
         # Upgrades: apply new migrations before deploying the image that needs them.
-        job("db-migrate", digest("brigalow"), ["brigalow-admin", "migrate"], database)
+        job("db-migrate", website_image(), ["brigalow-admin", "migrate"], database)
     elif a.stage == "rename":
         assert a.organisation, "--organisation is required"
-        job("db-rename", digest("brigalow"), ["sh", "-ec", "brigalow-admin org-rename --org $ORG --name \"$ORG_NAME\""],
+        job("db-rename", website_image(), ["sh", "-ec", "brigalow-admin org-rename --org $ORG --name \"$ORG_NAME\""],
             database + [{"name": "ORG", "value": state["org"]}, {"name": "ORG_NAME", "value": a.organisation}])
         print("Refresh Brigalow to see the new name. The certificate's own name is separate, and hasn't changed.")
     elif a.stage == "passwords":
@@ -709,7 +899,7 @@ def main():
         # A copy from before an upgrade has an older layout. Its audit log goes on from an earlier entry than the SIEM's, so it
         # says so. Not if it's the one that's in use, which has nothing missing.
         moving = host != out["databaseHost"]
-        job("db-migrate", digest("brigalow"), ["sh", "-ec", MOVED] if moving else ["brigalow-admin", "migrate"],
+        job("db-migrate", website_image(), ["sh", "-ec", MOVED] if moving else ["brigalow-admin", "migrate"],
             [*database, {"name": "ORG", "value": state["org"]}])
         state = {name: value for name, value in state.items() if name != "database_server"} if host == first_host else {**state, "database_server": server}
         state_file.write_text(json.dumps(state))
@@ -720,7 +910,7 @@ def main():
             new_app_password()
         # Azure's PostgreSQL 16 administrator already bypasses row security. Confirm it; never assume.
         psql("db-owner", "SELECT 1/(rolbypassrls AND rolcreaterole)::int FROM pg_roles WHERE rolname=current_user;")
-        job("db-migrate", digest("brigalow"), ["sh", "-ec", "brigalow-admin migrate; brigalow-admin org-create --org $ORG --name \"$ORG_NAME\"; "
+        job("db-migrate", website_image(), ["sh", "-ec", "brigalow-admin migrate; brigalow-admin org-create --org $ORG --name \"$ORG_NAME\"; "
                                                "brigalow-admin project-create --org $ORG --project $PROJECT --name 'Internal scripts'"],
             database + [{"name": "ORG", "value": state["org"]}, {"name": "ORG_NAME", "value": a.organisation}, {"name": "PROJECT", "value": state["project"]}])
         set_app_password()
@@ -728,6 +918,8 @@ def main():
         entra = sign_in_settings(pathlib.Path(a.entra).read_text())
         networks_allowed(a.allow)
         features = check_nothing_is_lost(state, a)
+        if a.sentinel_workspace:
+            workspace_fits(az("rest", "--method", "get", "--url", f"https://management.azure.com{a.sentinel_workspace}?api-version=2023-09-01", quiet=True), location)
         # Before anything changes, so a mistake in the file leaves the site as it was.
         trusted = pipelines.authorities(json.loads(pathlib.Path(a.pipelines).read_text()), state["org"], state["project"]) if a.pipelines else []
         if trusted:
@@ -782,7 +974,8 @@ anchors = ["/run/brigalow/tsa-root.pem"]
         if support:
             extra += "\n[support]\n" + "".join(f"{k} = {q(v)}\n" for k, v in support.items())
         if a.sentinel:
-            siem = deploy("sentinel.bicep", {"location": location, "workspaceName": out["workspaceName"], "identityName": out["identityId"].rsplit("/", 1)[1]}, "brigalow-sentinel")
+            optional = ({"securityWorkspaceId": a.sentinel_workspace} if a.sentinel_workspace else {}) | ({"privateScope": out["monitorScope"]} if out.get("monitorScope") else {})
+            siem = deploy("sentinel.bicep", {"location": location, "workspaceName": out["workspaceName"], "identityName": out["identityId"].rsplit("/", 1)[1], **optional}, "brigalow-sentinel")
             extra += f"""
 [[siem]]
 org = {q(state["org"])}
@@ -881,7 +1074,7 @@ without_review = {q(state["without_review"])}
             "org_id": state["org"], "name": "entra", "issuer": login + "/v2.0", "jwks_url": login + "/discovery/v2.0/keys",
             "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token", **sign_out(state, login),
                       "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
-        deploy("app.bicep", {"location": location, "image": digest("brigalow"), "registryServer": out["registryServer"], "allowedAddresses": a.allow, "config": config,
+        deploy("app.bicep", {"location": location, "image": website_image(), "registryServer": out.get("privateRegistryServer") or out["registryServer"], "allowedAddresses": a.allow, "config": config,
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
         wait_until_serving()
         # Only once it's worked, so a run that failed is compared with the last one that didn't.

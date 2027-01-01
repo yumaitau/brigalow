@@ -40,15 +40,23 @@ class DeployHelpersTest(unittest.TestCase):
         limit = int((pathlib.Path(deploy.__file__).parent / "job.bicep").read_text().split("replicaTimeout: ")[1].split()[0])
         self.assertGreater(deploy.JOB_CHECKS * deploy.JOB_PAUSE, limit)
 
-    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True, state=True, more=(), keep=None, tools=True):
-        """A whole stage, with a pretend Azure. Returns what was printed, how it ended and what was asked."""
+    def run_stage(self, *statuses, stage="migrate", log="", start=True, runs=(None, []), delete=True, state=True, more=(), keep=None, tools=True, azure=None, sent=None, extra=None):
+        """A whole stage, with a pretend Azure. Returns what was printed, how it ended and what was asked. `azure` has answers to
+        use first, by part of the question. `sent` collects what each template was given, and `extra` adds to what main.bicep made."""
         asked, waiting, known = [], iter(statuses), iter(runs)
-        outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "workspaceName")} | {"databaseHost": {"value": "first-server.postgres.database.azure.com"}}
-        def az(command, **_):
+        outputs = {name: {"value": name} for name in ("identityPrincipalId", "setupPrincipalId", "registryServer", "registryName", "vaultName", "workspaceName")} | {"databaseHost": {"value": "first-server.postgres.database.azure.com"}} | {name: {"value": value} for name, value in (extra or {}).items()}
+        def az(command, **how):
             said = " ".join(command)
+            if command[0] != "az":
+                return real(command, **how)
             asked.append(said)
             answer, code = {}, 0
-            if " group show -n" in said and "deployment" not in said:
+            if sent is not None and "deployment group create" in said:
+                sent[command[command.index("-n") + 1]] = {name: value["value"] for name, value in json.loads(how["input"])["parameters"].items()}
+            if mine := next((part for part in azure or {} if part in said), None):
+                answer = azure[mine]
+                code = 1 if answer is None else 0
+            elif " group show -n" in said and "deployment" not in said:
                 answer = {"location": "australiaeast"}
             elif "deployment group show" in said:
                 answer = outputs
@@ -75,17 +83,18 @@ class DeployHelpersTest(unittest.TestCase):
             elif "acr repository show" in said:
                 answer, code = "sha256:0", 0 if tools or "postgres" not in said else 1
             return types.SimpleNamespace(returncode=code, stdout=json.dumps(answer) if "job delete" not in said else "", stderr="no answer")
+        real = subprocess.run
         with tempfile.TemporaryDirectory() as work, mock.patch.object(deploy.subprocess, "run", az), mock.patch.object(deploy.time, "sleep"), mock.patch.object(deploy.os, "umask"), \
                 mock.patch.object(sys, "argv", ["deploy.py", "--subscription", "s", "--group", "g", "--work", work, "--entra", "e", "--stage", stage, *more]), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             os.chmod(work, 0o700)
             if state:
-                (pathlib.Path(work) / "state.json").write_text(json.dumps({name: name for name in ("org", "project", "script_key", "file_key", "vault_label")}))
+                (pathlib.Path(work) / "state.json").write_text(json.dumps({name: name for name in ("org", "project", "script_key", "file_key", "vault_label")} | (state if isinstance(state, dict) else {})))
             try:
                 ended = deploy.main()
             except SystemExit as error:
                 ended = str(error.code)
-            if keep is not None:
+            if keep is not None and (pathlib.Path(work) / "state.json").exists():
                 keep.update(json.loads((pathlib.Path(work) / "state.json").read_text()))
         return printed.getvalue(), ended, [i for i, said in enumerate(asked) if "job delete" in said], asked
 
@@ -454,10 +463,243 @@ class DeployHelpersTest(unittest.TestCase):
             tool.write_text("#!/bin/sh\nexit 1\n")
             self.assertEqual(subprocess.run(["sh", "-ec", deploy.MOVED], env={"PATH": f"{folder}:/usr/bin:/bin", "ORG": "7"}).returncode, 1)
 
+    # A site that's been there a while, as the azure stage finds it.
+    def site(self, *there, storage=32, mode="Disabled", size=("Standard_B1ms", "Burstable"), route=None, peerings=()):
+        kinds = {"brigalow-kv-abc234": "Microsoft.KeyVault/vaults", "brigalow-pg-abc234": "Microsoft.DBforPostgreSQL/flexibleServers", "brigalow-pg-backup": "Microsoft.DBforPostgreSQL/flexibleServers",
+                 "brigalowabc234private": "Microsoft.ContainerRegistry/registries", "brigalow-monitor": "microsoft.insights/privateLinkScopes"}
+        return {"resource list": [{"type": kinds[name], "name": name} for name in ("brigalow-kv-abc234", "brigalow-pg-abc234", "brigalow-pg-backup", *there)],
+                "network vnet list": [{"name": "brigalow-net", "addressSpace": {"addressPrefixes": ["10.60.0.0/16"]}, "virtualNetworkPeerings": list(peerings),
+                                       "subnets": [{"name": "app", "routeTable": route}, {"name": "sandbox"}]}],
+                "flexibleServers/brigalow-pg-abc234?": {"name": "brigalow-pg-abc234", "sku": {"name": size[0], "tier": size[1]}, "properties": {"storage": {"storageSizeGB": storage}, "highAvailability": {"mode": mode}}}}
+
+    HUB = {"name": "to-hub", "peeringState": "Connected", "remoteAddressSpace": {"addressPrefixes": ["fd00::/64", "10.0.0.0/16"]}}
+    BIG = ("Standard_D2ds_v5", "GeneralPurpose")
+
+    def azure_stage(self, *more, azure=None, known=None):
+        """Runs it, and gives what was printed, how it ended, what main.bicep was given and what state.json says afterwards."""
+        printed, ended, _, asked = self.run_stage(stage="azure", more=more, azure=azure, state={"azure": known} if known is not None else False, sent=(sent := {}), keep=(kept := {}))
+        ended = None if ended == "None" else ended  # It stops with a plain sys.exit().
+        if ended:
+            self.assertIn("Nothing was changed", ended)
+            self.assertEqual(sent, {})
+            self.assertEqual(kept.get("azure", {}), known or {})
+            self.assertFalse([said for said in asked if "--method patch" in said or " create" in said or " update" in said])
+        return printed, ended, sent.get("brigalow"), kept
+
+    def test_a_site_that_chooses_nothing_gets_what_it_always_got(self):
+        for azure, known in ((None, None), (self.site(), {}), (self.site(), None)):
+            printed, ended, given, kept = self.azure_stage(azure=azure, known=known)
+            self.assertIsNone(ended, printed)
+            self.assertEqual(set(given), {"location", "databaseOwnerPassword", "internalOnly", "networkRange"})
+            self.assertNotIn("azure", {name for name, value in kept.items() if value})
+            self.assertNotIn("Optional parts", printed)
+        # The defaults in the templates are what the template used to say outright.
+        main = (pathlib.Path(deploy.__file__).parent / "main.bicep").read_text()
+        for line in ("param privateRegistry bool = false", "param privateMonitor bool = false", "param firewallAddress string = ''", "param zoneRedundantDatabase bool = false",
+                     "param databaseSize string = 'Standard_B1ms'", "param databaseTier string = 'Burstable'", "param databaseStorageGB int = 32"):
+            self.assertIn(line + "\n", main)
+
+    def test_running_the_azure_stage_again_undoes_nothing(self):
+        hub = self.site(peerings=[self.HUB], size=self.BIG)
+        options = ("--private-registry", "--private-monitor", "--firewall", "10.0.1.4", "--zone-redundant-database", "--database-storage", "128")
+        printed, ended, first, kept = self.azure_stage(*options, azure=hub, known={})
+        self.assertIsNone(ended, ended)
+        wanted = {"privateRegistry": True, "privateMonitor": True, "firewallAddress": "10.0.1.4", "zoneRedundantDatabase": True, "databaseSize": "Standard_D2ds_v5", "databaseTier": "GeneralPurpose", "databaseStorageGB": 128}
+        self.assertEqual({name: first.get(name) for name in wanted}, wanted)
+        # main.bicep knows every name it's given.
+        known = set(re.findall(r"(?m)^param (\w+) ", (pathlib.Path(deploy.__file__).parent / "main.bicep").read_text()))
+        self.assertEqual(set(first) - known, set())
+        # Somebody who only wants a new password, and knows nothing of this.
+        now = self.site("brigalowabc234private", "brigalow-monitor", storage=128, mode="ZoneRedundant", size=self.BIG, route={"id": "r"}, peerings=[self.HUB])
+        printed, ended, again, after = self.azure_stage(azure=now, known=kept["azure"])
+        self.assertIsNone(ended, ended)
+        self.assertEqual({name: again.get(name) for name in wanted}, wanted)
+        self.assertEqual(after["azure"], kept["azure"])
+        for said in ("private-registry", "firewall (10.0.1.4)", "database-storage (128)"):
+            self.assertIn(said, printed)
+        # The rest of state.json is left alone.
+        self.assertEqual(after["org"], "org")
+
+    def test_a_private_folder_that_doesnt_know_undoes_nothing_either(self):
+        for name, azure in (("private-registry", self.site("brigalowabc234private")), ("private-monitor", self.site("brigalow-monitor")), ("firewall", self.site(route={"id": "theirs"})),
+                            ("zone-redundant-database", self.site(mode="ZoneRedundant", size=self.BIG))):
+            for known in (None, {}):
+                _, ended, _, _ = self.azure_stage(azure=azure, known=known)
+                self.assertIn(f"--{name}: ", ended)
+                self.assertIn(f"--turn-off {name} ", ended)
+        # More storage is simply kept, whoever added it.
+        for known in (None, {}, {"database-storage": 64}):
+            _, ended, given, _ = self.azure_stage(azure=self.site(storage=256), known=known)
+            self.assertIsNone(ended, ended)
+            self.assertEqual(given["databaseStorageGB"], 256)
+
+    def test_turning_an_azure_option_off(self):
+        printed, ended, given, kept = self.azure_stage("--turn-off", "private-registry,private-monitor,firewall", azure=self.site("brigalowabc234private", "brigalow-monitor", route={"id": "r"}, peerings=[self.HUB]),
+                                                       known={"private-registry": True, "private-monitor": True, "firewall": "10.0.1.4"})
+        self.assertIsNone(ended, ended)
+        self.assertFalse({"privateRegistry", "privateMonitor", "firewallAddress"} & set(given))
+        self.assertIn("charges for it, until you delete it", printed)
+        # What's left behind isn't a surprise next time. A route that somebody adds is.
+        left = self.site("brigalowabc234private", "brigalow-monitor")
+        self.assertIsNone(self.azure_stage(azure=left, known=kept["azure"])[1])
+        self.assertIn("--firewall: ", self.azure_stage(azure=self.site(route={"id": "theirs"}), known=kept["azure"])[1])
+        for wrong, said in (("macros", "The app stage has that one"), ("nonsense", "doesn't know nonsense"), ("database-storage", "can't make a database's storage smaller")):
+            self.assertIn(said, self.azure_stage("--turn-off", wrong, azure=self.site(), known={})[1])
+        self.assertIn("both uses and turns off", self.azure_stage("--private-registry", "--turn-off", "private-registry", azure=self.site(), known={})[1])
+        nothing = types.SimpleNamespace(**{name.replace("-", "_"): None for name in deploy.FEATURES if name != "support"}, turn_off="firewall")
+        with self.assertRaises(SystemExit) as stopped:
+            deploy.check_nothing_is_lost({}, nothing)
+        self.assertIn("The azure stage has that one", str(stopped.exception))
+
+    def test_storage_never_gets_smaller(self):
+        said = self.azure_stage("--database-storage", "64", azure=self.site(storage=128), known={"database-storage": 128})[1]
+        self.assertIn("has 128 GB, and Azure can't make it smaller", said)
+        _, ended, given, kept = self.azure_stage("--database-storage", "512", azure=self.site(storage=128), known={"database-storage": 128})
+        self.assertEqual((ended, given["databaseStorageGB"], kept["azure"]), (None, 512, {"database-storage": 512}))
+        for wrong in ("16", "100", "32768", "-64", "64GB", ""):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                deploy.storage_size(wrong)
+
+    def test_the_second_copy_of_the_database(self):
+        zone = "--zone-redundant-database"
+        # A new site gets it from the start. One with the small size has to move first, and a bigger size is kept.
+        new = self.azure_stage(zone)[2]
+        self.assertEqual((new["zoneRedundantDatabase"], new["databaseSize"], new["databaseTier"]), (True, *self.BIG))
+        said = self.azure_stage(zone, azure=self.site(), known={})[1]
+        self.assertIn("-n brigalow-pg-abc234 --tier GeneralPurpose --sku-name Standard_D2ds_v5", said)
+        bigger = ("Standard_E4ds_v5", "MemoryOptimized")
+        given = self.azure_stage(zone, azure=self.site(size=bigger), known={})[2]
+        self.assertEqual((given["databaseSize"], given["databaseTier"]), bigger)
+        self.assertIn("same data centre", self.azure_stage(zone, azure=self.site(size=self.BIG, mode="SameZone"), known={})[1])
+        self.assertIn("needs Australia East", self.azure_stage(zone, azure={" group show -n": {"location": "australiasoutheast"}})[1])
+        # The small size can't have a second copy, so that goes first.
+        off = ("--turn-off", "zone-redundant-database")
+        self.assertIn("--zonal-resiliency Disabled", self.azure_stage(*off, azure=self.site(size=self.BIG, mode="ZoneRedundant"), known={"zone-redundant-database": True})[1])
+        _, ended, given, kept = self.azure_stage(*off, azure=self.site(size=self.BIG), known={"zone-redundant-database": True})
+        self.assertEqual((ended, "databaseSize" in given, kept["azure"]), (None, False, {"zone-redundant-database": False}))
+
+    def test_a_restored_database_isnt_the_one_the_template_changes(self):
+        for option in (("--database-storage", "64"), ("--zone-redundant-database",)):
+            printed, ended, _, asked = self.run_stage(stage="azure", more=option, azure=self.site(), state={"database_server": "restored"})
+            self.assertIn("Nothing was changed. This site uses the database restored", ended)
+            self.assertIn("-n restored --storage-size", ended)
+            self.assertFalse([said for said in asked if "deployment group create" in said])
+
+    def test_a_firewall_that_cant_be_reached_never_gets_the_route(self):
+        for azure, address, said in ((None, "10.0.1.4", "isn't connected"), (self.site(), "10.0.1.4", "isn't connected"), (self.site(peerings=[{**self.HUB, "peeringState": "Initiated"}]), "10.0.1.4", "isn't connected"),
+                                     (self.site(peerings=[self.HUB]), "10.1.1.4", "isn't connected"), (self.site(peerings=[self.HUB]), "10.60.9.4", "inside Brigalow's own network"),
+                                     (self.site(peerings=[self.HUB]), "203.0.113.4", "isn't connected"), (self.site(peerings=[self.HUB]), "8.8.8.8", "isn't a private address"), (self.site(), "hub", "isn't an address")):
+            self.assertIn(said, self.azure_stage("--firewall", address, azure=azure)[1], address)
+
+    def test_it_says_if_a_connection_to_another_network_was_dropped(self):
+        with_hub = self.site(peerings=[self.HUB])
+        self.assertNotIn("dropped", self.azure_stage(azure=with_hub, known={})[0])
+        class Once(dict):
+            """The hub is there the first time only."""
+            def __getitem__(self, part):
+                answer = dict.__getitem__(self, part)
+                if part == "network vnet list":
+                    self[part] = [{**n, "virtualNetworkPeerings": []} for n in answer]
+                return answer
+        self.assertIn("dropped this site's connection to another network: to-hub", self.azure_stage(azure=Once(with_hub), known={})[0])
+
+    def test_azure_options_only_work_in_the_azure_stage(self):
+        for option in (("--private-registry",), ("--private-monitor",), ("--firewall", "10.0.1.4"), ("--zone-redundant-database",), ("--database-storage", "64")):
+            _, ended, _, asked = self.run_stage(stage="app", more=option)
+            self.assertIn(f"{option[0]} only works with --stage azure", ended)
+            self.assertEqual(asked, [])
+
+    def test_choices_made_before_the_keys_are_kept(self):
+        # A new site runs the azure stage first, so its choices are all that state.json has when prepare runs.
+        only = {"azure": {"private-registry": True}}
+        with tempfile.TemporaryDirectory() as folder:
+            os.chmod(folder, 0o700)
+            file = pathlib.Path(folder) / "state.json"
+            file.write_text(json.dumps(only))
+            # The later --work wins.
+            printed, ended, _, _ = self.run_stage(stage="prepare", state=False, more=("--work", folder), azure={"resource show": None, "credential generate": {"passwords": [{"value": "x"}]}},
+                                                  extra={"containerInstancesRole": "r"})
+            self.assertIsNone(ended, printed)
+            state = json.loads(file.read_text())
+            self.assertEqual((state["azure"], state["lock_after"]), (only["azure"], 15))
+            self.assertTrue({"org", "project", "script_key", "file_key"} <= set(state))
+            # With keys in the vault, that isn't a new site. It's an old one whose folder was lost.
+            file.write_text(json.dumps(only))
+            for stage, said in (("prepare", "already has signing keys"), ("app", "only partly filled in"), ("migrate", "only partly filled in")):
+                _, ended, _, asked = self.run_stage(stage=stage, state=False, more=("--work", folder))
+                self.assertIn(said, ended)
+                self.assertFalse([one for one in asked if " show " not in one], stage)
+                self.assertEqual(json.loads(file.read_text()), only)
+
+    PRIVATE = {"privateRegistryName": "closed", "privateRegistryServer": "closed.example", "monitorScope": ""}
+
+    def test_jobs_fetch_from_the_private_registry(self):
+        printed, ended, _, asked = self.run_stage("Succeeded", extra=self.PRIVATE, sent=(sent := {}))
+        self.assertIsNone(ended, printed)
+        self.assertEqual((sent["db-migrate"]["image"], sent["db-migrate"]["registryServer"]), ("closed.example/brigalow@sha256:0", "closed.example"))
+        copy = next(said for said in asked if "acr import" in said)
+        self.assertIn("-n closed --registry /subscriptions/s/resourceGroups/g/providers/Microsoft.ContainerRegistry/registries/registryName --source brigalow@sha256:0 -t brigalow:1 --force", copy)
+        # Nothing outside the network can ask the closed one a question.
+        self.assertFalse([said for said in asked if "repository show -n closed" in said])
+        # The tools that get the owner's password are copied once, as the same exact image.
+        printed, ended, _, asked = self.run_stage("Succeeded", stage="check-restore", more=("--server", "restored"), extra=self.PRIVATE, sent=(sent := {}))
+        self.assertIsNone(ended, printed)
+        self.assertEqual(sent["db-check"]["image"], "closed.example/postgres@" + deploy.POSTGRES)
+        self.assertEqual(len([said for said in asked if "acr import" in said]), 1)
+        # Without one, nothing is copied.
+        _, _, _, asked = self.run_stage("Succeeded", extra={name: "" for name in self.PRIVATE}, sent=(sent := {}))
+        self.assertEqual((sent["db-migrate"]["image"], [said for said in asked if "acr import" in said]), ("registryServer/brigalow@sha256:0", []))
+
+    WORKSPACE = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-security/providers/Microsoft.OperationalInsights/workspaces/security-logs"
+
+    def app_stage(self, *more, extra=None, azure=None, state=True):
+        ids = {name: f"0000000{i}-0000-4000-8000-000000000000" for i, name in enumerate(("client_id", "admins", "custodians", "submitters", "approvers"))}
+        with tempfile.TemporaryDirectory() as folder:
+            os.chmod(folder, 0o700)
+            here = pathlib.Path(folder)
+            (here / "entra.json").write_text(json.dumps(ids))
+            (here / "state.json").write_text(json.dumps({name: name for name in ("org", "project", "script_key", "file_key", "vault_label")}))
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "/dev/null", "-out", str(here / "root.pem"), "-days", "1", "-subj", "/CN=Example"],
+                           check=True, capture_output=True)
+            made = {"vaultUrl": "https://vault.example/", "identityClientId": "c", "identityId": "/x/brigalow-id", "sandboxSubnetId": "subnet", "domain": "site.example", "monitorScope": ""}
+            printed, ended, _, asked = self.run_stage(stage="app", state=False, more=("--work", folder, "--entra", str(here / "entra.json"), *more), extra=made | (extra or {}), sent=(sent := {}),
+                                                      azure={"account show": {"tenantId": "t"}, "containerapp show": {"newest": "1", "ready": "1"},
+                                                             "-n brigalow-sentinel ": {"endpoint": {"value": "https://dce.example"}, "ruleId": {"value": "dcr-1"}}} | (azure or {}))
+        return printed, ended, sent, asked
+
+    def test_the_site_fetches_from_the_private_registry_and_sandboxes_dont(self):
+        printed, ended, sent, asked = self.app_stage(extra=self.PRIVATE)
+        self.assertIsNone(ended, printed)
+        app = sent["brigalow-app"]
+        self.assertEqual((app["image"], app["registryServer"]), ("closed.example/brigalow@sha256:0", "closed.example"))
+        # A sandbox has no identity, so Azure wouldn't let it use the closed one.
+        scanner = tomllib.loads(app["config"])["intake"]["scanner"]
+        self.assertEqual((scanner["registry_server"], scanner["image"]), ("registryServer", "registryServer/brigalow-sandbox@sha256:0"))
+        self.assertFalse([said for said in asked if "acr import" in said and "sandbox" in said])
+
+    def test_where_the_audit_log_goes(self):
+        sent = self.app_stage("--sentinel")[2]
+        self.assertEqual(sent["brigalow-sentinel"], {"location": "australiaeast", "workspaceName": "workspaceName", "identityName": "brigalow-id"})
+        there = {"workspaces/security-logs?": {"location": "Australia East"}}
+        printed, ended, sent, _ = self.app_stage("--sentinel", "--sentinel-workspace", self.WORKSPACE, extra={"monitorScope": "brigalow-monitor"}, azure=there)
+        self.assertIsNone(ended, printed)
+        self.assertEqual((sent["brigalow-sentinel"]["securityWorkspaceId"], sent["brigalow-sentinel"]["privateScope"]), (self.WORKSPACE, "brigalow-monitor"))
+        known = set(re.findall(r"(?m)^param (\w+) ", (pathlib.Path(deploy.__file__).parent / "sentinel.bicep").read_text()))
+        self.assertEqual(set(sent["brigalow-sentinel"]) - known, set())
+        for more, azure, said in ((("--sentinel-workspace", self.WORKSPACE), there, "needs --sentinel too"), (("--sentinel", "--sentinel-workspace", "security-logs"), there, "whole ID"),
+                                  (("--sentinel", "--sentinel-workspace", self.WORKSPACE), {"workspaces/security-logs?": None}, "can't read it"),
+                                  (("--sentinel", "--sentinel-workspace", self.WORKSPACE), {"workspaces/security-logs?": {"location": "japaneast"}}, "same region")):
+            _, ended, sent, _ = self.app_stage(*more, azure=azure)
+            self.assertIn("Nothing was changed", ended)
+            self.assertIn(said, ended)
+            self.assertEqual(sent, {})
+
     def test_every_option_that_turns_something_on_is_remembered(self):
         source = pathlib.Path(deploy.__file__).read_text()
         for name in deploy.FEATURES:
             self.assertIn(f'"--{name}"' if name != "support" else '"--support-"', source, name)
+        for name in deploy.AZURE_FEATURES:
+            self.assertIn(f'"--{name}"', source, name)
 
 
 if __name__ == "__main__":
