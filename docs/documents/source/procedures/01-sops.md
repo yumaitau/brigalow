@@ -748,7 +748,8 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 | Messages for a webhook that haven't arrived | Every version from 1.121 on sends them. 1.120 and earlier can't run on this database | The ones since the upgrade are lost. 1.120 and earlier try each message once, so the other system has to look up what it missed |
 | A GitHub build that has to come from a protected branch | Earlier versions check that too, with the same file. Keep using the new version's folder for `deploy`: the older tool doesn't know `allow_unprotected_branch`, and would put it in the rule, so that build would be refused | The same |
 | A rejection that was taken back as a mistake | Before 1.97, it says **Couldn't finish**. It can still be sent again | Lost |
-| What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The same |
+| Who looks after signed files, how often owners are asked, and what they answered (from 1.121) | Kept | **Lost, and the next upgrade doesn't bring it back.** Before you go back, open **Audit log**, search for `script.owner_changed`, and choose **Download for Excel**. It says who was given which file. Note the number of months on **Retention** too. After the next upgrade, hand the files over again (SOP 29) and set the months. The answers stay only in that download and in your SIEM, so owners are asked again |
+| What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The feature comes back with the next upgrade. What people entered in it doesn't |
 
 **If it runs but isn't right, go back.** If **Overview** says that files are waiting for a service, wait until they're signed if you can. Versions before 1.93 don't know about waiting, so those files would fail there and need another upload and approval.
 

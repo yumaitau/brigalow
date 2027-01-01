@@ -316,7 +316,7 @@ Every signed file has an owner, who hears when it's stopped, turns up on a threa
 - **Who uploaded a file and who approved it never changes.** The audit log has an entry for each file, with the old and the new owner.
 - **Owning a file doesn't stop anybody from approving its next version.** The rule is that nobody approves what they uploaded themselves. An owner who didn't write the new version reads it as independently as anyone, and knows best what it should do. If they did upload it, somebody else has to approve it, as always.
 - **An owner can stop a file,** just as whoever uploaded it can. Stopping only ever takes something away. If somebody else looks after a copy of the same file, only an administrator can stop it.
-- **If it's interrupted,** such as by a restart, the files that were already handed over stay that way. Do it again for the rest.
+- **If it's interrupted,** such as by a restart, the files that were already handed over stay that way, and the new owner gets an email about those. Do it again for the rest. They get another email then.
 
 **A file from a build or an API token has no owner,** because there's no person who sent it. Brigalow says **No owner** instead of guessing, such as by naming whoever made the token. Choose somebody if the file matters.
 
@@ -1856,14 +1856,14 @@ An approval doesn't end by itself. So a script that somebody needed for a week c
 | | |
 |---|---|
 | When a file is due | That many months after it was signed, or after its owner last said **Still needed**. It's always at the end of a day in UTC, which is late morning in eastern Australia |
-| Files from before you turned it on | They count from that day. So nothing is due at first, and then many files can be due on the same day. Tell people before that, or hand some over first |
+| Files from before you turned it on | They're spread over the first period, by the day they were signed. With 12 months, a file from 3 March is due on the next 3 March that's at least two weeks away. Nothing is due in the first two weeks, but the first owners hear within a day or two. So tell people first, and hand over the files of anybody who has left. **Files that were signed on the same day are still due together,** such as a big folder you sent when you started |
 | Who's asked | The owner, two weeks before and when it's due. Without email, they see it on the **Overview** and in **Signed files** |
 | What they can say | **Still needed**, with a reason, or **Stop it**. Each file needs its own answer. There's no button for several at once, because one click for hundreds of files wouldn't be a review. That goes for a folder too |
 | If they don't answer | **Nothing is stopped.** A forgotten email mustn't break a department's script. The file shows as **Overdue** to administrators and auditors, on the **Overview**, in **Signed files** and in **Numbers for a period** |
 | Which files | Only the newest version with each name that can be used. Not ones that were stopped, are on a threat list, or whose key is off. A file that Brigalow has deleted its copy of is still asked about, because it may still run on computers |
 | How soon a change shows | Brigalow makes its list of due files once an hour. Answers, stopped files and turned-off keys count at once |
 
-**Changing it.** A change starts straight away. It doesn't wait 24 hours or need a second person, as deleting files does, because nothing is lost and you can change it back. If you choose a shorter period, no file is due sooner than two weeks from then. Empty the box to ask nobody. The answers people gave stay. If you turn it on again, files count from that day.
+**Changing it.** A change starts straight away. It doesn't wait 24 hours or need a second person, as deleting files does, because nothing is lost and you can change it back. If you choose a shorter period, no file is due sooner than two weeks from then. Every file that would already be late is due on that day, so there can be many. Empty the box to ask nobody. The answers people gave stay. If you turn it on again, files are spread out again from that day.
 
 **If a lot is overdue,** open **Signed files** and choose **Overdue**. Look for owners who have left, and hand their files over. SOP 30 has the steps for a regular review.
 

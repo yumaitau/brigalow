@@ -14,10 +14,11 @@ Whoever uploaded a file was the only one who heard about it later. When they lef
 4. **Who uploaded and who approved a file never changes.** Each handover is in the audit log, with the old and the new owner.
 5. **Owning a file doesn't stop anybody from approving its next version.** The rule separates whoever sends a change from whoever reads it. An owner who didn't send it had no part in the change, and knows best what the file is for. If they did send it, the usual rule stops them.
 6. **An owner can stop the file.** They're asked whether it's needed, so they have to be able to act on a no. It only takes something away. Every copy has to be theirs to stop, as for an uploader ([0012](0012-stopping-one-file.md)).
-7. **An organisation can have owners asked again every 1 to 36 months.** It's off by default. It counts from the signature, from the last answer, or from the day it was turned on, whichever is latest.
-8. **Nothing is ever stopped because a date has passed.** A forgotten email mustn't break a department's script. An overdue file is shown to administrators and auditors instead.
-9. **Each file gets its own answer, with a reason.** There's no button for all of them, and none for a folder or a group either. Files that came together can be used by different people, and the one that nobody needs is easy to miss in a group. Emails are grouped, and answers aren't.
-10. **A change of period needs no wait and no second person.** Those are there for deleting files, which can't be undone. Nothing is lost here, and it can be changed back. A shorter period still leaves everybody two weeks.
+7. **An organisation can have owners asked again every 1 to 36 months.** It's off by default. It counts from the signature, or from the last answer.
+8. **Files from before it was turned on are spread over the first period.** Each is due a whole number of periods after it was signed: the first one that's at least two weeks after the setting was turned on. So nothing is due at once, and a site with thousands of files doesn't get them all on one day. Files that were signed on one day stay together.
+9. **Nothing is ever stopped because a date has passed.** A forgotten email mustn't break a department's script. An overdue file is shown to administrators and auditors instead.
+10. **Each file gets its own answer, with a reason.** There's no button for all of them, and none for a folder or a group either. Files that came together can be used by different people, and the one that nobody needs is easy to miss in a group. Emails are grouped, and answers aren't.
+11. **A change of period needs no wait and no second person.** Those are there for deleting files, which can't be undone. Nothing is lost here, and it can be changed back. A shorter period still leaves everybody two weeks.
 
 ## How it works
 
@@ -26,6 +27,8 @@ Once an hour, Brigalow lists the files to ask about: due within two weeks, or ov
 Only the newest version that can be used is on it, by the same rules as everywhere else: the same name in the same project, and the same place if both came in folders. So if two teams use one name for different files, only the newest of them is asked about.
 
 Files are due at the end of a day in UTC. Without that, files signed at different hours of one day would each need an email.
+
+The list changes a few hundred files at a time, because signing waits for the same lock. So does a handover.
 
 ## Limits
 
