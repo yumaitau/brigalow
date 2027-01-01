@@ -1,7 +1,8 @@
 # Single-instance production reference; operator qualification still required. Supply an immutable image digest built and reviewed by your operator.
 image: ""
 replicas: 1
-# Existing Secret containing config.toml, identity.json and referenced credentials.
+# Existing Secret containing config.toml, identity.json and referenced credentials. In identity.json, `group_roles` gives roles for
+# the whole organisation, and `group_projects` gives them in one project. Restart the pod after you change either.
 existingSecret: ""
 # HSM vendor library/configuration must be supplied in the reviewed image.
 resources:

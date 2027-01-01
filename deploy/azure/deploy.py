@@ -46,6 +46,39 @@ def sign_in_settings(text: str) -> dict:
     return settings
 
 
+PROJECT_ROLES = ("submitter", "approver", "auditor", "project_admin")
+
+
+def team_groups(text: str, entra: dict) -> list[dict]:
+    """Which group has which role in one project only. Brigalow would refuse to start with most of these mistakes, so this finds them first."""
+    wrong = lambda n, why: SystemExit(f"Nothing was changed. In the --teams file, entry {n} {why}")
+    try:
+        entries = json.loads(text)
+    except ValueError as problem:
+        raise SystemExit(f"Nothing was changed. The --teams file isn't JSON: {problem}") from None
+    if not isinstance(entries, list) or not entries:
+        raise SystemExit("Nothing was changed. The --teams file has to be a list, with an entry for each group")
+    everywhere = {entra[name]: name for name in ("admins", "custodians", "submitters", "approvers")}
+    made = []
+    for n, one in enumerate(entries, 1):
+        if not isinstance(one, dict) or set(one) != {"group", "role", "project"}:
+            raise wrong(n, "needs a group, a role and a project, and nothing else")
+        entry = {"role": one["role"]}
+        for name in ("group", "project"):
+            try:
+                entry[name] = str(uuid.UUID(str(one[name]).strip()))
+            except ValueError:
+                raise wrong(n, f"needs the {name}'s ID, and {one[name]!r} isn't one") from None
+        if one["role"] not in PROJECT_ROLES:
+            raise wrong(n, f"has the role {one['role']!r}. In one project, it can be {', '.join(PROJECT_ROLES)}")
+        if entry["group"] in everywhere:
+            raise wrong(n, f"has the same group as {everywhere[entry['group']]} in entra.json. That one gives the role for the whole organisation, so everybody in it would see every project. Use another group")
+        if entry in made:
+            raise wrong(n, "is there twice")
+        made.append(entry)
+    return made
+
+
 def networks_allowed(ranges: list[str]) -> list[str]:
     """The networks that can reach the site. One wrong digit after the slash can let in a large part of the internet."""
     for one in ranges:
@@ -515,6 +548,7 @@ FEATURES = {
     "sentinel": "sending the audit log to Microsoft Sentinel",
     "sentinel-workspace": "using your security team's workspace for it, so new entries would go to Brigalow's own",
     "support": "your help desk's details",
+    "teams": "the groups that give people a role in one project, so they'd lose it the next time they sign in",
     "threat-feeds": "threat lists",
     "tsa": "timestamps, so new signatures would stop working when the certificate expires",
     "webhook": "telling your other system when something happens",
@@ -676,6 +710,7 @@ def main():
     p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
     p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
     p.add_argument("--pipelines", help="JSON list of build systems that can upload with a short-lived identity; see docs/guides/pipelines.md")
+    p.add_argument("--teams", metavar="FILE", help="JSON list of groups that have a role in one project only: group, role and project. See the Administrator Guide, guide 15. Turn it off before you go back to a version before 1.122, which won't start with it. We haven't tried this in Azure yet")
     p.add_argument("--key-name", help="name for the new script key, for the new-key stage, such as script-signing-2027-02")
     p.add_argument("--server", help="name of a restored database server, for the check-restore and use-restored stages")
     p.add_argument("--feed", help="name of the threat feed, for the feed-password stage")
@@ -1113,6 +1148,7 @@ def main():
         set_app_password()
     else:
         entra = sign_in_settings(pathlib.Path(a.entra).read_text())
+        teams = {"group_projects": team_groups(pathlib.Path(a.teams).read_text(), entra)} if a.teams else {}
         networks_allowed(a.allow)
         features = check_nothing_is_lost(state, a)
         stamping, stamps = timestamp_services(a.tsa)
@@ -1268,7 +1304,7 @@ without_review = {q(state["without_review"])}
         identity = {"public_url": url, "authorities": [{
             "org_id": state["org"], "name": "entra", "issuer": login + "/v2.0", "jwks_url": login + "/discovery/v2.0/keys",
             "human": {"client_id": entra["client_id"], "scope": "openid profile", "subject_claim": "oid", **cli, "authorization_url": login + "/oauth2/v2.0/authorize", "token_url": login + "/oauth2/v2.0/token", **sign_out(state, login),
-                      "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}}}, *trusted]}
+                      "group_roles": {entra["admins"]: "org_admin", entra["custodians"]: "key_custodian", entra["submitters"]: "submitter", entra["approvers"]: "approver"}, **teams}}, *trusted]}
         deploy("app.bicep", {"location": location, "image": website_image(), "registryServer": out.get("privateRegistryServer") or out["registryServer"], "allowedAddresses": a.allow, "config": config,
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
         wait_until_serving()

@@ -96,6 +96,16 @@ file = "/run/brigalow/code-signing-root.der"
 }
 ```
 
+To give a group a role in one project only, add `group_projects` beside `group_roles`. Without it, groups only give roles for the whole organisation. Versions before 1.122 don't start with it, so take it out before you go back.
+
+```json
+"group_projects": [
+  { "group": "payroll-approvers", "role": "approver", "project": "22222222-2222-4222-8222-222222222222" }
+]
+```
+
+The same file works with Compose and with the Helm chart, where it's in the Secret that `existingSecret` names. The server reads it when it starts. [How to keep teams apart](../../docs/documents/source/admin-guide/01-access.md#keep-teams-apart).
+
 1. Register the public OIDC client with S256 PKCE and the exact callback `https://signing.internal.example/auth/11111111-1111-4111-8111-111111111111/staff/callback`. Use the issuer and endpoints published by your IdP. Match the origin to the actual HTTPS port if it differs from 443.
 2. After owner bootstrap and startup, check `/livez` and `/healthz` through the trusted TLS proxy. Readiness should report `mode: production` and `signing_available: true`. Open `/auth/<org>/staff/login` to test the group mapping. Keep an org administrator and a key custodian in separate accounts.
 3. Have an administrator create the project. Have the custodian generate a **test** key, request a CSR, import the private-CA-issued code-signing chain and activate it. The administrator can then bind the key to a test policy. Record the project, key and policy UUIDs. [Lifecycle routes and input fields](../../docs/development.md#key-custody-setup-phase-2)

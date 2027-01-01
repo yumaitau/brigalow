@@ -454,6 +454,35 @@ class DeployHelpersTest(unittest.TestCase):
             self.assertIn("Nothing was changed", str(stopped.exception))
             self.assertIn(said, str(stopped.exception))
 
+    def test_a_group_for_one_project_is_kept_apart_from_the_others(self):
+        ids = {name: f"0000000{i}-0000-4000-8000-000000000000" for i, name in enumerate(("client_id", "admins", "custodians", "submitters", "approvers"))}
+        one = {"group": "0000000a-0000-4000-8000-000000000000", "role": "approver", "project": "000000aa-0000-4000-8000-000000000000"}
+        other = {**one, "role": "submitter"}
+        with tempfile.TemporaryDirectory() as folder:
+            file = pathlib.Path(folder) / "teams.json"
+            def human(entries, *more):
+                file.write_text(entries if isinstance(entries, str) else json.dumps(entries))
+                printed, ended, sent, asked = self.app_stage("--teams", str(file), *more)
+                return ended, sent and json.loads(sent["brigalow-app"]["identityConfig"])["authorities"][0]["human"], asked
+            # Without it, nothing is written that an earlier version wouldn't know.
+            _, ended, sent, _ = self.app_stage()
+            self.assertIsNone(ended)
+            self.assertNotIn("group_projects", sent["brigalow-app"]["identityConfig"])
+            ended, settings, _ = human([{**one, "group": one["group"].upper()}, other])
+            self.assertIsNone(ended)
+            self.assertEqual(settings["group_projects"], [one, other])
+            # Never among the ones for the whole organisation, where an earlier version would take it to be one.
+            self.assertEqual(set(settings["group_roles"]), {ids[name] for name in ("admins", "custodians", "submitters", "approvers")})
+            for wrong, said in (("{", "isn't JSON"), ([], "a list"), ({"a": 1}, "a list"), ([{"group": one["group"]}], "needs a group, a role and a project"), ([{**one, "extra": 1}], "nothing else"),
+                                ([{**one, "group": "payroll"}], "needs the group's ID"), ([one, {**other, "project": ""}], "entry 2 needs the project's ID"),
+                                ([{**one, "role": "org_admin"}], "'org_admin'"), ([{**one, "role": "key_custodian"}], "it can be submitter"),
+                                ([{**one, "group": ids["approvers"]}], "the same group as approvers"), ([one, other, one], "entry 3 is there twice")):
+                ended, settings, asked = human(wrong)
+                self.assertIn("Nothing was changed", str(ended))
+                self.assertIn(said, str(ended))
+                self.assertFalse(settings)
+                self.assertFalse([call for call in asked if " create " in call or " update " in call], asked)
+
     def test_a_slip_in_a_network_range_stops_it(self):
         good = ["203.0.113.10/32", "203.0.113.0/24", "198.51.100.7"]
         self.assertEqual(deploy.networks_allowed(good), good)
