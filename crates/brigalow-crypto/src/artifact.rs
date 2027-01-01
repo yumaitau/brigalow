@@ -100,6 +100,35 @@ mod tests {
             digest("a.exe", &program, DigestAlgorithm::Sha256).unwrap()
         );
     }
+    /// AT-POL-07: a program can need more people than a script, so another name must never get one an easier rule.
+    #[test]
+    fn a_file_is_only_taken_as_what_it_is() {
+        let exe = Program::default().build();
+        let workbook = Sample::new("xlsm", "Sub Calc()\r\n    MsgBox 1\r\nEnd Sub\r\n").build();
+        let files = [
+            (Kind::Script, b"Get-Date\r\n".to_vec()),
+            (Kind::Macros, workbook.clone()),
+            (Kind::Program, exe.clone()),
+            (Kind::Program, Installer::default().build()),
+        ];
+        for (is, file) in &files {
+            for end in ["ps1", "psm1", "psd1", "ps1xml", "xlsm", "docm", "exe", "msi"] {
+                let name = format!("a.{end}");
+                if kind(&name) != *is {
+                    assert!(check(&name, file).is_err(), "{is:?} as {name}");
+                }
+            }
+        }
+        // A program with a workbook after it can pass for the workbook. Then only the macros are signed, so Windows still
+        // has no signature for the program.
+        let both = [exe, workbook].concat();
+        if check("a.xlsm", &both).is_ok() {
+            let hash = DigestAlgorithm::Sha256;
+            let macros = digest("a.xlsm", &both, hash).unwrap();
+            assert_ne!(digest("a.exe", &both, hash).ok(), Some(macros));
+        }
+        assert!(check("a.ps1", &both).is_err());
+    }
     /// Brigalow keeps the signature and puts the signed file together again for each download. If what gets signed
     /// ever changes, nobody can download files that were signed before. If one of these fails, keep the old way of
     /// working it out as well, and use it for files signed with it.
