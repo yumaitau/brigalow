@@ -60,6 +60,7 @@ The *Test Evidence* document has the full results and more pictures.
 | Other makers’ software, signed and run on Windows | We wrote the program and installers we ran there |
 | Splunk, syslog and HTTPS feeds with real products | We used a stand-in |
 | A real feed of harmful files and addresses | We used a stand-in, including outages and wrong answers. MITRE ATT&CK is connected for real, but has no files or addresses |
+| Teams in a real organisation | We’ve tried them with made-up people and our own test sign-in service. The options for groups and for more projects in the Azure tool haven’t been tried in Azure |
 | Heavy use by many people at once | We’ve tested size and limits, and one person sending 120 files. We haven’t tested hundreds of users |
 | The production design in the *Azure Deployment Guide* | The Azure tool has options for most of it, and nobody has deployed them yet |
 | Physical HSMs from other vendors | We tested with software that behaves like one |

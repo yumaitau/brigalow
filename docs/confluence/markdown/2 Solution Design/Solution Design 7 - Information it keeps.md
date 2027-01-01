@@ -16,6 +16,7 @@
 | `changed_minds` | Who rejected a file they’d approved earlier, when and why | Add only |
 | `retention_changes` | How long files are kept, who chose that and when it starts | Add only |
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
+| `project_roles` | Roles that somebody has in one project only, who gave each one and when, and whether it came from a group | Yes, by administrators, and at sign-in |
 | `people` | Names and sign-ins, to show on pages | Updated at sign-in |
 | `credentials` | Hashes of sessions and API tokens | Can be revoked. Sessions are deleted 30 days after they end |
 | `audit_entries` | What was done, and by whom. The *Administrator Guide*, guide 5, says what’s left out | Add only |

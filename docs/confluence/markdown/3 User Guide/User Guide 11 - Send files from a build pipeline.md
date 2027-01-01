@@ -210,7 +210,7 @@ When everything’s signed, the copies are in an artifact called **signed**. Dep
 
 You don’t need a service connection.
 
-**Who can open the links in the log:** reviewers, auditors and administrators. The build sent those files, not you, so if you only upload, Brigalow says **Page not found**. You don’t need the page. The build’s log and its summary name every file that isn’t signed, with the line and how to fix it, and a reviewer’s reason if they said no.
+**Who can open the links in the log:** administrators, and the project’s reviewers and auditors. The build sent those files, not you, so if you only upload, Brigalow says **Page not found**. You don’t need the page. The build’s log and its summary name every file that isn’t signed, with the line and how to fix it, and a reviewer’s reason if they said no.
 
 **To see what’s left of a big move,** look at the summary of the latest build. It counts the files in each state and lists every one that isn’t signed. Files that haven’t changed keep their result, so fixing one doesn’t send the others to a reviewer again.
 
@@ -229,6 +229,8 @@ Check the status every 15 seconds or so, until it’s one of the results below. 
 **If you go back to an earlier version,** and send it again after a newer one was signed, a reviewer has to approve it. So keep the signed files with each release, and deploy those. `Send-ForSigning.ps1` collects the earlier signed copies by itself.
 
 **If an upload gets status 422 with `"code": "daily_limit"`,** you’ve sent as much as one person or build can in 24 hours. Nothing is wrong with the file. Stop, and send it again the next day. Status 429 is different: it means you have too many files being checked, so wait a minute and try again.
+
+**With `"code": "not_set_up"`,** also status 422, your project can’t sign that kind of file yet, because its key or its policies aren’t there. Nothing is wrong with the file, and Brigalow didn’t keep it. The answer’s `error` says who has to do what. Send it again after that. `Send-ForSigning.ps1` shows the same message and sends the file at its next run.
 
 ## 11.7 If the answer has a warning
 

@@ -43,6 +43,7 @@ For the help desk. You need the computer, or someone at it, and the script’s p
 |----|----|----|
 | The page won’t load, or says access is denied | The person’s network isn’t on the allow list | Add the range (SOP 6) |
 | Microsoft says the reply address doesn’t match | The app registration’s address is wrong | Compare it with the *Azure Deployment Guide*, section 6 |
+| People see files of another team, or have lost a team’s files | Their roles for the whole organisation, and in projects | The table at the end of guide 15 |
 | **You don’t have access yet** | No role | Give them one, or add them to a group |
 | Someone in the right group has no roles | They joined after signing in. Or they’re in more than about 200 groups, and Entra ID didn’t list them. Their page on **Users** says if that’s why | Ask them to sign in again. If that doesn’t help, give the role on the **Users** page |
 | Every build stops, and says it’s **set up for a signing policy that uploads don’t use now** | The signing key was replaced, and the build still has its old API token, or its old policy in `pipelines.json` | Steps 10 and 11 of SOP 8 |
@@ -70,6 +71,8 @@ For the help desk. You need the computer, or someone at it, and the script’s p
 | One signed file can’t be downloaded, and it says **Now blocked** | A threat list has named it, a daily check found something harmful, or someone stopped it. Its page says which | SOP 17 |
 | No signed files can be downloaded, and their pages say downloads **have stopped** | The key that signed them has been disabled | SOP 9 |
 | **Scripts** or **Folders** says **Nothing can be signed right now** (or **Some files can’t be signed right now**) | A signing key uploads use has been turned off, or its certificate has expired. The page says which. An active key can’t be given a new certificate | Replace the key (SOP 8 from step 3) |
+| **Scripts** or **Folders** says that files **can’t be signed here yet**, and uploads are refused | The project’s key or policies aren’t there yet, or a policy has another name than the one in the settings | **Policies** says which project and what’s missing. Guide 15 has the steps |
+| A key is **Off where it’s kept** on **Keys**, and files of one project wait | Somebody turned it off in the vault, or deleted it there | See *A key that’s off in the vault* below |
 | **Not getting through** on the SIEM page | An expired token, a changed address or an untrusted certificate | SOP 11 |
 | **Not getting through** on the Email page, or **Can’t update** on Threat lists | A changed permission, password or address | SOP 16 |
 | Several warnings in the log within seconds, each with **the database didn’t answer** | The database restarted, often because Azure was updating it. People see **Brigalow isn’t available just now** meanwhile | Nothing, if it stops within a few minutes. Brigalow carries on by itself. If it doesn’t, look at the database in the Azure portal |
@@ -86,11 +89,30 @@ curl https://<your Brigalow address>/healthz
 | Answer | What it means |
 |----|----|
 | `"status":"ok"` | The database and the signing key both answer |
+| `"keys_off": 1` beside that | The site works, and one project’s key is off in the vault. The number is how many. It’s only there when there are any, so have your monitoring look for it |
 | `"status":"unavailable"` | One of them doesn’t. If `/livez` still answers, Brigalow itself is running |
 
 Common causes are a stopped database, a key turned off in the vault, or a change to the managed identity’s permissions. Another is a database password that was changed in only one place: the log then says **database startup failed** and **it refused**. Run `deploy --stage passwords && source "$W/app-command"`, which sets it in both (SOP 18).
 
 **If the signing key can’t be used,** this address says so in under a minute, so have your monitoring watch it. Nothing is signed meanwhile. The site stays open, so people can sign in, upload, read, stop files and turn the key off. **It can’t start without the vault, though.** If Azure restarts it in that time, the site is away until the vault answers, and then starts by itself. We’ve tried this with a stand-in for the vault, not by taking a real one away. A file that’s approved in that time says **Waiting to sign**, and Brigalow signs it by itself once the key works again. After 24 hours it says **Couldn’t finish**, and then it has to be uploaded and approved again. It’s the same if someone turned the key off in the vault: the file is signed if they turn it back on within 24 hours. To stop that, turn the key off in Brigalow too.
+
+### A key that’s off in the vault
+
+If several projects have keys and somebody turns one of them off in the vault, or deletes it there, **only that project stops.** The site stays open, and starts again after a restart or an upgrade. Nothing is ever signed with another project’s key instead.
+
+| Who | What they see |
+|----|----|
+| People in that project | **Files have to wait before they’re signed**, on **Scripts** and **Folders**. They can still upload, and their files are checked and reviewed as usual |
+| Administrators and key custodians | **Off where it’s kept** beside the key on **Keys**, and a message on **Overview**, **Keys** and **Policies** |
+| People in other projects | Nothing |
+| Whoever runs the server | `"keys_off"` in the answer from `/healthz`, and **this key is off in the vault** in the log, with the key’s name and its project. If the key isn’t there at all, the log says that somebody deleted it or that its name in the settings is wrong |
+
+Brigalow notices when it next needs the key, or when `/healthz` gets to it. If your monitoring opens that address every minute, it gets to one key each time, so ten keys take about ten minutes.
+
+- **If it was a mistake,** turn it on again in the vault. You don’t have to restart anything. Brigalow asks again within a minute, and signs what waits within about ten. Files that have waited for 24 hours say **Couldn’t finish**, and have to be sent again.
+- **If it was on purpose,** choose **Disable key** in Brigalow too. Then the files that wait are closed, and nobody can download what it signed. Replace it with SOP 8.
+
+**Brigalow is as strict as before about everything else.** It doesn’t start if only one project has keys and one of them is off, if no other project has a key that signs files, if a key is the wrong kind, if the vault has the key and not the version in the settings, or if the vault doesn’t answer. A key for tests doesn’t count, on or off. If it couldn’t start again, `/healthz` says `unavailable` while it still runs, so you hear before the next restart. We’ve tried this with a stand-in for the vault, and not in Azure.
 
 **With your own HSM,** Brigalow connects again by itself after the HSM restarts or the network breaks. That can take a few seconds after the HSM is back, and files that wait are signed within ten minutes. Sometimes **a person is needed: if the HSM refuses the PIN, or doesn’t say why it didn’t accept five logins in a row.** For a refused PIN, Brigalow tries it once and then stops, because more tries could lock the account. The log then says **the HSM didn’t accept the login, so Brigalow has stopped trying**. Ask whoever runs the HSM what happened to the PIN, put the right one in the server’s settings, and restart Brigalow after that and not before. When nobody knows why the logins failed, check the HSM first and then the PIN. **Stop Brigalow before anybody changes the PIN,** so that it never tries the old one. We’ve tried this with a software HSM, and not with any maker’s.
 

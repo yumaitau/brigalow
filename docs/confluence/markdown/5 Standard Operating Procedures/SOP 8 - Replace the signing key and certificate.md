@@ -32,6 +32,8 @@ Both keys are connected during the change. Everything is signed with the old one
     source "$W/app-command"
     ```
 
+    **For a team’s own key,** add `--for-project` with the project’s name from `projects.json`, such as `--for-project payroll`. Do the same in step 12. In step 10, change the names in `projects.json` instead of `--policies`.
+
     The first command ends with the new key’s ID. Give it to your key custodian. **Store the private folder again**, because the ID is now in it.
 
 5.  As a key custodian, open **Keys**, add the new key with that ID, and create a certificate request (*Administrator Guide*, guide 4). Use the same name as last time, so App Control rules that go by name keep working.

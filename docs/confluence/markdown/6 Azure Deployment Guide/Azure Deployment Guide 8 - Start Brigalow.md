@@ -27,6 +27,9 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 | `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
 | `--macro-policy <name>` | Another review policy, only for Office files with macros (section 10.7). Needs `--macros`. Without it, they use the one in `--policies` |
 | `--program-policy <name>` | The same for programs and installers (section 10.8). Needs `--programs` |
+| `--projects <file>` | Lets people upload to more projects, each with a key and policies of its own (section 12) |
+| `--project-gone <name>` | Says that you mean to take a project out of that file. Use it once, then take it out. Repeat it for another one |
+| `--teams <file>` | Groups that give people a role in one project only (*Administrator Guide*, guide 15) |
 | `--tsa <folder>` | Turns on timestamps. Repeat it for a second service, up to four. They’re asked in that order |
 | `--sentinel` | Sends the audit log to Log Analytics |
 | `--sentinel-workspace <ID>` | Sends it to another workspace, such as your security team’s (section 11.8) |

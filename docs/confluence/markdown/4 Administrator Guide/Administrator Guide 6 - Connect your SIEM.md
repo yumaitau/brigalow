@@ -46,6 +46,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A build sent a file from a branch you don’t expect | `script.uploaded`, with `Details.build.ref` and `Details.build.repository` | `Details.build` is what the build system vouches for, and it has the commit too. It’s missing for a person or an API token |
 | Someone’s access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
 | Someone signed in with a new name or address | `person.renamed` | Usually a marriage or a new address. Look closely if the new name is like an approver’s or an administrator’s. `Details.was` has the old one |
+| Someone got or lost a role in one project | `access.projects_changed` | `Details.roles` and `Details.was` have each role with its project. A role from a group isn’t there |
 | Someone joined a Brigalow group | In Entra ID’s own audit log, not Brigalow’s | It gives them the same power, and Brigalow can’t see it happen |
 | A key changed | starts with `key.` | This should only happen when you’ve planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals. `Details.name` says which policy, and `Details.approvals` how many people have to approve. Look closely at a 0. If you ask for a second person, `Details.proposed_by` is the first one |

@@ -3,7 +3,7 @@
 | What you see | What to do |
 |----|----|
 | “Nobody is an administrator here yet”, or `403` in section 9 | Run the commands under this table. They compare the groups in Entra ID with the ones Brigalow was given, and say whether you’re in them |
-| “Brigalow can’t find the signing policy that uploads need” | Open **Policies**. It names the policy that’s missing. Either it was never created (section 9), or its name is different from the one in `--policies`. Names have to match exactly, including capitals |
+| “Files for this project can’t be signed yet”, or “Brigalow can’t find the signing policy that uploads need” | Open **Policies**. It names the policy that’s missing. Either it was never created (section 9), or its name is different from the one in `--policies`. Names have to match exactly, including capitals |
 | **Waiting to sign**, or “The timestamp service isn’t available”, on every file | The address in the `url` file you gave `--tsa` is wrong, or Brigalow can’t reach it. The log in the *Azure Deployment Guide*, section 13, names the server it tried. With more than one, none of them answers |
 | The page doesn’t load, or says access is denied | Your address isn’t in `--allow`. Run the `app` stage again with every range you need |
 | Microsoft says the reply address doesn’t match | Compare the app registration’s redirect address with `$B/auth/$ORG/entra/callback` |
@@ -37,6 +37,11 @@ More problems that come up during an install:
 
 | What you see | What to do |
 |----|----|
+| The tool says that **The last run had these in the –projects file** | An entry is missing from `projects.json`. Put it back. If you meant it, see section 12 |
+| The tool says that the vault has a key that `state.json` **doesn’t know** | Your private folder is probably an older copy. Get the newest one. If there’s none, give the project another name in `projects.json`, and it gets a new key |
+| A new project’s **Scripts** page says that files **can’t be signed here yet** | Its key or its policies aren’t there yet. **Policies** says what’s missing (section 12) |
+| Nobody in a new project can upload, and **Policies** says that **no project has the ID** | Its ID in `projects.json` is wrong. Section 12 says how to correct it |
+| **Keys** says that a key is **Off where it’s kept** | Somebody turned it off in the vault, or deleted it there. Turn it on again, and Brigalow signs what waits (*Administrator Guide*, guide 14) |
 | `AuthorizationFailed` in section 5 | You need **Owner**, because the template assigns roles |
 | `Waiting for Azure to let` a job read its passwords | Nothing. A new permission can take a few minutes, and the tool tries again by itself |
 | Your organisation’s name is wrong on every page | In a working session (section 12), run `deploy --stage rename --organisation "The right name"`. It takes about a minute, nothing stops, and the audit log keeps both names. The name on the certificate is separate |

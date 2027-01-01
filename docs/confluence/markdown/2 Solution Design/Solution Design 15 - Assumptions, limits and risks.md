@@ -12,6 +12,8 @@
 |----|----|----|
 | One copy at a time | A short interruption for upgrades | Upgrade outside busy hours |
 | The usual sandbox is Linux | Windows-only commands can’t be tried, so they go to a reviewer | Expect more reviews for administration scripts, or turn on the Windows sandbox (SOP 23). It takes about six minutes a script and doesn’t see everything |
+| An auditor with a role in one project can’t read the audit log | An entry doesn’t say which project it’s about | Have an auditor for the whole organisation look something up |
+| Several projects for uploads haven’t been tried in Azure yet | Something may need a correction the first time | Try it on your test site first |
 | Files are kept until an administrator chooses a period | Uploads build up | Agree a period with your records team, then set it (SOP 21) |
 | Signed checkpoints with a Key Vault key have only been tested with a stand-in | Our Azure templates don’t set them up | Connect a SIEM |
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
@@ -46,6 +48,7 @@ The likelihoods are our judgement. Replace them with your own.
 | A person approves every macro, and compiled code is removed | Brigalow can’t run macros, and the compiled copy can differ from what was read | `docs/decisions/0006` |
 | A person approves every program and installer, and the uploader says where it came from | Nobody can read a finished program, and the sandbox can’t run one | `docs/decisions/0007` |
 | Files past their review date stay signed | A forgotten email mustn’t break somebody’s script. They’re listed as overdue instead | `docs/decisions/0022` |
+| Roles in one project, and the database keeps to them | Large organisations have teams that may not know about each other’s work | `docs/decisions/0023` |
 | Files that are already signed are refused | Signing again would put your name where the maker’s was | `docs/decisions/0007` |
 | Old files are deleted only after an administrator chooses a period, and only the file goes | Records rules differ, and people still need to see why something was signed | `docs/decisions/0008` |
 | Key custodian comes only from the identity provider | Running the site should never lead to the keys | `docs/threat-model.md` |

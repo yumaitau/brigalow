@@ -13,6 +13,8 @@
 
 You can use both. A person has every role they get from either place, so taking a role away means checking both.
 
+**A role counts for every project, unless you give it in one project only.** Guide 15 says how to keep teams from seeing each other’s files.
+
 **Key custodian always comes from a group.** It controls the signing keys, so running the site never leads to the keys.
 
 **Auditor and Project administrator are given on the Users page.** The Azure installation sets up four groups, and these two roles don’t have one.
@@ -247,6 +249,8 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 | Manage signing keys |  |  |  |  |  | Yes |
 
 “Never” means the restriction wins even if the person has another role that would allow it.
+
+The table is about roles for the whole organisation. With a role in one project, people can do the same for that project only, and the audit log stays closed to them (guide 15).
 
 ## 1.9 Rules nobody can get around
 

@@ -9,6 +9,7 @@
 | `[key_vault]` | The vault’s address, and which keys belong to which project |
 | `[intake.scanner]` | How sandboxes are started |
 | `[[intake.bindings]]` | Which policies the portal uses, with another one for Office files (`macro_policy`) or programs (`program_policy`) if you like, and whether it accepts Office files (`macros`), and programs and installers (`programs`) |
+| `group_projects` | In the identity file, beside `group_roles`: which group gives which role in which project. Empty unless you set it |
 | `[tsa]` | The timestamp service and its certificate. For two to four services, asked in order, `[[tsa]]` for each |
 | `[[trust_anchors]]` | Root certificates that signing certificates must lead to |
 | `[[siem]]` | Where to send the audit log |

@@ -20,6 +20,7 @@
     - Do they still work here, in the same job?
     - Have they used it in the last three months? Sort the list by **Days since then**.
     - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
+    - **If you keep teams apart,** is everybody who sees every project’s files meant to? The last column says **Every project** for them, and **Users** lists them above the people. That’s only who has signed in. **Users** also names the groups that give such a role, so go through the members of each one in your sign-in service.
     - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there’s only one administrator or approver. It also shows if somebody else signs in with a leaver’s address now. Put those right.
 
 4.  Change or block people with SOPs 2 and 3.

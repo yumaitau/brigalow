@@ -57,7 +57,7 @@
 
     *Figure 2. The key’s page says what’s still on in Azure*
 
-    > **Warning:** **Don’t turn it off in the vault yet.** Brigalow can’t start while it’s connected to a key that’s off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can’t wait for that, cut the vault off instead, as in step 1. That stops all signing.
+    > **Warning:** **Don’t turn it off in the vault yet.** If only one project has keys, Brigalow can’t start while it’s connected to one that’s off, so the next restart or upgrade would take the site down. Make a new key and switch to it first (SOP 8). Its `finish-key` step disconnects the old one. If several projects have keys, the site starts as long as another project’s key works, and only this project can’t sign. Brigalow goes on asking the vault for the key, though, and `/healthz` counts it under `keys_off`. Then someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and that version, sets **Enabled** to **No**, and saves. If you can’t wait for that, cut the vault off instead, as in step 1. That stops all signing.
 
     Each file’s page says why, and tells people to ask your security team about copies they already have:
 

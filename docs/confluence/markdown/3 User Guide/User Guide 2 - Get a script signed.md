@@ -11,14 +11,14 @@ Anyone with the **Submitter** role.
 ## 2.2 Before you start
 
 - **Finish the script.** Changing it after it’s signed breaks the signature.
-- **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
+- **Take out any passwords.** Reviewers, auditors and administrators can read what you upload. If your organisation keeps teams apart, that’s your project’s reviewers and auditors, and people with those roles for the whole organisation.
 - **Check the file type.** This guide is for `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it’s saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
 - **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way. If you don’t, opening and saving the signed copy later can break its signature.
 
 ## 2.3 Upload your script
 
-1.  Choose **Scripts** in the menu. If the page says **Nothing can be signed right now** or **Some files can’t be signed right now**, ask your administrator before you upload.
+1.  Choose **Scripts** in the menu. If the page says **Nothing can be signed right now** or **Some files can’t be signed right now**, ask your administrator before you upload. If it says **Files can’t be signed here yet**, nobody has finished setting up your project, and Brigalow doesn’t take files for it until that’s done.
 
     ![The Scripts page](images/scripts.png)
 
@@ -175,7 +175,7 @@ If you change jobs, ask an administrator to hand your files to somebody else. Th
 | Why am I asked about one file and not its older version? | You’re only asked about the newest one that can be used. If the same file was sent more than once, it’s the last time |
 | The file isn’t mine | Ask an administrator to hand it to the right person |
 | It says that my answer wasn’t saved | Somebody answered, stopped the file or handed it over while you had the page open. Go back to see how it is now |
-| It says to ask an administrator to stop it | Somebody else sent the same file, or looks after a copy. Stopping yours would stop theirs too |
+| It says that you can’t stop this one | Ask an administrator. They can stop any file |
 
 ## 2.10 What’s recorded
 

@@ -46,7 +46,7 @@ You’re the new administrator, and nobody’s left to ask. In about an hour, th
 **If signing has stopped,** look in this order. Each step takes a minute:
 
 1.  **Scripts.** If it says **Nothing can be signed right now**, it says why: a key that’s off, or a certificate that’s ended (SOP 8, or SOP 9 if someone turned it off on purpose).
-2.  **Policies.** If it says **Uploads can’t be signed until this is fixed**, it names the policy that’s missing.
+2.  **Policies.** If it says **Uploads can’t be signed until this is fixed**, it names the policy that’s missing. With several projects, it lists them under each project that isn’t ready.
 3.  The page of a file that failed. **Why** says which part didn’t answer: the timestamp service, the sandbox or the signing service.
 4.  `/healthz`. If it says `unavailable`, the database or the vault isn’t answering. *When something goes wrong*, in the next guide, has the causes.
 

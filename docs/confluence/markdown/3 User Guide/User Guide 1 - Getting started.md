@@ -24,6 +24,8 @@ Your role is shown beside your name, at the top right. You can have more than on
 | **Administrator** | Manage people and projects, and read the audit log |
 | **Key custodian** | Manage signing keys. Custodians can’t upload or approve |
 
+**If it says “in” and a project’s name,** such as *Approver in Payroll*, the role counts for that project only. Your organisation keeps teams apart. You see that project’s files, and files you sent yourself. Other teams don’t see yours. **Everywhere** means every project.
+
 ## 1.3 Sign in
 
 1.  Open your organisation’s Brigalow address in a browser.
@@ -66,6 +68,8 @@ You stay signed in for up to an hour. If you leave the page for 15 minutes, it l
 | **Threat lists** | Lists of harmful files and addresses that uploads are compared with | Administrators and auditors |
 | **Email** | Whether Brigalow’s emails are getting through | Administrators and auditors |
 | **Retention** | How long files are kept | Administrators and auditors |
+
+If your roles are only in some projects, you won’t see the audit log and the pages below it, or **Users**. **Keys** and **Policies** show your projects’, if you’re an auditor or a project administrator there.
 
 **Help** is at the top right of every page. It has short versions of these guides.
 

@@ -243,6 +243,7 @@ Brigalow runs as **one copy**. It doesn’t support two.
 | The container stops | The site is down until Azure restarts it | Keep working |
 | The database stops | The site is down | Keep working |
 | The vault can’t be reached | No new signatures. If Brigalow restarts in that time, it doesn’t start until the vault is back. Azure keeps trying, and can take a few minutes to notice | Keep working |
+| One project’s key is turned off in the vault, and another’s works | That project’s files wait for up to a day. The others go on as usual, also after a restart | Keep working |
 | Entra ID is down | Nobody new can sign in | Keep working |
 
 Computers never contact Brigalow to check a signature, so an outage stops new signatures and nothing else.

@@ -2,7 +2,7 @@
 
 ## 5.1 Who this is for
 
-Anyone with the **Approver** role. You’re the last person to look before your organisation puts its name on this script, so take the time you need.
+Anyone with the **Approver** role. If yours is in one project, you review that project’s files. You’re the last person to look before your organisation puts its name on this script, so take the time you need.
 
 For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or installer, read guide 10.
 
@@ -272,7 +272,7 @@ Nobody can download a file you’ve stopped, and you can’t undo it. Brigalow w
 
 ## 5.14 If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it or looks after it now. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it or looks after it now. Say why. Nobody can download it after that, and you can’t undo it. It stops every signed copy of the same file, and Brigalow won’t sign that file again. If Brigalow says **You can’t stop this one**, ask an administrator. Somebody else may have exactly the same file, and it would be stopped for them too.
 
 Copies already on computers still run, so tell your IT security team as well.
 
@@ -281,6 +281,7 @@ Copies already on computers still run, so tell your IT security team as well.
 - It’s your own script. The page says who can decide.
 - The page says it **can’t be signed**, because your organisation has turned off the key or its certificate has expired. It comes off your list by itself within a few minutes. Whoever sent it can send it again once there’s a new key. **Don’t reject it to clear your list,** because a build that sent it would take that as a no to the file itself.
 - Your organisation has named particular reviewers, and you aren’t one of them.
+- You sent the file for a project where you aren’t an approver. Your role may be for another project.
 - It was blocked. Nobody can approve a blocked script.
 - You’re a key custodian. Custodians can’t approve anything.
 

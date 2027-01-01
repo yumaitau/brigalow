@@ -12,6 +12,10 @@
 
 **Who can see my uploads?** You, approvers, auditors and administrators, including project administrators. Other submitters can’t.
 
+If your organisation keeps teams apart, people with a role in only one project see that project’s files. So another team’s reviewers can’t open yours. People with one of those roles for the whole organisation still can. If somebody stops a file that another team has as well, that team sees that it was stopped, and not by whom or why.
+
+**I’ve changed teams. Where are my old team’s files?** You still see the ones you sent yourself. For the others, ask somebody in that team.
+
 **Can I delete a file I uploaded?** No. Brigalow keeps what was signed so it can be checked later. If you uploaded something private, such as a password, tell your administrator and change that password now.
 
 **Does a signature expire?** The file’s page tells you. If it has a timestamp, it keeps working after your organisation’s certificate expires. If it doesn’t, the page says when it stops working. Upload your original again before then.

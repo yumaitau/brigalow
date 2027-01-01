@@ -24,5 +24,6 @@ This explains how each part works and how to use it. For step-by-step checklists
 | [Administrator Guide 12 - Build pipelines](Administrator%20Guide%2012%20-%20Build%20pipelines.md) |
 | [Administrator Guide 13 - Looking after Brigalow](Administrator%20Guide%2013%20-%20Looking%20after%20Brigalow.md) |
 | [Administrator Guide 14 - When something goes wrong](Administrator%20Guide%2014%20-%20When%20something%20goes%20wrong.md) |
+| [Administrator Guide 15 - Keep teams apart](Administrator%20Guide%2015%20-%20Keep%20teams%20apart.md) |
 
-Version 1.121, 2 January 2027. Describes Brigalow 0.0.1, as at 2 January 2027.
+Version 1.122, 2 January 2027. Describes Brigalow 0.0.1, as at 2 January 2027.
