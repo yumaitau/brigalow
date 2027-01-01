@@ -93,20 +93,27 @@ This is about your own HSM, through PKCS#11. Each call to Azure Key Vault stands
 - **If a new session isn't enough, the next try restarts the maker's library too** (`C_Finalize`, then `C_Initialize`). Brigalow does that if nothing was signed and no key was made since the last try. The PKCS#11 standard says some libraries need it, and [Thales says so](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/sdk/java/ha_recover_all_members.htm) for its Luna HSMs when all of them were away at once.
 - **If the connection is lost while the HSM is signing,** the HSM may have signed already, so Brigalow doesn't ask again in that try. Nobody gets that signature, but the HSM's own log can show it. An upload is signed again later and keeps its one place in a release window. A build's request fails and its place stays used, so a limit on signatures still holds for everything that's given out. If the connection is lost while a key is being made, the HSM can keep a pair of keys that Brigalow doesn't list. Nothing uses it, and your HSM's administrator can delete it.
 
-**A person is needed if the HSM refuses the PIN.** More tries could lock the account, so Brigalow tries once and then stops until it's restarted. It also stops if the HSM says that the account is locked or has one try left, or refuses the login with a code of the maker's own. **It can't tell if a library calls a wrong PIN a general error** (`CKR_GENERAL_ERROR` or `CKR_FUNCTION_FAILED`), because libraries also say that when the HSM is away. It would keep trying then, so check yours as described below.
+**A person is needed if the HSM refuses the PIN.** More tries could lock the account, so Brigalow tries once and then stops until it's restarted. It also stops if the HSM says that the account is locked or has one try left, or refuses the login with a code of the maker's own.
+
+**If the HSM doesn't say why a login failed, Brigalow tries five times in all.** Some errors, such as `CKR_GENERAL_ERROR`, `CKR_FUNCTION_FAILED` and `CKR_DEVICE_ERROR`, can mean that the HSM is still starting, and some libraries may use them for a wrong PIN. So Brigalow waits longer after each one: 5 seconds, 30 seconds, 2 minutes and 10 minutes. After the fifth in a row it stops until it's restarted, as it does for a refused PIN. Only a login that works starts the count again. Trouble before the login, such as no token or no session, doesn't count, and Brigalow keeps trying every five seconds or so.
+
+- **After a long outage, this can mean that a person has to restart Brigalow,** if the library still opens sessions while the HSM is away and only fails at the login.
+- **If your HSM locks the account after fewer than ten wrong PINs,** raise that to ten for Brigalow's account, if your rules allow it. Wrong PINs from people count too. If it has to stay at three, five tries are too many for a library that doesn't say when a PIN is wrong. Always stop Brigalow before anybody changes the PIN, and put the new one in before you start it. If the HSM reports that there's one try left, Brigalow stops by itself before it uses that one, but not every library reports it.
 
 | The log says | What to do |
 | --- | --- |
 | **the connection to the HSM was lost; Brigalow connects again by itself** | Nothing yet |
 | **can't connect to the HSM; Brigalow keeps trying** | Check the HSM and the network. `hsm_said` has the reason. It's logged again only when the reason changes |
 | **connected to the HSM again** | Nothing. Check that `/healthz` says `ok` |
+| **the HSM didn't accept the login and didn't say why** | Check whether the HSM is still starting. `logins` says how many there were in a row, and `wait_seconds` how long Brigalow waits now. If somebody changed the PIN, stop Brigalow straight away |
+| **the HSM didn't accept several logins in a row and didn't say why, so Brigalow has stopped trying in case it's the PIN** | 1. Stop Brigalow. 2. Ask whoever runs the HSM whether it's working, and whether the PIN is right and not locked. 3. Put that right. 4. Start Brigalow |
 | **the HSM refused the PIN, so Brigalow has stopped trying** | 1. Stop Brigalow. 2. Ask whoever runs the HSM whether the PIN was changed, has ended or is locked. 3. Put the right PIN in the secret file. 4. Start Brigalow |
 
 Put the PIN right **before** you start Brigalow. Each start tries it once, so a platform that keeps restarting a server with a wrong PIN can lock the account. The log never has the PIN.
 
 If a maker's library hangs, Brigalow can't stop it. `/healthz` says `unavailable`, nothing is signed, and somebody has to restart Brigalow. Set the library's own time limits so that it gives up by itself.
 
-**We've only tried this with a software HSM (SoftHSM2), and not with any maker's HSM.** Before you rely on it, try these on yours with a test token: restart the HSM, cut the network for a few minutes, and change the PIN. After the PIN, check that the HSM counted one wrong try and no more.
+**We've only tried this with a software HSM (SoftHSM2), and not with any maker's HSM.** Before you rely on it, try these on yours with a test token: restart the HSM, cut the network for a few minutes, and change the PIN. After the PIN, check how many wrong tries the HSM counted. It should be one. If it's more, the library doesn't say when a PIN is wrong, and the limit of five is what protects the account.
 
 ## Parser fuzzing
 

@@ -19,7 +19,7 @@ Brigalow connects again by itself after the HSM restarts or the network breaks, 
 
 1. Restart the HSM, then sign something. It works without restarting Brigalow, and `/healthz` goes back to `ok`.
 2. Cut the network for a few minutes while a build is signing. Compare the HSM's log with Brigalow's audit log. The HSM can have one signature that nobody was given.
-3. Change the PIN in the HSM and restart the HSM. Brigalow's log says **the HSM refused the PIN**, and the HSM has counted one wrong try. If it counted more, the library doesn't report a wrong PIN the way the standard says. Tell us, and don't use it until that's fixed.
+3. Change the PIN in the HSM and restart the HSM. Brigalow's log says **the HSM refused the PIN**, and the HSM has counted one wrong try. If it counted more, the library doesn't report a wrong PIN the way the standard says. Brigalow then stops after five, so the account has to allow more than that. If yours locks after three, [read this first](../operations.md#when-the-connection-to-an-hsm-is-lost).
 4. Find the library's own time limits and set them. Brigalow can't stop a call that hangs.
 
 ## When something goes wrong

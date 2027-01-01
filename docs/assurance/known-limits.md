@@ -26,7 +26,7 @@ What Brigalow 1.119 doesn't do, and what that means for you. None of these has a
 - The template doesn't limit outgoing connections unless you choose `--firewall`, and the database's backups stay in one region.
 - **The options for a production site on Azure have never been deployed:** the closed registry, private monitoring, the firewall route, the second copy of the database, and another team's workspace. One registry stays open to the internet whatever you choose, because Azure's sandboxes can't fetch from a closed one.
 - Heavy use by hundreds of people hasn't been tried.
-- **Connecting to an HSM again has only been tried with a software HSM,** and with no maker's. If the HSM refuses the PIN, or a maker's library hangs, somebody has to restart Brigalow. A library that calls a wrong PIN a general error could get the account locked, so test that on yours first. Some libraries answer the health check without asking the HSM, so `/healthz` can say `ok` until the next signature fails. [How it works](../operations.md#when-the-connection-to-an-hsm-is-lost).
+- **Connecting to an HSM again has only been tried with a software HSM,** and with no maker's. If the HSM refuses the PIN, or a maker's library hangs, somebody has to restart Brigalow. If the HSM doesn't say why a login failed, Brigalow stops after five in a row. That's too many for an account that locks after three, if the library doesn't say when a PIN is wrong. It can also mean a restart by hand after a long outage. Some libraries answer the health check without asking the HSM, so `/healthz` can say `ok` until the next signature fails. [How it works](../operations.md#when-the-connection-to-an-hsm-is-lost).
 
 ## Cryptography and releases
 

@@ -10,6 +10,15 @@ use std::{
 
 /// Between the end of one try to connect and the next, for the whole process.
 const BETWEEN_TRIES: Duration = Duration::from_secs(5);
+/// After a login with an unclear answer, by how many there were in a row. One more than these, and Brigalow stops: it may have
+/// been the PIN each time. Many HSMs lock an account after about ten wrong ones, so five leaves room for a person's mistakes.
+/// An HSM that's still starting gets almost thirteen minutes.
+const AFTER_UNCLEAR: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(10 * 60),
+];
 
 /// What an error says about the session it came from.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,23 +58,36 @@ pub(super) fn meaning(error: &Pkcs11Error) -> Meaning {
 pub(super) enum Login {
     /// The library still counts this process as logged in, so no PIN was tried.
     Already,
-    TryLater,
+    /// The connection was lost, so the HSM never judged the PIN.
+    Away,
+    /// It may have been the PIN. Only a few of these in a row are safe.
+    Unclear,
     /// Another try could lock the account.
     Stop,
 }
-/// Only errors that the standard keeps apart from a wrong PIN are tried again. A maker's own code could mean anything, a
-/// wrong PIN too, so it stops.
+/// A maker's own code could mean anything, a wrong PIN too, so it stops. `DeviceError` only says that something is wrong with
+/// the HSM, so here it's unclear, though it ends a session anywhere else.
 pub(super) fn after_login(error: &Pkcs11Error) -> Login {
     match error {
         Pkcs11Error::Pkcs11(RvError::UserAlreadyLoggedIn, _) => Login::Already,
         Pkcs11Error::Pkcs11(
+            RvError::SessionHandleInvalid
+            | RvError::SessionClosed
+            | RvError::DeviceRemoved
+            | RvError::TokenNotPresent
+            | RvError::TokenNotRecognized
+            | RvError::SlotIdInvalid
+            | RvError::CryptokiNotInitialized,
+            _,
+        ) => Login::Away,
+        Pkcs11Error::Pkcs11(
             RvError::GeneralError
             | RvError::FunctionFailed
+            | RvError::DeviceError
             | RvError::HostMemory
             | RvError::DeviceMemory,
             _,
-        ) => Login::TryLater,
-        e if meaning(e) == Meaning::Lost => Login::TryLater,
+        ) => Login::Unclear,
         _ => Login::Stop,
     }
 }
@@ -109,9 +131,17 @@ pub(super) enum Try {
     /// The library is ended and started first.
     Library,
 }
+pub(super) struct Opened<S> {
+    pub session: S,
+    /// False if the library still counted this process as logged in, so the HSM wasn't asked about the PIN.
+    pub pin_accepted: bool,
+}
 pub(super) enum Failure {
-    /// The HSM refused the PIN, or may have.
+    /// The HSM refused the PIN, or answered with something that can't be tried again.
     Pin(String),
+    /// The HSM was sent the PIN, and its answer doesn't say whether that was the problem.
+    Unclear(String),
+    /// The HSM didn't get to judge the PIN.
     Away(String),
 }
 /// What a quick look at the session says.
@@ -124,7 +154,7 @@ pub(super) enum Look {
 /// The calls to the HSM itself. All of them are made while the lock in `Connection` is held.
 pub(super) trait Hardware: Send + Sync + 'static {
     type Session: Send + 'static;
-    fn connect(&self, how: Try) -> Either<Self::Session, Failure>;
+    fn connect(&self, how: Try) -> Either<Opened<Self::Session>, Failure>;
     /// Asks the HSM for something harmless.
     fn answers(&self, session: &Self::Session) -> bool;
     fn look(&self, session: &Self::Session) -> Look;
@@ -134,10 +164,15 @@ struct State<S> {
     session: Option<S>,
     /// When the last try to connect again ended.
     tried: Option<Instant>,
+    /// How long to wait after that.
+    wait: Duration,
+    /// Logins with an unclear answer since the HSM last accepted the PIN. Only that clears it, because it's also what clears
+    /// the HSM's own count. Losing the connection in between says nothing about the PIN, so it changes nothing.
+    unclear: usize,
     /// Nothing has been signed or made since the last try. If this is still so at the next one, a new session wasn't enough,
     /// and the library is restarted too. Some need that: Thales says so for its Luna HSMs after every one of them was away.
     unproven: bool,
-    /// The HSM refused the PIN. Nothing but a restart clears this.
+    /// The HSM refused the PIN, or may have done so too often. Nothing but a restart clears this.
     refused: bool,
     /// What the log last said about a try, so a long outage doesn't fill it.
     said: Option<String>,
@@ -156,13 +191,15 @@ impl<H: Hardware> Connection<H> {
         Self::with(hardware, BETWEEN_TRIES)
     }
     fn with(hardware: H, between: Duration) -> Result<Arc<Self>> {
-        let session = hardware.connect(Try::First).map_err(|_| Error::Backend)?;
+        let opened = hardware.connect(Try::First).map_err(|_| Error::Backend)?;
         Ok(Arc::new(Self {
             hardware,
             between,
             state: Mutex::new(State {
-                session: Some(session),
+                session: Some(opened.session),
                 tried: None,
+                wait: between,
+                unclear: 0,
                 unproven: false,
                 refused: false,
                 said: None,
@@ -259,7 +296,7 @@ impl<H: Hardware> Connection<H> {
         );
     }
     fn due(&self, state: &State<H::Session>) -> bool {
-        !state.refused && state.tried.is_none_or(|at| at.elapsed() >= self.between)
+        !state.refused && state.tried.is_none_or(|at| at.elapsed() >= state.wait)
     }
     fn connect(&self, state: &mut State<H::Session>) -> Result<()> {
         if !self.due(state) {
@@ -273,9 +310,13 @@ impl<H: Hardware> Connection<H> {
         let result = self.hardware.connect(how);
         // From the end: a try can take a minute when the network is gone.
         state.tried = Some(Instant::now());
+        state.wait = self.between;
         match result {
-            Ok(session) => {
-                state.session = Some(session);
+            Ok(opened) => {
+                state.session = Some(opened.session);
+                if opened.pin_accepted {
+                    state.unclear = 0;
+                }
                 state.said = None;
                 tracing::info!("connected to the HSM again");
                 Ok(())
@@ -286,6 +327,32 @@ impl<H: Hardware> Connection<H> {
                     hsm_said = said,
                     "the HSM refused the PIN, so Brigalow has stopped trying, because more tries could lock the account; nothing can be signed until somebody checks the PIN and restarts Brigalow"
                 );
+                Err(Error::Backend)
+            }
+            Err(Failure::Unclear(said)) => {
+                // Each one is logged, because there can only be a few.
+                state.said = None;
+                state.unclear += 1;
+                let logins = state.unclear;
+                match AFTER_UNCLEAR.get(logins - 1) {
+                    Some(wait) => {
+                        state.wait = *wait;
+                        tracing::warn!(
+                            hsm_said = said,
+                            logins,
+                            wait_seconds = wait.as_secs(),
+                            "the HSM didn't accept the login and didn't say why; Brigalow waits before it tries again"
+                        );
+                    }
+                    None => {
+                        state.refused = true;
+                        tracing::error!(
+                            hsm_said = said,
+                            logins,
+                            "the HSM didn't accept several logins in a row and didn't say why, so Brigalow has stopped trying in case it's the PIN, because more tries could lock the account; nothing can be signed until somebody checks the HSM and the PIN and restarts Brigalow"
+                        );
+                    }
+                }
                 Err(Error::Backend)
             }
             Err(Failure::Away(said)) => {
@@ -315,12 +382,14 @@ mod tests {
     };
 
     const HOUR: Duration = Duration::from_secs(3600);
+    /// How a try ends. One that works says whether the HSM accepted the PIN.
+    type End = Either<bool, Failure>;
     /// A session is the number of the try that made it.
     #[derive(Default)]
     struct Pretend {
         tries: Mutex<Vec<Try>>,
         /// How the next tries end. After that, they work.
-        ends: Mutex<VecDeque<Failure>>,
+        ends: Mutex<VecDeque<End>>,
         answers: AtomicBool,
         gone: AtomicBool,
         busy: AtomicUsize,
@@ -329,7 +398,7 @@ mod tests {
     }
     impl Hardware for Arc<Pretend> {
         type Session = usize;
-        fn connect(&self, how: Try) -> Either<usize, Failure> {
+        fn connect(&self, how: Try) -> Either<Opened<usize>, Failure> {
             assert_eq!(self.busy.fetch_add(1, SeqCst), 0, "two tries at once");
             let number = {
                 let mut tries = self.tries.lock().unwrap();
@@ -343,13 +412,17 @@ mod tests {
                 }
             }
             self.busy.fetch_sub(1, SeqCst);
-            match self.ends.lock().unwrap().pop_front() {
-                Some(failure) if how != Try::First => Err(failure),
-                _ => {
-                    self.gone.store(false, SeqCst);
-                    Ok(number)
-                }
-            }
+            // What's in `ends` is for later: with a failure at the start, there's no server.
+            let end = match how {
+                Try::First => None,
+                _ => self.ends.lock().unwrap().pop_front(),
+            };
+            let pin_accepted = end.unwrap_or(Ok(true))?;
+            self.gone.store(false, SeqCst);
+            Ok(Opened {
+                session: number,
+                pin_accepted,
+            })
         }
         fn answers(&self, _: &usize) -> bool {
             self.answers.load(SeqCst)
@@ -447,14 +520,24 @@ mod tests {
             assert_eq!(of(value), Login::Stop, "{value:?}");
         }
         for value in [
-            E::DeviceError,
             E::DeviceRemoved,
             E::TokenNotPresent,
+            E::TokenNotRecognized,
+            E::SlotIdInvalid,
             E::SessionHandleInvalid,
+            E::SessionClosed,
+            E::CryptokiNotInitialized,
+        ] {
+            assert_eq!(of(value), Login::Away, "{value:?}");
+        }
+        for value in [
             E::GeneralError,
             E::FunctionFailed,
+            E::DeviceError,
+            E::HostMemory,
+            E::DeviceMemory,
         ] {
-            assert_eq!(of(value), Login::TryLater, "{value:?}");
+            assert_eq!(of(value), Login::Unclear, "{value:?}");
         }
         assert_eq!(of(E::UserAlreadyLoggedIn), Login::Already);
         assert_eq!(after_login(&Pkcs11Error::PinNotSet), Login::Stop);
@@ -515,16 +598,10 @@ mod tests {
     #[test]
     fn at_key_12_a_refused_pin_is_tried_once() {
         let pretend = Pretend {
-            ends: Mutex::new([Failure::Pin("PinIncorrect".into())].into()),
+            ends: Mutex::new([Err(Failure::Pin("PinIncorrect".into()))].into()),
             ..Default::default()
         };
-        // The first try isn't counted in `ends`, because the server wouldn't have started.
-        let pretend = Arc::new(pretend);
-        let refused = pretend.ends.lock().unwrap().pop_front();
-        let connection = Connection::with(pretend.clone(), Duration::ZERO)
-            .ok()
-            .unwrap();
-        pretend.ends.lock().unwrap().extend(refused);
+        let (pretend, connection) = open(pretend, Duration::ZERO);
         for _ in 0..20 {
             let used = connection.repeat(only_first_is_lost);
             assert!(matches!(used, Err(Error::Backend)));
@@ -535,9 +612,64 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(tries(&pretend).len(), 1);
     }
+    fn unclear() -> End {
+        Err(Failure::Unclear("GeneralError".into()))
+    }
+    /// Loses the session, skips the wait, and uses the connection twice. Only the first use tries to connect, because the second
+    /// comes too early. Returns how many seconds the next try has to wait.
+    fn next(pretend: &Pretend, connection: &Arc<Connection<Arc<Pretend>>>) -> u64 {
+        let before = tries(pretend).len();
+        let mut state = connection.state.lock().unwrap();
+        (state.session, state.tried) = (None, None);
+        drop(state);
+        let worked = connection.repeat(|_| Ok(())).is_ok();
+        assert_eq!(connection.repeat(|_| Ok(())).is_ok(), worked);
+        assert_eq!(tries(pretend).len(), before + 1);
+        let state = connection.state.lock().unwrap();
+        state.wait.as_secs()
+    }
+    /// However long it waits, it doesn't try again.
+    fn stopped(pretend: &Pretend, connection: &Arc<Connection<Arc<Pretend>>>) -> bool {
+        let before = tries(pretend).len();
+        connection.state.lock().unwrap().tried = None;
+        let failed = connection.repeat(|_| Ok(())).is_err() && !connection.healthy();
+        std::thread::sleep(Duration::from_millis(50));
+        failed && tries(pretend).len() == before
+    }
+    #[test]
+    fn at_key_12_five_unclear_logins_in_a_row_are_the_last() {
+        let (pretend, connection) = open(Pretend::default(), BETWEEN_TRIES);
+        let end = |ends: Vec<End>| pretend.ends.lock().unwrap().extend(ends);
+        end((0..5).map(|_| unclear()).collect());
+        let waits: Vec<_> = (0..4).map(|_| next(&pretend, &connection)).collect();
+        assert_eq!(waits, [5, 30, 120, 600]);
+        next(&pretend, &connection);
+        assert!(stopped(&pretend, &connection));
+    }
+    #[test]
+    fn at_key_12_only_an_accepted_pin_clears_the_unclear_logins() {
+        let away = || Err(Failure::Away("TokenNotPresent".into()));
+        let (pretend, connection) = open(Pretend::default(), BETWEEN_TRIES);
+        let end = |ends: Vec<End>| pretend.ends.lock().unwrap().extend(ends);
+        let waits = |n| -> Vec<u64> { (0..n).map(|_| next(&pretend, &connection)).collect() };
+        // The PIN is right after all, so the count starts again.
+        end(vec![unclear(), unclear(), unclear(), unclear(), Ok(true)]);
+        assert_eq!(waits(5), [5, 30, 120, 600, 5]);
+        // A lost connection doesn't count, however often. It doesn't clear the count either, and neither does a session that
+        // opened without the PIN.
+        end(vec![unclear(), unclear()]);
+        end((0..20).map(|_| away()).collect());
+        end(vec![Ok(false), unclear(), unclear()]);
+        assert_eq!(waits(2), [5, 30]);
+        assert_eq!(waits(21), [5; 21]);
+        assert_eq!(waits(2), [120, 600]);
+        end(vec![unclear()]);
+        waits(1);
+        assert!(stopped(&pretend, &connection));
+    }
     #[test]
     fn at_key_12_tries_are_apart_and_one_at_a_time() {
-        let away = || Failure::Away("TokenNotPresent".into());
+        let away = || Err(Failure::Away("TokenNotPresent".into()));
         let slow = Duration::from_millis(50);
         let (pretend, connection) = open(
             Pretend {

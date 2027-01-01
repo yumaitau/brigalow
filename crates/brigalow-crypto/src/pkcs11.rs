@@ -1,7 +1,9 @@
 mod connection;
 
 use crate::*;
-use connection::{after_login, said, Connection, Failure, Fault, Hardware, Login, Look, Try};
+use connection::{
+    after_login, said, Connection, Failure, Fault, Hardware, Login, Look, Opened, Try,
+};
 use cryptoki::{
     context::{CInitializeArgs, CInitializeFlags, Pkcs11},
     error::{Error as Pkcs11Error, RvError},
@@ -56,7 +58,7 @@ fn logged_in(session: &Session) -> bool {
 }
 impl Hardware for Token {
     type Session = Session;
-    fn connect(&self, how: Try) -> Either<Session, Failure> {
+    fn connect(&self, how: Try) -> Either<Opened<Session>, Failure> {
         if how == Try::Library {
             // The standard allows this only while nothing else uses the library. The lock sees to that. Ending it fails if
             // it isn't running, and starting it fails if it still is. Neither matters if a session opens afterwards.
@@ -81,11 +83,18 @@ impl Hardware for Token {
             .open_rw_session(slot)
             .map_err(|e| Failure::Away(said(&e)))?;
         let Err(error) = session.login(UserType::User, Some(&self.pin)) else {
-            return Ok(session);
+            return Ok(Opened {
+                session,
+                pin_accepted: true,
+            });
         };
         match after_login(&error) {
-            Login::Already if how != Try::First && logged_in(&session) => Ok(session),
-            Login::Already | Login::TryLater => Err(Failure::Away(said(&error))),
+            Login::Already if how != Try::First && logged_in(&session) => Ok(Opened {
+                session,
+                pin_accepted: false,
+            }),
+            Login::Already | Login::Away => Err(Failure::Away(said(&error))),
+            Login::Unclear => Err(Failure::Unclear(said(&error))),
             Login::Stop => Err(Failure::Pin(said(&error))),
         }
     }
