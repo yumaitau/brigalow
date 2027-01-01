@@ -63,7 +63,9 @@ Brigalow_CL
 
 A single refusal is usually a mistake in a pipeline. An alert is worth having for `token_revoked`, which means someone used a token after it was turned off, and for `pipeline.refusals_suppressed`, which means more than 50 in an hour.
 
-To use a workspace you already have, deploy [`sentinel.bicep`](../../deploy/azure/sentinel.bicep) to it and use its outputs:
+To use a workspace you already have, such as your security team's, add `--sentinel-workspace "<the workspace's ID>"` beside `--sentinel`. It has to be in the same region as Brigalow, and the same Entra ID tenant. You need the **Log Analytics Contributor** role on the workspace itself. "Use your security team's workspace" in the [Azure guide](../documents/source/azure/01-guide.md) has the steps. This option is written and the template compiles, but nobody has deployed it in Azure yet.
+
+The tool writes these settings for you. If you write your own, the endpoint and the rule's ID are the outputs of [`sentinel.bicep`](../../deploy/azure/sentinel.bicep):
 
 ```toml
 [siem.to]

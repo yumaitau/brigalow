@@ -503,7 +503,15 @@ deploy --stage azure --private-registry --database-storage 128
 
 **Each `azure` option stays on until you turn it off.** The tool keeps your choices in `state.json`, in your private folder, and lists them each time. Store the folder again afterwards. If the folder doesn't know about something that Azure has, the tool stops and changes nothing. To turn one off, name it once: `deploy --stage azure --turn-off firewall`.
 
-Each run of this stage also gives the database's owner a new password, which needs nothing from you.
+Each run of this stage also gives the database's owner a new password. **If the stage stops partway, Key Vault may have a newer password than the database.** The website goes on working, because it doesn't use that one. Upgrades and other set-up jobs do, and can't sign in. The tool says so when it happens. Fix what it names, then run the same command again until it says `created`.
+
+**What nobody knows yet,** because these options haven't been deployed:
+
+- whether a site on the internet still answers visitors once its outbound traffic goes to a firewall. Nothing we found in Microsoft's documentation says it can't
+- whether `--private-monitor` works together with `--sentinel-workspace`, when your security team's workspace isn't in Brigalow's private link scope
+- how long the new DNS names take to work after `--private-monitor`. Until they do, audit entries wait in Brigalow
+- whether Azure keeps your network connections when the template runs again. The tool checks each time
+- whether **Log Analytics Contributor** on your security team's workspace is enough for Azure to accept the rule that sends entries there
 
 **Steps in order, if you want them all:**
 
@@ -544,7 +552,7 @@ If the copy is refused, check in the portal that the private registry still has 
 
 1. Run `deploy --stage azure --private-monitor`.
 2. Run `source "$W/app-command"`, with `--sentinel` in it.
-3. On Brigalow's **Sentinel** page, choose **Send a test entry**. DNS can take a few minutes. Entries wait in Brigalow until they get through.
+3. On Brigalow's **Sentinel** page, choose **Send a test entry**. The new DNS names take a while to work, and we don't know how long. Entries wait in Brigalow until they get through.
 
 | What | Afterwards |
 |---|---|
@@ -588,9 +596,11 @@ The template doesn't make the firewall, or connect the networks. Your network te
 
 **If people reach the site from your own network,** traffic has to take the same path in both directions. Answers to networks that are peered directly go straight back. Answers to anywhere further away, such as an office behind a VPN, now go to the firewall. Have your network team send the requests through it too, or the firewall drops the answers.
 
-**If the site stops,** run `deploy --stage azure --turn-off firewall`. That takes the route away.
+**If the site stops,** run `deploy --stage azure --turn-off firewall`. That takes the route away. If that run stops partway, run `deploy --stage azure` again and it finishes the job.
 
-**Each time you run the `azure` stage,** the tool checks that the connection to your network is still there afterwards, and tells you if it isn't.
+**If your network team has put a route table of their own on the website's subnet,** the tool leaves it there and says so. A subnet can only have one, so `--firewall` stops instead of replacing theirs. If theirs already sends traffic to the firewall, you don't need the option.
+
+**Each time you run the `azure` stage,** the tool checks that the connections to your other networks are still there, even if the stage failed. If one has gone, it names it, and goes on naming it each time until it's back. If your network team took it away on purpose, add `--connection-gone <name>` once.
 
 ## Keep a second copy of the database
 
@@ -604,36 +614,46 @@ The small size in the template can't have a second copy, so this uses General Pu
 - **For a site you already have,** move the database first. The site stops for a few minutes:
 
   ```bash
-  PG=$(output databaseHost | cut -d. -f1); echo "$PG"
+  PG=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("database_server") or sys.argv[2].split(".")[0])' "$W/state.json" "$(output databaseHost)"); echo "$PG"
   az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --tier GeneralPurpose --sku-name Standard_D2ds_v5
   deploy --stage azure --zone-redundant-database
   ```
 
-To turn it off, remove the second copy first, then run the stage. That also puts the small size back, and the site stops for a few minutes again:
+- **For a site that has moved to a restored database (SOP 15),** the template doesn't know the one in use, and a restore never brings the second copy. Run the first two lines above, then this instead of the third:
+
+  ```bash
+  az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --zonal-resiliency Enabled
+  ```
+
+**`--zonal-resiliency` needs version 2.87.0 or later of the Azure CLI.** `az version` shows yours. Older ones call it `--high-availability`, with `ZoneRedundant` or `Disabled` after it. The tool looks at your version before it shows you a command.
+
+To turn it off, remove the second copy first, then run the stage. That also puts the small size back, and the site stops for a few minutes again. On a site that has moved to a restored database, the last line only makes the tool forget the choice, and that database stays the size it is:
 
 ```bash
-PG=$(output databaseHost | cut -d. -f1); echo "$PG"
+PG=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("database_server") or sys.argv[2].split(".")[0])' "$W/state.json" "$(output databaseHost)"); echo "$PG"
 az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --zonal-resiliency Disabled
 deploy --stage azure --turn-off zone-redundant-database
 ```
 
 ## Give the database more room
 
-A program can be 50 MB, and the template gives the database 32 GB. Brigalow keeps every upload unless you choose a period on its **Retention** page. `deploy --stage azure --database-storage 128` gives it more, and Microsoft says the database keeps running while that happens.
+A program can be 50 MB, and the template gives the database 32 GB. Brigalow keeps every upload unless you choose a period on its **Retention** page. `deploy --stage azure --database-storage 128` gives it more.
+
+**Microsoft says the database keeps running while its storage grows, except when it goes from a smaller size to 4096.** That restarts it, and the site is down until it's back. Do that one when nobody needs the site.
 
 **Azure can't make it smaller again,** so go up one size at a time. The tool refuses a smaller number. If someone has already added storage in the portal, the tool keeps it.
 
-**If you've moved to a restored database (SOP 15),** the template doesn't know that one. The tool stops, and shows the commands that change it directly.
+**If you've moved to a restored database (SOP 15),** the template doesn't know that one. The tool stops, and shows the commands that change it directly. What you chose for the first database doesn't apply to the restored one. Each time you run the `azure` stage, the tool says what the restored one still lacks.
 
 ## Use your security team's workspace
 
 `--sentinel-workspace` puts the `Brigalow_CL` table in a Log Analytics workspace that your security team already watches. It can be in another resource group or subscription. It has to be in the same region as Brigalow, and the same Entra ID tenant.
 
-1. Ask the workspace's owner for its ID, and for the **Log Analytics Contributor** role on it. The command that shows the ID is `az monitor log-analytics workspace show -g <group> -n <name> --query id -o tsv`.
+1. Ask the workspace's owner for its ID, and for the **Log Analytics Contributor** role on the workspace itself. You don't need a role on its resource group. The command that shows the ID is `az monitor log-analytics workspace show -g <group> -n <name> --query id -o tsv`.
 2. Add `--sentinel-workspace "<ID>"` to `$W/app-command`, beside `--sentinel`, and run it.
 3. On Brigalow's **Sentinel** page, choose **Send a test entry**. Have your security team look for it in their workspace.
 
-**Whoever runs the `app` stage needs that role every time,** because it checks the table on each run. Brigalow itself gets no role on the workspace. It can only use its own data collection rule.
+**Whoever runs the `app` stage should have that role each time.** The first run makes the table. Later ones look at it, and leave it alone if it's complete, so how long your security team keeps the entries is up to them. Brigalow itself gets no role on the workspace. It can only use its own data collection rule.
 
 Entries that were already sent stay in the old workspace. Vault and website logs still go to Brigalow's own. If you leave the option out later, the `app` stage stops, as it does for its other options.
 

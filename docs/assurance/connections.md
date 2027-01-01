@@ -51,4 +51,6 @@ Pages load nothing from anywhere else. The content policy allows only the site i
 
 ## Limiting what goes out
 
-The Azure template doesn't limit outgoing connections. A firewall can, and the first table is the list to allow. The [Azure guide](../documents/source/azure/01-guide.md) describes that design in "Get ready for production". We haven't built it.
+The Azure template doesn't limit outgoing connections unless you ask it to. `--firewall` sends everything the website sends out to a firewall of yours, and the first table is the list to allow. "Send outbound traffic through your firewall" in the [Azure guide](../documents/source/azure/01-guide.md) has the steps, and the addresses that Azure itself needs. **That option is written and the template compiles, but nobody has deployed it in Azure yet.**
+
+Two more options keep connections off the internet: `--private-registry` for the website's image, and `--private-monitor` for the audit log. They haven't been deployed either. Sandboxes still come from the first registry, which stays on the internet.

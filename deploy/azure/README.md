@@ -24,11 +24,13 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 | `--firewall <private address>` | `azure` | A route table that sends the website's outbound traffic to your firewall | `main.bicep` |
 | `--zone-redundant-database` | `azure` | A General Purpose database with a second copy in another zone. Australia East only | `main.bicep` |
 | `--database-storage <GB>` | `azure` | More storage. Azure can't make it smaller again | `main.bicep` |
-| `--sentinel-workspace <ID>` | `app`, with `--sentinel` | The audit table goes in another Log Analytics workspace, in any resource group or subscription in the same tenant and region | `sentinel-table.bicep` |
+| `--sentinel-workspace <ID>` | `app`, with `--sentinel` | The audit table goes in another Log Analytics workspace, in any resource group or subscription in the same tenant and region. `deploy.py` makes the table there itself, so you need Log Analytics Contributor on that workspace and not on its resource group | `sentinel.bicep` |
 
-- **The `azure` stage remembers its options** in `state.json`, under `azure`. Running it again keeps them. `--turn-off <option>` turns one off. If Azure has one that `state.json` doesn't mention, the stage stops before it changes anything.
+- **The `azure` stage remembers its options** in `state.json`, under `azure`. Running it again keeps them. `--turn-off <option>` turns one off. If Azure has one that `state.json` doesn't have as on, the stage stops before it changes anything.
+- **The two database options only cover the template's own database.** If the site has moved to a restored one, the stage doesn't apply them, and says what the one in use lacks and how to add it. If the first one still has a second copy, that stays until you remove it, and the stage shows how.
 - **The first registry stays open to the internet,** with a role or password needed. `az acr build` runs outside the network, and Azure Container Instances can only use a closed registry with a managed identity, which a sandbox mustn't have. `deploy.py` copies each image across by its digest with `az acr import`.
-- **`--firewall` needs a connected peering first.** Your network team makes that, and the firewall's rules. [Every connection](../../docs/assurance/connections.md) is the list of what Brigalow needs, and the guide adds what Azure Container Apps needs.
+- **`--firewall` needs a connected peering first.** Your network team makes that, and the firewall's rules. [Every connection](../../docs/assurance/connections.md) is the list of what Brigalow needs, and the guide adds what Azure Container Apps needs. Somebody else's route table on the website's subnet is left there, never replaced.
+- **Connections to other networks are checked after each run,** even one that failed. `state.json` remembers one that's missing until it's back, or until you say `--connection-gone <name>`.
 - **None of this makes Brigalow highly available.** It still runs as one copy.
 
 ## Choosing a signer

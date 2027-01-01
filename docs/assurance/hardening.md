@@ -54,7 +54,7 @@ Each line says where the steps are. SOP numbers are in the [Standard Operating P
 | Backups kept for 35 days, not 7 | The template keeps 7, **and puts that back each time you run `deploy --stage azure`** | Azure guide, "Changes you can make now" |
 | Logs kept for a year, with no daily limit | With the limit on, Azure stops collecting for the rest of that day. **`deploy --stage azure` puts this back too** | The same |
 | The private folder from the installation kept where only Azure operators can change it | It holds every setting | Azure guide, "Finish the installation" |
-| A firewall that only allows [these connections](connections.md) | The template doesn't limit what goes out | We haven't built this ourselves |
+| A firewall that only allows [these connections](connections.md) | The template doesn't limit what goes out unless you ask it to | `--firewall`. Azure guide, "Send outbound traffic through your firewall". Written, but not deployed in Azure yet |
 
 ## 5. Watching it
 

@@ -840,6 +840,18 @@ class DeployHelpersTest(unittest.TestCase):
         for name in (*deploy.AZURE_FEATURES, "database-storage", "sentinel-workspace"):
             self.assertIn("We haven't tried this in Azure yet", about[name], name)
 
+    def test_the_documents_change_the_database_in_use(self):
+        docs = pathlib.Path(deploy.__file__).parents[2] / "docs/documents/source"
+        for name in ("azure/01-guide.md", "procedures/01-sops.md"):
+            text = (docs / name).read_text()
+            blocks = re.findall(r"(?ms)^ *```bash\n(.*?)^ *```", text)
+            self.assertIn("2.87.0", text)
+            for block in blocks:
+                self.assertNotIn("output databaseHost |", block)
+            for block in (b for b in blocks if "flexible-server update" in b and "PG=" in b):
+                self.assertIn("database_server", block)
+            self.assertTrue([b for b in blocks if "--zonal-resiliency" in b])
+
     def test_every_option_that_turns_something_on_is_remembered(self):
         source = pathlib.Path(deploy.__file__).read_text()
         for name in deploy.FEATURES:
