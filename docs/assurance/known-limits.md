@@ -1,6 +1,6 @@
 # Known limits
 
-What Brigalow 1.117 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.118 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 
@@ -23,7 +23,8 @@ What Brigalow 1.117 doesn't do, and what that means for you. None of these has a
 - **One server.** If it stops, nobody can use the site until it's back. There's [a design](../decisions/0019-high-availability.md) for a second one, and none of it is built.
 - **Without internet access, only the installation on your own servers works,** with Docker or Helm. [The steps](../guides/offline.md) have been tried with Docker and a software HSM, and not with a real HSM, on Kubernetes or between real networks.
 - **No figures for a monitoring system,** apart from whether it's healthy.
-- The template doesn't limit outgoing connections, and the database's backups stay in one region.
+- The template doesn't limit outgoing connections unless you choose `--firewall`, and the database's backups stay in one region.
+- **The options for a production site on Azure have never been deployed:** the closed registry, private monitoring, the firewall route, the second copy of the database, and another team's workspace. One registry stays open to the internet whatever you choose, because Azure's sandboxes can't fetch from a closed one.
 - Heavy use by hundreds of people hasn't been tried.
 
 ## Cryptography and releases
