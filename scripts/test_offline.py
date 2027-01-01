@@ -74,8 +74,18 @@ class Offline(unittest.TestCase):
         self.assertIn("example-hsm:1", [words[1] for words in self.asked() if words[0] == "tag"])
 
     def test_only_a_published_version_is_packed_by_itself(self):
-        with self.assertRaises(SystemExit):
-            self.packed(not_published=False)
+        copy = self.at / "unpublished"
+        root = pathlib.Path(offline.__file__).resolve().parents[1]
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", root.as_uri(), copy], check=True)
+        for name in ("offline.py", "release_files.py"):
+            shutil.copyfile(root / "scripts" / name, copy / "scripts" / name)
+        sys.path.insert(0, str(root / "scripts"))
+        import release_files
+        shutil.rmtree(copy / "docs/releases" / release_files.version(copy), ignore_errors=True)
+        words = [sys.executable, "-B", "scripts/offline.py", "pack", "--context", "here", "--output", str(self.at / "packed")]
+        done = subprocess.run(words, cwd=copy, capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("isn't a published version", done.stdout + done.stderr)
         self.assertFalse((self.at / "packed").exists())
 
     def test_a_published_version_can_be_packed_as_the_guide_says(self):
@@ -89,8 +99,9 @@ class Offline(unittest.TestCase):
         version = release_files.version(copy)
         listed = copy / "docs/releases" / version / "SHA256SUMS"
         listed.parent.mkdir(parents=True, exist_ok=True)
-        listed.write_text(release_files.sums(copy, release_files.tracked(copy)))
-        words = [sys.executable, "scripts/offline.py", "pack", "--context", "here", "--output", str(self.at / "packed")]
+        own = listed.relative_to(copy).as_posix()
+        listed.write_text(release_files.sums(copy, [n for n in release_files.tracked(copy) if n != own]))
+        words = [sys.executable, "-B", "scripts/offline.py", "pack", "--context", "here", "--output", str(self.at / "packed")]
         done = subprocess.run(words, cwd=copy, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         about, said = self.quietly(offline.check, self.at / "packed")

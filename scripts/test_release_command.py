@@ -72,9 +72,10 @@ class Release(unittest.TestCase):
                 (cls.source / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(release_files.ROOT / name, cls.source / name)
         # What the last commit before a release does.
-        released = json.loads((cls.source / "docs/documents/documents.json").read_text())["common"]["released"]
+        common = json.loads((cls.source / "docs/documents/documents.json").read_text())["common"]
+        released, cls.date = common["released"], common["date"]
         cls.replace("docs/documents/documents.json", f'"released": "{released}"', f'"released": "{version}"')
-        cls.replace("docs/changes.md", f"| {version} | Not published yet |", f"| {version} | 1 January 2027 |")
+        cls.replace("docs/changes.md", f"| {version} | Not published yet |", f"| {version} | {cls.date} |")
         for guide in ("docs/guides/azure-setup.md", "docs/documents/source/procedures/01-sops.md"):
             cls.replace(guide, f"git checkout v{released}", f"git checkout v{version}")
         git(cls.source, "init", "-q")
@@ -208,7 +209,7 @@ class Release(unittest.TestCase):
         def ignored(): (self.source / "target").mkdir(); (self.source / "target/x").write_text("")
         def server(): self.replace("crates/brigalow-server/src/lib.rs", f'"{self.version}"', '"9.9"')
         def guide(): self.replace("docs/guides/azure-setup.md", f"git checkout v{self.version}", "git checkout v1.1")
-        def waits(): self.replace("docs/changes.md", f"| {self.version} | 1 January 2027 |", f"| {self.version} | Not published yet |")
+        def waits(): self.replace("docs/changes.md", f"| {self.version} | {self.date} |", f"| {self.version} | Not published yet |")
         def no_row(): self.replace("docs/changes.md", f"| {self.version} |", "| 9.9 |")
         def chart(): self.replace("deploy/helm/brigalow/Chart.yaml", "appVersion:", 'appVersion: "9.9" #')
         def no_files(): shutil.rmtree(self.source / "docs/releases" / self.version)
