@@ -1,5 +1,5 @@
 //! AT-TEN-06: every table in the database has a place in one of these lists, so nobody can add one without saying who may read it.
-use super::sites::{both, A, B};
+use super::sites::{with_both, A, B};
 use super::walk::{nothing_wrong, Answer};
 use super::TOGETHER;
 use std::collections::BTreeSet;
@@ -75,8 +75,7 @@ fn reach() -> Vec<(&'static str, String)> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn at_ten_06_every_table_has_a_place_and_the_database_keeps_teams_apart() {
-    let (with, without) = Box::pin(both()).await;
-    without.close().await;
+    let with = Box::pin(with_both()).await;
     let mut wrong = vec![];
 
     let found: Vec<(String, bool, bool)> = sqlx::query_as(

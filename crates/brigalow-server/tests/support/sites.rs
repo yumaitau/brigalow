@@ -13,6 +13,7 @@ use brigalow_server::{feeds, intake, threats};
 use brigalow_store::{Whole, Why};
 use sha2::{Digest, Sha256};
 use sqlx::AssertSqlSafe;
+use std::collections::BTreeSet;
 
 pub(crate) const HOUR: i64 = 3600;
 pub(crate) const DAY: i64 = 24 * HOUR;
@@ -73,7 +74,7 @@ const ENDED: [&str; 11] = [
     "foldersigned",
 ];
 /// The rest of what a team has.
-const OTHERS: [&str; 42] = [
+const OTHERS: [&str; 43] = [
     "project",
     "sender",
     "approver",
@@ -116,6 +117,7 @@ const OTHERS: [&str; 42] = [
     "certificate",
     "oldproject",
     "teamgroup",
+    "otherproposal",
 ];
 /// What belongs to a whole organisation. Payroll has these only while it's an organisation of its own.
 const ORGANISATION: [&str; 4] = ["organisation", "admin", "custodian", "newcomer"];
@@ -242,6 +244,65 @@ struct Made {
     without: String,
     passes: BTreeMap<String, Pass>,
 }
+/// Every fingerprint and hashed name that only one of the teams has. They look like any other, so without this nobody could say whose
+/// one is.
+struct Hashes {
+    theirs: BTreeSet<String>,
+    ours: BTreeSet<String>,
+}
+static HASHES: std::sync::OnceLock<Hashes> = std::sync::OnceLock::new();
+/// The ones that are worked out while the sites are made, and not kept there: of each signed copy.
+static SIGNED_COPIES: std::sync::Mutex<Vec<(&str, String)>> = std::sync::Mutex::new(vec![]);
+/// What one of team A's hashes becomes before two answers are compared. It has team A's mark in it.
+pub(crate) const THEIR_HASH: &str = "quokkahash";
+/// Whose hash this is: `None` if it's nobody's, and was only just made.
+pub(crate) fn whose_hash(hash: &str) -> Option<&'static Team> {
+    let (known, hash) = (HASHES.get()?, hash.to_lowercase());
+    match () {
+        () if known.theirs.contains(&hash) => Some(&A),
+        () if known.ours.contains(&hash) => Some(&B),
+        () => None,
+    }
+}
+/// Every hash in a database, in whichever column.
+async fn hashes_in(database: &str) -> BTreeSet<String> {
+    let admin = PgPool::connect_with(owner(database)).await.unwrap();
+    let tables: Vec<String> =
+        sqlx::query_scalar("SELECT tablename::text FROM pg_tables WHERE schemaname='brigalow'")
+            .fetch_all(&admin)
+            .await
+            .unwrap();
+    let mut found = BTreeSet::new();
+    for table in tables {
+        let all = format!("SELECT t::text FROM brigalow.{table} t");
+        let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(all))
+            .fetch_all(&admin)
+            .await
+            .unwrap();
+        let words = rows
+            .iter()
+            .flat_map(|row| row.split(|c: char| !c.is_ascii_hexdigit()));
+        found.extend(words.filter(|w| w.len() == 64).map(str::to_lowercase));
+    }
+    admin.close().await;
+    found
+}
+async fn learn_hashes(made: &Made) {
+    let (both, mut ours) = tokio::join!(hashes_in(&made.with), hashes_in(&made.without));
+    let mut theirs: BTreeSet<String> = both.difference(&ours).cloned().collect();
+    for (team, known) in [(&A, &mut theirs), (&B, &mut ours)] {
+        known.extend(people(team).iter().map(|p| auth::hash(&p.actor())));
+        let copies = SIGNED_COPIES.lock().unwrap();
+        known.extend(
+            copies
+                .iter()
+                .filter(|c| c.0 == team.mark)
+                .map(|c| c.1.clone()),
+        );
+    }
+    assert!(theirs.len() > 20 && theirs.is_disjoint(&ours));
+    let _ = HASHES.set(Hashes { theirs, ours });
+}
 /// Made once for all the tests. Each test then works on copies of its own.
 static MADE: tokio::sync::OnceCell<Made> = tokio::sync::OnceCell::const_new();
 
@@ -303,11 +364,13 @@ async fn made() -> &'static Made {
         Box::pin(fill(&without, &B, &mut passes)).await;
         let with = copy(&without).await;
         Box::pin(fill(&with, &A, &mut passes)).await;
-        Made {
+        let made = Made {
             with,
             without,
             passes,
-        }
+        };
+        learn_hashes(&made).await;
+        made
     })
     .await
 }
@@ -421,6 +484,17 @@ pub(crate) async fn both_working() -> (Site, Site) {
     let (one, other) = tokio::join!(Receivers::working(), Receivers::working());
     open_both([one, other]).await
 }
+/// Only the site with both teams.
+pub(crate) async fn with_both() -> Site {
+    let made = made().await;
+    Box::pin(Site::open(
+        &made.with,
+        &[&A, &B],
+        &made.passes,
+        Receivers::away(),
+    ))
+    .await
+}
 async fn open_both([one, other]: [Receivers; 2]) -> (Site, Site) {
     let made = made().await;
     let with = Box::pin(Site::open(&made.with, &[&A, &B], &made.passes, one)).await;
@@ -458,6 +532,59 @@ impl Site {
     pub(crate) fn pass(&self, who: &Person) -> &'static Pass {
         &self.passes[&who.actor()]
     }
+    /// Gives a team enough of everything for a second page. Theirs take turns with the other team's, so a list that's cut off before
+    /// somebody's own are picked out has too few.
+    pub(crate) async fn lengthen(&self, team: &Team) {
+        let (mark, start) = (team.mark, team.ids());
+        let shift = if team.mark == A.mark { 3 } else { 0 };
+        let id = format!("('{start}-0002-4000-8000-'||lpad(to_hex(KIND+g),12,'0'))::uuid");
+        for (kind, what, many) in [
+            (0, "collected", 130),
+            (1000, "waiting", 60),
+            (2000, "rejected", 60),
+        ] {
+            let (id, from) = (id.replace("KIND", &kind.to_string()), team.thing(what));
+            let name = format!("'{mark}long{what}'||g||'.ps1'");
+            let earlier = format!("(g*7+{shift})*interval '1 minute'");
+            for (table, key, changes) in [
+                ("script_intakes", "id", format!(
+                    "jsonb_build_object('id',{id},'created_at',t.created_at-{earlier},'record',t.record||jsonb_build_object('id',{id},'name',{name}))")),
+                ("sign_requests", "id", format!(
+                    "jsonb_build_object('id',{id},'closed_at',t.closed_at-{earlier},'record',jsonb_set(jsonb_set(t.record,
+                         '{{submission,request_id}}',to_jsonb({id})),'{{submission,artifact_name}}',to_jsonb({name})))")),
+                ("approval_decisions", "request_id", format!("jsonb_build_object('request_id',{id})")),
+            ] {
+                let columns: Vec<String> = sqlx::query_scalar(
+                    "SELECT quote_ident(column_name::text) FROM information_schema.columns
+                     WHERE table_schema='brigalow' AND table_name=$1 AND is_generated='NEVER'",
+                )
+                .bind(table)
+                .fetch_all(&self.admin)
+                .await
+                .unwrap();
+                let values: Vec<String> = columns.iter().map(|c| format!("p.{c}")).collect();
+                let sql = format!(
+                    "INSERT INTO brigalow.{table} ({}) SELECT {} FROM brigalow.{table} t CROSS JOIN generate_series(1,{many}) g
+                     CROSS JOIN LATERAL jsonb_populate_record(NULL::brigalow.{table}, to_jsonb(t)||{changes}) p WHERE t.{key}='{from}'",
+                    columns.join(","),
+                    values.join(",")
+                );
+                let done = sqlx::query(AssertSqlSafe(sql)).execute(&self.admin).await;
+                done.unwrap_or_else(|why| panic!("{table}: {why}"));
+            }
+        }
+        // A folder shows 200 files at a time.
+        let sql = format!(
+            "INSERT INTO brigalow.folder_files (org_id,folder_id,path,problem) SELECT '{}','{}','{mark}long'||lpad(g::text,3,'0')||'.bat','Not this kind'
+             FROM generate_series(1,210) g",
+            team.org(),
+            team.thing("folder")
+        );
+        sqlx::query(AssertSqlSafe(sql))
+            .execute(&self.admin)
+            .await
+            .unwrap();
+    }
     /// The website's own login, with nothing between it and the tables.
     pub(crate) async fn website(&self) -> PgPool {
         PgPool::connect_with(website(&self.database)).await.unwrap()
@@ -479,7 +606,7 @@ fn state(
     outside: &Outside,
     receivers: &Receivers,
 ) -> AppState {
-    let orgs: std::collections::BTreeSet<Uuid> = teams.iter().map(|t| t.org()).collect();
+    let orgs: BTreeSet<Uuid> = teams.iter().map(|t| t.org()).collect();
     let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
     let issuer = std::env::var("BRIGALOW_TEST_IDP_URL").unwrap();
     let ca: Option<std::path::PathBuf> =
@@ -587,7 +714,7 @@ async fn fill(database: &str, team: &'static Team, passes: &mut BTreeMap<String,
         t: team,
         tenant: store.whole(team.org(), Why::Tests),
         admin,
-        now: auth::now(),
+        now: made_at(),
     };
     Box::pin(fill.organisation()).await;
     Box::pin(fill.people(passes)).await;
@@ -599,6 +726,11 @@ async fn fill(database: &str, team: &'static Team, passes: &mut BTreeMap<String,
     fill.tenant.refresh_due(&[]).await.unwrap();
     fill.admin.close().await;
     store.close().await;
+}
+/// When both sites were made.
+pub(crate) fn made_at() -> i64 {
+    static MADE_AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *MADE_AT.get_or_init(auth::now)
 }
 /// As Postgres reads it.
 fn at(seconds: i64) -> String {
@@ -835,9 +967,12 @@ impl Fill {
             let row = json!({"id":t.thing(what),"project_id":project,"key_id":record["key"],"name":record["name"],"record":record});
             self.row("policies", row).await;
         }
-        let row = json!({"id":t.thing("proposal"),"project_id":project,"name":t.word("proposal"),
-            "record":self.policy("proposal"),"proposed_by":t.actor("manager")});
-        self.row("policy_proposals", row).await;
+        // One to take back, and one from somebody else, to confirm.
+        for (what, by) in [("proposal", "manager"), ("otherproposal", "owner")] {
+            let row = json!({"id":t.thing(what),"project_id":project,"name":t.word(what),"record":self.policy(what),
+                "proposed_by":t.actor(by)});
+            self.row("policy_proposals", row).await;
+        }
         for what in ["window", "otherwindow"] {
             let window = json!({"id":t.thing(what),"key":t.thing("offline"),"project":project,"name":t.word(what),
                 "starts_at":self.now - HOUR,"ends_at":self.now + 2 * DAY,"cap":5,"used":0,"closed":false});
@@ -940,10 +1075,15 @@ impl Fill {
             true => self.key("keyless", "active", false, chain),
             false => self.key("certificate", "active", false, chain),
         };
+        let output = signed.then(|| self.signer.signs(name, content));
+        if let Some(copy) = &output {
+            let hash = format!("{:x}", Sha256::digest(copy));
+            SIGNED_COPIES.lock().unwrap().push((t.mark, hash));
+        }
         let record = json!({"submission":{"request_id":id,"policy":policy["id"],"digest_alg":"sha256","digest":vec![1; 32],
                 "artifact_name":name,"format":"raw","metadata":{}},
             "project":project,"requester":sender["actor"],"verified_claims":sender["claims"],"state":d.state,"policy":policy,"key":key,
-            "output":signed.then(|| self.signer.signs(name, content)),"timestamp":null,"failure":d.failure,"approval":approval,"principal":sender});
+            "output":output,"timestamp":null,"failure":d.failure,"approval":approval,"principal":sender});
         serde_json::from_value::<brigalow_core::policy::SignRequest>(record.clone()).unwrap();
         let ended = d.ended.map(|ended| at(self.now - ended));
         let row = json!({"id":id,"project_id":project,"policy_id":policy["id"],"state":d.state,"record":record,"closed_at":ended});

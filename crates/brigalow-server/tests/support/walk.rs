@@ -1,8 +1,10 @@
 //! AT-TEN-02: asks for every address in the router's own list, as everybody in one team, and looks for anything of another
 //! team's. `sites.rs` has the two sites, and says what to change once a team is a project and not an organisation.
 use super::sites::{
-    both, insiders, outsiders, people, Person, Site, Team, A, B, NOTHING, SAME, SHARED,
+    both, insiders, made_at, outsiders, people, whose_hash, with_both, Pass, Person, Site, Team, A,
+    B, HOUR, NOTHING, SAME, SHARED, THEIR_HASH,
 };
+use super::TOGETHER;
 use super::*;
 use brigalow_server::routes::{all, Route, Rule};
 use futures_util::future::join_all;
@@ -74,7 +76,12 @@ impl Answer {
             let rfc = &time::format_description::well_known::Rfc3339;
             match t.len() {
                 36 if t.parse::<Uuid>().is_ok() => (!ours).then_some("NEW-ID"),
-                64 if hex => Some("HASH"),
+                // One that a team has is never just any hash: one of theirs in place of one of somebody's own has to show.
+                64 if hex => match whose_hash(t) {
+                    Some(team) if team.mark == A.mark => Some(THEIR_HASH),
+                    Some(_) => None,
+                    None => Some("HASH"),
+                },
                 // The start of an ID, for people.
                 8 if hex && !ours && t.bytes().any(|b| b.is_ascii_digit()) => Some("NEW-ID"),
                 // In seconds, or in thousandths of one.
@@ -152,15 +159,24 @@ fn unpacked(bytes: &[u8]) -> String {
 }
 impl Site {
     pub(crate) async fn ask(&self, who: Option<&Person>, ask: &Ask) -> Answer {
+        let pass = who.map(|who| (self.pass(who), who.token()));
+        self.ask_with(&self.router, pass, ask).await
+    }
+    /// The same with any pass, and whether it's an API token's. `router` can be a server with other settings.
+    pub(crate) async fn ask_with(
+        &self,
+        router: &Router,
+        pass: Option<(&Pass, bool)>,
+        ask: &Ask,
+    ) -> Answer {
         let mut request = Request::builder()
             .method(&*ask.method)
             .uri(&ask.path)
             .header("origin", "https://brigalow.test");
         let mut csrf = String::new();
-        if let Some(who) = who {
-            let pass = self.pass(who);
+        if let Some((pass, token)) = pass {
             csrf.clone_from(&pass.1);
-            request = match who.token() {
+            request = match token {
                 true => request.header("authorization", format!("Bearer {}", pass.0)),
                 false => request
                     .header("cookie", &pass.0)
@@ -196,7 +212,7 @@ impl Site {
             request = request.header("content-type", kind);
         }
         let request = request.body(Body::from(body)).unwrap();
-        let response = self.router.clone().oneshot(request).await.unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
         let status = response.status().as_u16();
         let mut headers = response.headers().clone();
         // It changes with each of the things that are evened out.
@@ -244,7 +260,7 @@ impl Site {
 }
 /// Whose things a request names.
 #[derive(Clone, Copy)]
-enum Aim {
+pub(crate) enum Aim {
     At(&'static Team),
     /// IDs that nothing has.
     Nothing,
@@ -300,7 +316,10 @@ fn things(route: &Route) -> Vec<&'static str> {
     match kind {
         "scripts" if ends("/scripts/{id}") => Team::files().collect(),
         "scripts" if ends("/mistake") => vec!["rejected"],
-        "scripts" if ends("/decisions") || ends("/withdraw") || ends("/now") => vec!["waiting"],
+        // Each in a file of its own, because nobody can decide twice.
+        "scripts" if ends("/decisions") => vec!["foldered"],
+        "scripts" if ends("/withdraw") => vec!["keyless"],
+        "scripts" if ends("/now") => vec!["waiting"],
         "scripts" if ends("/needed") => vec!["overdue"],
         "scripts" if ends("/read") => vec!["unread"],
         "scripts" if ends("/original") => vec!["signed", "listed"],
@@ -311,9 +330,11 @@ fn things(route: &Route) -> Vec<&'static str> {
         "folders" => vec!["folder", "donefolder"],
         "requests" if ends("/withdraw") => vec!["waiting"],
         "requests" if route.method == "GET" => vec!["artifact", "waiting", "nobody"],
+        "requests" if path.starts_with("/orgs/") => vec!["closing"],
         "requests" => vec!["artifact"],
         "keys" if ends("/windows") => vec!["offline"],
         "keys" => vec!["certificate", "offline"],
+        "policies" if ends("/confirm") => vec!["otherproposal"],
         "policies" if route.method == "POST" => vec!["proposal"],
         "policies" => vec!["review"],
         // Nobody can close one twice.
@@ -459,7 +480,9 @@ fn sends(route: &Route, aim: Aim) -> Sends {
         }
         path if path.ends_with("/needed") || path.ends_with("/stop") => form(&[("reason", why)]),
         path if path.ends_with("/hold") => form(&[("do", "hold"), ("reason", why)]),
-        path if path.ends_with("/read") => form(&[("do", "fine"), ("found", "1")]),
+        path if path.ends_with("/read") => {
+            form(&[("do", "fine"), ("found", &(made_at() - HOUR).to_string())])
+        }
         path if path.ends_with("/check-again")
             || path.ends_with("/close")
             || path.ends_with("/test") =>
@@ -553,7 +576,7 @@ fn queries(route: &Route, aim: Aim) -> Vec<String> {
     }
 }
 /// Every request for one address.
-fn asks(route: &Route, org: Uuid, aim: Aim) -> Vec<Ask> {
+pub(crate) fn asks(route: &Route, org: Uuid, aim: Aim) -> Vec<Ask> {
     let mut all = vec![];
     for what in things(route) {
         for query in queries(route, aim) {
@@ -593,6 +616,23 @@ fn names_something(route: &Route) -> bool {
         || matches!(route.path, "/orgs/{org}/signed" | "/orgs/{org}/signed/export")
         || (route.path == "/orgs/{org}/users" && route.method == "GET")
 }
+/// When a change gets its turn, so that one doesn't stand in the way of another. What only shows something comes first.
+pub(crate) fn turn(route: &Route) -> u8 {
+    let ends = |all: &[&str]| all.iter().any(|end| route.path.ends_with(end));
+    match () {
+        () if route.method == "GET" => 0,
+        // Another owner, or another period, and nobody is asked about it any more.
+        () if ends(&["/needed"]) => 1,
+        // Once the key's other windows are closed.
+        () if route.path == "/orgs/{org}/windows" => 3,
+        // These end somebody's session or turn the key off, and nothing after them would work.
+        () if route.path.contains("/users/") || ends(&["/keys/{id}", "/disable", "/retire"]) => 4,
+        () => 2,
+    }
+}
+/// For a message, about a change that nobody could make.
+static LAST_REFUSAL: std::sync::Mutex<std::collections::BTreeMap<&str, u16>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 /// What one person can find out at one address. Returns what's wrong, and whether any of their own team's things were there.
 async fn look(with: &Site, without: &Site, who: &Person, route: &Route) -> (Vec<String>, bool) {
     let (mut wrong, mut opened) = (vec![], false);
@@ -630,55 +670,57 @@ async fn look(with: &Site, without: &Site, who: &Person, route: &Route) -> (Vec<
             }
         }
     }
-    if !name || route.method == "GET" {
-        // And whatever else it shows is the same on a site that never had Payroll.
-        for one in asks(route, B.org(), Aim::At(&B)) {
-            let mut last = None;
-            for _ in 0..3 {
-                let (here, there) =
-                    tokio::join!(with.ask(Some(who), &one), without.ask(Some(who), &one));
-                let (here, there) = (here.even(), there.even());
-                let same = here == there;
-                last = Some((here, there));
-                // A page can say how long ago something was, and that can change between the two.
-                if same || route.method != "GET" {
-                    break;
-                }
+    // And whatever else it shows, or does to their own things, is the same on a site that never had Payroll.
+    for one in asks(route, B.org(), Aim::At(&B)) {
+        let mut last = None;
+        for _ in 0..3 {
+            let (here, there) =
+                tokio::join!(with.ask(Some(who), &one), without.ask(Some(who), &one));
+            let (here, there) = (here.even(), there.even());
+            let same = here == there;
+            last = Some((here, there));
+            // A page can say how long ago something was, and that can change between the two.
+            if same || route.method != "GET" {
+                break;
             }
-            let (here, there) = last.unwrap();
-            if here != there {
-                wrong.push(say(
-                    "the page isn't the same without the other team",
-                    &one,
-                    difference(&here, &there),
-                ));
-            }
-            let status = here.status;
-            opened |= status < 300;
-            let found = here.marks(&A);
-            if !found.is_empty() {
-                wrong.push(say("it names", &one, found.join("\n")));
-            }
-            if refused && !matches!(status, 403 | 404) {
-                wrong.push(say("it isn't refused", &one, String::new()));
-            }
-            // A link that only says no is a hint that there's something there.
-            let link = address(route, B.org(), Aim::At(&B), "");
-            if refused && route.method == "GET" {
-                let home = format!("/orgs/{}", B.org());
-                let menu = Ask {
-                    method: "GET".into(),
-                    path: home,
-                    sends: Sends::Nothing,
-                };
-                if with
-                    .ask(Some(who), &menu)
-                    .await
-                    .text
-                    .contains(&format!("href=\"{link}\""))
-                {
-                    wrong.push(say("the menu has a link to it", &one, String::new()));
-                }
+        }
+        let (here, there) = last.unwrap();
+        let made_up = route.method == "POST" && MADE_UP.contains(&route.path);
+        if here != there && !(made_up && here.status == there.status) {
+            wrong.push(say(
+                "the page isn't the same without the other team",
+                &one,
+                difference(&here, &there),
+            ));
+        }
+        let status = here.status;
+        opened |= status < 400;
+        if status >= 400 && route.method != "GET" {
+            LAST_REFUSAL.lock().unwrap().insert(route.path, status);
+        }
+        let found = here.marks(&A);
+        if !found.is_empty() {
+            wrong.push(say("it names", &one, found.join("\n")));
+        }
+        if refused && !matches!(status, 403 | 404) {
+            wrong.push(say("it isn't refused", &one, String::new()));
+        }
+        // A link that only says no is a hint that there's something there.
+        let link = address(route, B.org(), Aim::At(&B), "");
+        if refused && route.method == "GET" {
+            let home = format!("/orgs/{}", B.org());
+            let menu = Ask {
+                method: "GET".into(),
+                path: home,
+                sends: Sends::Nothing,
+            };
+            if with
+                .ask(Some(who), &menu)
+                .await
+                .text
+                .contains(&format!("href=\"{link}\""))
+            {
+                wrong.push(say("the menu has a link to it", &one, String::new()));
             }
         }
     }
@@ -709,6 +751,24 @@ async fn look_next_door(with: &Site, who: &Person, route: &Route) -> Vec<String>
     }
     wrong
 }
+/// What nobody here can do, whatever they send, and why. Their answers are compared all the same.
+const NEVER_DONE: [(&str, &str); 6] = [
+    (
+        "/v1/orgs/{org}/projects/{id}/sign-requests",
+        "these policies only sign what Brigalow has checked itself",
+    ),
+    ("/v1/orgs/{org}/keys/{id}/csr", NO_KEY),
+    ("/v1/orgs/{org}/keys/{id}/certificate", NO_KEY),
+    ("/v1/orgs/{org}/keys/{id}/activate", NO_KEY),
+    ("/v1/orgs/{org}/keys/{id}/disable", NO_KEY),
+    ("/v1/orgs/{org}/keys/{id}/retire", NO_KEY),
+];
+const NO_KEY: &str =
+    "these keys are only rows in the database, so there's nothing that could sign or be turned off";
+/// These answer with something that was made up just now, and isn't an ID or a time. It's never the same twice.
+const MADE_UP: [&str; 2] = ["/v1/orgs/{org}/projects/{id}/keys", "/v1/orgs/{org}/tokens"];
+/// The one refusal that depends on another team: somebody's own file, if that team has the same one. See decision 0023, point 6.
+const SAME_FILE: &str = "/orgs/{org}/scripts/{id}/stop";
 /// Stops with everything that's wrong, not only the first.
 pub(crate) fn nothing_wrong(wrong: Vec<String>) {
     let many = wrong.len();
@@ -743,10 +803,11 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
     let mut wrong = vec![];
     // First everything that only shows something, then what changes something. That way both sites go through the same things
     // in the same order, and stay alike.
-    let (shows, changes): (Vec<_>, Vec<_>) = routes
+    let (shows, mut changes): (Vec<_>, Vec<_>) = routes
         .iter()
         .filter(|r| r.rule != Rule::Nothing)
         .partition(|r| r.method == "GET");
+    changes.sort_by_key(|r| turn(r));
     let mut opened = std::collections::BTreeSet::new();
     // The log has who was refused and who downloaded what, in the order that it happened. So the pages that show or count it come
     // first, one at a time, as whoever can open them.
@@ -810,9 +871,13 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
         wrong.push(format!("a page changed {touched:#?}"));
     }
     let mut before = with.rows_of(&A).await;
-    for route in changes {
+    for route in &changes {
         for who in &team {
-            wrong.extend(Box::pin(look(&with, &without, who, route)).await.0);
+            let (more, yes) = Box::pin(look(&with, &without, who, route)).await;
+            wrong.extend(more);
+            if yes {
+                opened.insert(route.path);
+            }
             if A.org() != B.org() {
                 wrong.extend(Box::pin(look_next_door(&with, who, route)).await);
             }
@@ -824,6 +889,19 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
                 route.method, route.path
             ));
             before = with.rows_of(&A).await;
+        }
+    }
+    // And somebody really changed something at each address, or the same refusal on both sites says nothing.
+    for route in &changes {
+        let closed = A.org() == B.org() && matches!(route.rule, Rule::Closed(_));
+        let never = NEVER_DONE.iter().any(|(path, _)| *path == route.path);
+        if !closed && opened.contains(route.path) == never {
+            wrong.push(format!(
+                "{} {}: say in `NEVER_DONE` whether anybody here can do that. The last answer was {:?}",
+                route.method,
+                route.path,
+                LAST_REFUSAL.lock().unwrap().get(route.path)
+            ));
         }
     }
     // What shows nothing can't name anybody, whoever asks. A browser that nobody has signed in with is enough.
@@ -843,8 +921,7 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
 /// AT-TEN-03: the walk can find everything. Without this, a page that nobody asks for would look as if it had no leak.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn at_ten_03_the_walk_finds_every_word_as_somebody_who_may_see_it() {
-    let (with, without) = Box::pin(both()).await;
-    without.close().await;
+    let with = Box::pin(with_both()).await;
     let (team, routes) = (insiders(), all());
     // Whoever sees the whole organisation.
     let whole: Vec<&Person> = team
@@ -878,14 +955,7 @@ async fn at_ten_03_the_walk_finds_every_word_as_somebody_who_may_see_it() {
     // And at each address that names something, it's there for somebody: what's sent is good enough to get that far.
     let mut wrong = vec![];
     let mut each: Vec<_> = routes.iter().filter(|r| names_something(r)).collect();
-    // What ends somebody's session or turns the key off comes last, or nothing after it would work.
-    each.sort_by_key(|r| {
-        let ends = r.path.contains("/users/")
-            || ["/keys/{id}", "/disable", "/retire"]
-                .iter()
-                .any(|e| r.path.ends_with(e));
-        (r.method != "GET", ends)
-    });
+    each.sort_by_key(|r| turn(r));
     for route in each {
         let (theirs, none) = (
             asks(route, A.org(), Aim::At(&A)),
@@ -900,7 +970,9 @@ async fn at_ten_03_the_walk_finds_every_word_as_somebody_who_may_see_it() {
                     != nothing.without(&Aim::Nothing.typed(other)).even();
             }
         }
-        if !told {
+        // Somebody else may have taken a proposal back already, and that's as good.
+        let fine_twice = route.path.ends_with("/policies/{id}/remove") && !TOGETHER;
+        if !told && !fine_twice {
             wrong.push(format!(
                 "{} {} says the same about something real as about nothing, to everybody",
                 route.method, route.path
@@ -909,4 +981,260 @@ async fn at_ten_03_the_walk_finds_every_word_as_somebody_who_may_see_it() {
     }
     nothing_wrong(wrong);
     with.close().await;
+}
+
+/// Lists that go on, on another page.
+const LONG: [&str; 2] = ["/orgs/{org}/signed", "/orgs/{org}/folders/{id}"];
+/// The pages after this one, by the links on it.
+fn next_pages(answer: &Answer) -> Vec<Ask> {
+    let links = answer.text.split("href=\"").skip(1);
+    let links = links.filter_map(|l| l.split(['"', '#']).next());
+    let links = links.filter(|l| {
+        l.starts_with("/orgs/")
+            && ["after=", "before=", "page="].iter().any(|w| {
+                l.contains(&format!("?{w}"))
+                    || l.contains(&format!("&{w}"))
+                    || l.contains(&format!(";{w}"))
+            })
+    });
+    let each = links.map(|l| Ask {
+        method: "GET".into(),
+        path: l.replace("&#38;", "&").replace("&amp;", "&"),
+        sends: Sends::Nothing,
+    });
+    each.collect()
+}
+/// AT-TEN-07: every list and count is the same without the other team, also when both have far more than one page of everything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn at_ten_07_a_long_list_has_nothing_of_another_team_on_any_page() {
+    let (with, without) = Box::pin(both()).await;
+    tokio::join!(with.lengthen(&A), with.lengthen(&B), without.lengthen(&B));
+    let (team, routes) = (outsiders(), all());
+    // These say who opened what, in the order that it happened.
+    let log = ["/audit", "/audit/export", "/siem", "/downloads"];
+    let lists = routes.iter().filter(|r| {
+        r.method == "GET"
+            && (r.rule == Rule::Many || LONG.contains(&r.path))
+            && !log.iter().any(|end| r.path.ends_with(end))
+    });
+    let (mut wrong, mut deep) = (vec![], std::collections::BTreeMap::new());
+    for some in lists.collect::<Vec<_>>().chunks(4) {
+        let each = some.iter().flat_map(|route| {
+            let (with, without) = (&with, &without);
+            team.iter().map(move |who| {
+                Box::pin(async move {
+                    let (mut wrong, mut deepest) = (vec![], 0);
+                    for first in asks(route, B.org(), Aim::At(&B)) {
+                        let (mut todo, mut done) =
+                            (vec![(1, first)], std::collections::BTreeSet::new());
+                        while let Some((page, one)) = todo.pop() {
+                            if page > 4 || !done.insert(one.path.clone()) {
+                                continue;
+                            }
+                            let (here, there) = tokio::join!(
+                                with.ask(Some(who), &one),
+                                without.ask(Some(who), &one)
+                            );
+                            if here.status < 300 {
+                                deepest = deepest.max(page);
+                            }
+                            todo.extend(next_pages(&there).into_iter().map(|ask| (page + 1, ask)));
+                            let (here, there) = (here.even(), there.even());
+                            if here != there || !here.marks(&A).is_empty() {
+                                wrong.push(format!(
+                                    "GET {} as {}, page {page}: {}\n{}",
+                                    one.path,
+                                    who.who,
+                                    difference(&here, &there),
+                                    here.marks(&A).join("\n")
+                                ));
+                            }
+                        }
+                    }
+                    (route.path, wrong, deepest)
+                })
+            })
+        });
+        for (path, more, deepest) in join_all(each).await {
+            wrong.extend(more);
+            let most = deep.entry(path).or_insert(0);
+            *most = deepest.max(*most);
+        }
+    }
+    for path in LONG {
+        if deep[path] < 2 {
+            wrong.push(format!("{path} never had a second page"));
+        }
+    }
+    nothing_wrong(wrong);
+    with.close().await;
+    without.close().await;
+}
+
+/// Every way of asking wrongly, for one address.
+fn mistakes(route: &Route) -> Vec<(&'static str, Ask)> {
+    let (org, aim) = (B.org(), Aim::At(&B));
+    let what = things(route)[0];
+    let ask = |method: &str, path: String, sends: Sends| Ask {
+        method: method.into(),
+        path,
+        sends,
+    };
+    let (method, path) = (route.method.as_str(), address(route, org, aim, what));
+    let right = sends(route, aim);
+    let mut all = vec![(
+        "with another method",
+        ask("PATCH", path.clone(), Sends::Nothing),
+    )];
+    if route.path.contains("{id}") {
+        let odd = route
+            .path
+            .replace("{org}", &org.to_string())
+            .replace("{id}", "not-an-id");
+        all.push((
+            "with an ID that isn't one",
+            ask(method, odd.replace("{name}", "x"), right.clone()),
+        ));
+    }
+    if method == "GET" {
+        all.push((
+            "with an odd search",
+            ask(
+                method,
+                format!("{path}?after=x&before=x&page=x&from=x&to=x&format=x"),
+                Sends::Nothing,
+            ),
+        ));
+        return all;
+    }
+    all.push(("with nothing", ask(method, path.clone(), Sends::Nothing)));
+    all.push((
+        "with an empty form",
+        ask(method, path.clone(), Sends::Form(vec![])),
+    ));
+    all.push((
+        "with an empty object",
+        ask(method, path.clone(), Sends::Json(json!({}))),
+    ));
+    all.push((
+        "with something else",
+        ask(method, path.clone(), Sends::Plain),
+    ));
+    if !matches!(right, Sends::File(_) | Sends::Plain) {
+        let long = Sends::Json(json!({"reason":"x".repeat(70_000)}));
+        all.push(("with too much", ask(method, path, long)));
+    }
+    // To a file or a request in every other state, and to the one that the other team has as well.
+    if matches!(kind(route.path), Some("scripts" | "requests")) {
+        for file in Team::files() {
+            all.push((
+                "in another state",
+                ask(method, address(route, org, aim, file), right.clone()),
+            ));
+        }
+        let shared = route.path.replace("{org}", &org.to_string());
+        let shared = shared.replace("{id}", &B.shared().to_string());
+        all.push((WHAT_BOTH_HAVE, ask(method, shared, right)));
+    }
+    all
+}
+const WHAT_BOTH_HAVE: &str = "to what both have";
+/// The refusals that somebody can get, each of which has to come up below.
+const REFUSALS: [u16; 10] = [400, 401, 403, 404, 405, 409, 413, 415, 422, 429];
+/// AT-TEN-08: no refusal says anything about another team, whatever somebody did wrong.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn at_ten_08_no_refusal_says_anything_about_another_team() {
+    let (with, without) = Box::pin(both()).await;
+    let (team, mut routes) = (outsiders(), all());
+    routes.retain(|r| r.rule != Rule::Nothing);
+    routes.sort_by_key(turn);
+    let (mut wrong, mut seen) = (vec![], std::collections::BTreeSet::new());
+    let mut compare = |what: &str, who: &str, one: &Ask, here: Answer, there: Answer| {
+        let (here, there) = (here.even(), there.even());
+        seen.insert(here.status);
+        if here != there || !here.marks(&A).is_empty() {
+            wrong.push(format!(
+                "{} {} {what}, as {who}: {}\n{}",
+                one.method,
+                one.path,
+                difference(&here, &there),
+                here.marks(&A).join("\n")
+            ));
+        }
+    };
+    for route in &routes {
+        for who in &team {
+            for (what, one) in mistakes(route) {
+                let (here, there) =
+                    tokio::join!(with.ask(Some(who), &one), without.ask(Some(who), &one));
+                if TOGETHER
+                    && route.path == SAME_FILE
+                    && what == WHAT_BOTH_HAVE
+                    && here.status == 422
+                {
+                    // They can't stop it, and hear no more than that.
+                    let says = here.text.contains("You can\u{2019}t stop this one");
+                    assert!(says && here.marks(&A).is_empty(), "{}", here.text);
+                    continue;
+                }
+                compare(what, who.who, &one, here, there);
+            }
+            // From another website, or a page that was open since somebody else signed in.
+            if route.method != "GET" && !who.token() {
+                let pass = (with.pass(who).0.clone(), "wrong".to_string());
+                for one in asks(route, B.org(), Aim::At(&B)) {
+                    let pass = Some((&pass, false));
+                    let (here, there) = tokio::join!(
+                        with.ask_with(&with.router, pass, &one),
+                        without.ask_with(&without.router, pass, &one)
+                    );
+                    compare("with a wrong code", who.who, &one, here, there);
+                }
+            }
+        }
+        for one in asks(route, B.org(), Aim::At(&B)) {
+            let (here, there) = tokio::join!(with.ask(None, &one), without.ask(None, &one));
+            compare("without signing in", "nobody", &one, here, there);
+        }
+    }
+    // A server that lets everybody ask only twice, and one without uploads or keys.
+    let other = |site: &Site, change: fn(&mut AppState)| {
+        let mut state = site.state.clone();
+        change(&mut state);
+        application(state)
+    };
+    let strict: fn(&mut AppState) = |s| {
+        s.rate_limit = brigalow_server::rate_limit::RateLimit {
+            requests: 2,
+            period_seconds: 3600,
+        }
+    };
+    let less: fn(&mut AppState) = |s| (s.intake, s.keys) = (None, None);
+    for (what, change) in [
+        ("with a low limit", strict),
+        ("on a server with less", less),
+    ] {
+        let (here, there) = (other(&with, change), other(&without, change));
+        for route in routes.iter().filter(|r| r.method == "GET") {
+            for who in &team {
+                let one = asks(route, B.org(), Aim::At(&B)).swap_remove(0);
+                let pass = Some((with.pass(who), who.token()));
+                let (here, there) = tokio::join!(
+                    with.ask_with(&here, pass, &one),
+                    without.ask_with(&there, pass, &one)
+                );
+                compare(what, who.who, &one, here, there);
+            }
+        }
+    }
+    for refusal in REFUSALS {
+        if !seen.contains(&refusal) {
+            wrong.push(format!(
+                "nobody got a {refusal}, so this says nothing about it"
+            ));
+        }
+    }
+    nothing_wrong(wrong);
+    with.close().await;
+    without.close().await;
 }
