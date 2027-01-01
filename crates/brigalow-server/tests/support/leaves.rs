@@ -376,10 +376,9 @@ impl Site {
                     }
                 }
                 "again::run(" => {
-                    // The first look takes as many as there are here.
-                    let looked = format!("rechecks WHERE org_id='{org}' AND kit LIKE 'rules 2%'");
+                    // It saves one file at a time, so the first one isn't the end of it.
                     until(brigalow_server::again::run(state.clone(), *org), || async {
-                        self.count(&looked).await > 0
+                        tenant.due_again(1, &[]).await.unwrap().is_empty()
                     })
                     .await;
                 }
