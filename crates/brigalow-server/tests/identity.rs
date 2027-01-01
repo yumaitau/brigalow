@@ -2377,8 +2377,9 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
         )
         .await
         .unwrap();
-    // An approval only counts from someone whose last sign-in shows that they're an approver.
-    if p.roles.contains(&Role::Approver) {
+    // An approval only counts from someone whose last sign-in shows that they're an approver. An API token only works
+    // while whoever made it is an administrator.
+    if p.roles.contains(&Role::Approver) || p.roles.contains(&Role::OrgAdmin) {
         f.store
             .tenant(org)
             .remember_person(actor, actor, None, &p.roles)

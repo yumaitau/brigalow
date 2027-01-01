@@ -11,6 +11,16 @@ pub struct Credential {
     /// For a session, when the sign-in service last said what this person may do.
     pub confirmed_at: i64,
 }
+/// Whoever made this API token isn't an administrator now, going by their newest answer from the sign-in service and what
+/// was given here. It works again if they are one again, so one wrong answer about somebody's groups doesn't end it for good.
+macro_rules! maker_left {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM brigalow.people o
+                     LEFT JOIN brigalow.access g ON g.org_id=o.org_id AND g.actor=o.actor
+                     WHERE o.org_id=$1 AND o.actor=principal->>'credential_owner'
+                       AND 'org_admin'=ANY(o.group_roles||coalesce(g.roles,'{}')))"
+    };
+}
 /// An API token that still works.
 #[derive(Debug, Clone)]
 pub struct Token {
@@ -60,8 +70,9 @@ impl Tenant {
     pub async fn credential(&self, hash: &str, kind: &str) -> Result<Option<Credential>, Error> {
         let mut tx = self.begin().await?;
         type Row = (Uuid, Json<Principal>, Option<String>, i64, i64);
-        let row: Option<Row> = sqlx::query_as("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint,coalesce(floor(extract(epoch FROM made_at))::bigint,0) FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()
-             AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked AND a.actor IN (principal->>'actor', principal->>'credential_owner'))")
+        let row: Option<Row> = sqlx::query_as(concat!("SELECT id,principal,csrf,extract(epoch FROM expires_at)::bigint,coalesce(floor(extract(epoch FROM made_at))::bigint,0) FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind=$3 AND NOT revoked AND expires_at>clock_timestamp()
+             AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked AND a.actor IN (principal->>'actor', principal->>'credential_owner'))
+             AND NOT (kind='api' AND ", maker_left!(), ")"))
             .bind(self.org_id).bind(hash).bind(kind).fetch_optional(&mut *tx).await?;
         // A busy token would otherwise write something for every request.
         if let Some((id, ..)) = row.as_ref().filter(|_| kind == "api") {
@@ -86,26 +97,30 @@ impl Tenant {
         hash: &str,
     ) -> Result<Option<(Uuid, String, &'static str)>, Error> {
         let mut tx = self.begin().await?;
-        let row: Option<(Uuid, String, bool, bool, bool)> = sqlx::query_as(
+        let row: Option<(Uuid, String, bool, bool, bool, bool)> = sqlx::query_as(concat!(
             "SELECT id, principal->>'actor', revoked, expires_at<=clock_timestamp(),
                EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked
-                       AND a.actor IN (principal->>'actor', principal->>'credential_owner'))
-             FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind='api'",
-        )
+                       AND a.actor IN (principal->>'actor', principal->>'credential_owner')), ",
+            maker_left!(),
+            " FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind='api'",
+        ))
         .bind(self.org_id)
         .bind(hash)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(row.and_then(|(id, actor, revoked, expired, blocked)| {
-            let reason = match (blocked, revoked, expired) {
-                (true, _, _) => "owner_blocked",
-                (_, true, _) => "token_revoked",
-                (_, _, true) => "token_expired",
-                _ => return None,
-            };
-            Some((id, actor, reason))
-        }))
+        Ok(
+            row.and_then(|(id, actor, revoked, expired, blocked, left)| {
+                let reason = match (blocked, revoked, expired, left) {
+                    (true, _, _, _) => "owner_blocked",
+                    (_, true, _, _) => "token_revoked",
+                    (_, _, true, _) => "token_expired",
+                    (_, _, _, true) => "owner_not_administrator",
+                    _ => return None,
+                };
+                Some((id, actor, reason))
+            }),
+        )
     }
     /// Every API token that still works, the first to end first. Never the token itself, which isn't kept.
     pub async fn working_tokens(&self) -> Result<Vec<Token>, Error> {
@@ -121,7 +136,7 @@ impl Tenant {
             bool,
             String,
         );
-        let rows: Vec<Row> = sqlx::query_as(
+        let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT c.id, c.principal->>'credential_owner' AS owner, j.name AS project, coalesce(p.name,'') AS policy,
                     extract(epoch FROM c.expires_at)::bigint AS ends, extract(epoch FROM c.made_at)::bigint AS made,
                     extract(epoch FROM c.used_at)::bigint AS used, c.use_recorded, c.principal->>'actor' AS actor
@@ -131,8 +146,10 @@ impl Tenant {
              WHERE c.org_id=$1 AND c.kind='api' AND NOT c.revoked AND c.expires_at>clock_timestamp()
                AND NOT EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.blocked
                                AND a.actor IN (c.principal->>'actor', c.principal->>'credential_owner'))
-             ORDER BY c.expires_at, c.id",
-        )
+               AND NOT ",
+            maker_left!(),
+            " ORDER BY c.expires_at, c.id",
+        ))
         .bind(self.org_id)
         .fetch_all(&mut *tx)
         .await?;

@@ -963,7 +963,7 @@ impl Mailer {
                         .is_some_and(|a| a.expires_at > now && !someone(&a))
             }
             "power" => admin || locked_out(mail, &person.actor),
-            "retention" | "hold" | "token" => admin,
+            "retention" | "hold" | "token" | "policy-new" | "token-new" => admin,
             "certificate" => admin || person.allows(Action::ManageKey),
             "blocked" if !admin && mail.details["downloaded"] == true => true,
             "blocked" if !admin => {
@@ -1228,6 +1228,38 @@ impl Mailer {
                         ("ID", token.id.to_string()),
                         ("Stops working", moment),
                         ("What to do", "Make a new one, and put it wherever this one is used. If that\u{2019}s been done, turn this one off. The Administrator Guide, guide 12, has the steps.".into()),
+                    ],
+                )
+            }
+            "policy-new" => item(
+                text("name"),
+                "policies",
+                vec![
+                    ("Made by", name(mail.details["by"].as_str().unwrap_or_default())),
+                    ("Project", text("project")),
+                    ("Who has to approve", match mail.details["approvals"].as_u64() {
+                        Some(1) => "One person".into(),
+                        Some(many) => format!("{many} people"),
+                        None => "Nobody. What uses it is signed without a person".into(),
+                    }),
+                    ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, ask whoever made it. If they didn\u{2019}t, block their account and tell your security team.".into()),
+                ],
+            ),
+            "token-new" => {
+                // One that's been turned off since isn't there any more.
+                let working = tenant.working_tokens().await?;
+                let Some(token) = working.iter().find(|t| t.id.to_string() == mail.subject) else {
+                    return Ok(None);
+                };
+                item(
+                    format!("API token {}", key_short_id(token.id)),
+                    "users#tokens-heading",
+                    vec![
+                        ("Made by", name(mail.details["by"].as_str().unwrap_or_default())),
+                        ("Project", token.project.clone()),
+                        ("Policy", token.policy.clone()),
+                        ("Stops working", self.time(tenant, token.ends).await),
+                        ("What to do", "Nothing, if you expected this. If you didn\u{2019}t, turn it off on Users, then ask whoever made it.".into()),
                     ],
                 )
             }
@@ -1511,7 +1543,8 @@ impl Mailer {
                         "threat-over" => "signed",
                         "outcome" => "scripts?show=all",
                         "folder" | "folder-done" => "folders",
-                        "access" | "power" | "token" => "users",
+                        "access" | "power" | "token" | "token-new" => "users",
+                        "policy-new" => "policies",
                         _ => "",
                     };
                     sections.push(Section {
@@ -1627,7 +1660,7 @@ impl Mailer {
     }
 }
 /// Every kind of message, in the order they appear, with its heading and button.
-const KINDS: [(&str, &str, &str); 22] = [
+const KINDS: [(&str, &str, &str); 24] = [
     (
         "blocked",
         "Signed files that are now blocked",
@@ -1665,12 +1698,46 @@ const KINDS: [(&str, &str, &str); 22] = [
     ("folder-done", "Your folder", "Open the folder"),
     ("key-active", "A key that can sign now", "Open the key"),
     ("certificate", "Signing certificate", "Open the key"),
+    ("policy-new", "A new signing policy", "Open Policies"),
+    ("token-new", "A new API token", "Open Users"),
     ("token", "API token", "Open Users"),
     ("siem", "Audit log", "Open the page"),
     ("feed", "Threat lists", "Open the page"),
     ("access", "Waiting for access", "Open Users"),
     ("test", "Test message", "Open Brigalow"),
 ];
+/// Tells every administrator about something new that decides what gets signed, whoever made it. If somebody has taken over
+/// one of their accounts, the others hear. It's already been made, so a problem here only reaches the server's log.
+pub(crate) async fn tell_administrators(
+    tenant: &Tenant,
+    kind: &str,
+    subject: &str,
+    details: &serde_json::Value,
+) {
+    let all = async {
+        for user in tenant.users().await? {
+            if !user.access.blocked && user.roles().contains(&Role::OrgAdmin) {
+                let reason = format!("{kind}:{subject}:{}", user.actor);
+                tenant
+                    .queue_mail(&reason, &user.actor, kind, subject, details)
+                    .await?;
+            }
+        }
+        Ok::<_, brigalow_store::Error>(())
+    };
+    if let Err(error) = all.await {
+        tracing::error!(%error, kind, subject, "administrators weren't told about this by email");
+    }
+}
+pub(crate) async fn tell_of_policy(
+    tenant: &Tenant,
+    by: &str,
+    policy: &brigalow_core::policy::Policy,
+) {
+    let project = tenant.project_name(policy.project).await.ok().flatten();
+    let details = json!({"by":by,"name":policy.name,"project":project,"approvals":policy.approval.as_ref().map(|a| a.required)});
+    tell_administrators(tenant, "policy-new", &policy.id.to_string(), &details).await;
+}
 /// A file name, cut at its dots. Mail programs turn something like a web address into a link by themselves, and a link in an
 /// email from Brigalow shouldn't go where an author chose. With each dot on its own, they leave it alone.
 pub(crate) fn pieces(title: &str) -> std::str::Split<'_, char> {

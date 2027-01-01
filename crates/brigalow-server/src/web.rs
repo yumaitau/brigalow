@@ -816,6 +816,14 @@ pub async fn issue_token(
             &p.actor,
         )
         .await?;
+    let details = serde_json::json!({"by":p.actor});
+    crate::mail::tell_administrators(
+        &state.store.tenant(org),
+        "token-new",
+        &id.to_string(),
+        &details,
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(

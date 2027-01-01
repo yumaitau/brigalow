@@ -266,23 +266,76 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     assert!((used.used.unwrap() - auth::now()).abs() < 120);
     let actor = used.actor.replace(':', "%3A");
     assert!(page.contains(&format!("/audit?q={actor}")), "{actor}");
-    // A person's own page says so too, because taking away their role doesn't stop them.
-    let theirs =
-        "kim Example made an API token that still works.</strong> They\u{2019}re no longer";
-    assert!(!get(&f, &admin, &kim).await.1.contains(theirs));
+    // Every administrator hears about a new one, whoever made it.
+    let told = "SELECT count(*) FROM brigalow.outbox WHERE org_id=$1 AND kind=$2 AND details->>'by'=(
+                    SELECT actor FROM brigalow.people WHERE org_id=$1 AND login='priya@example.test')";
+    let told = sqlx::query_scalar::<_, i64>(told)
+        .bind(org)
+        .bind("token-new");
+    assert_eq!(told.fetch_one(&f.admin).await.unwrap(), 2);
+
+    // It only works while whoever made it is an administrator, whether a group or somebody here made them one. So it
+    // stops when they leave, and it works again if that was a mistake.
     let give = "UPDATE brigalow.credentials SET principal=jsonb_set(principal,'{credential_owner}',to_jsonb(
                     (SELECT actor FROM brigalow.people WHERE org_id=$1 AND login=$3))) WHERE org_id=$1 AND id=$2";
-    for (login, said) in [("kim@example.test", true), ("priya@example.test", false)] {
-        let done = sqlx::query(give)
-            .bind(org)
-            .bind(id(0).parse::<Uuid>().unwrap())
-            .bind(login)
-            .execute(&f.admin)
-            .await;
-        assert_eq!(done.unwrap().rows_affected(), 1);
-        let page = get(&f, &admin, &kim).await.1;
-        assert_eq!(page.contains(theirs), said);
+    let hand_to = |login: &'static str| {
+        let query = sqlx::query(give).bind(org);
+        let query = query.bind(id(0).parse::<Uuid>().unwrap()).bind(login);
+        query.execute(&f.admin)
+    };
+    assert_eq!(
+        hand_to("kim@example.test").await.unwrap().rows_affected(),
+        1
+    );
+    let bearer = format!("Bearer {}", made[0]["token"].as_str().unwrap());
+    let used = || async {
+        let asked = Request::builder()
+            .uri(format!("/v1/orgs/{org}/projects/{project}"))
+            .header("authorization", &bearer)
+            .body(Body::empty())
+            .unwrap();
+        f.router.clone().oneshot(asked).await.unwrap().status()
+    };
+    let kims = kim.rsplit('/').next().unwrap();
+    let kims: String = url::form_urlencoded::parse(format!("x={kims}").as_bytes())
+        .next()
+        .unwrap()
+        .1
+        .into_owned();
+    let tenant = f.store.tenant(org);
+    let working = "kim Example made an API token that still works.</strong> If they stop being";
+    let administrator = [("do", "save"), ("role", "org_admin")];
+    let ordinary = [("do", "save"), ("role", "submitter")];
+    for (roles, works) in [
+        (&ordinary, false),
+        (&administrator, true),
+        (&ordinary, false),
+    ] {
+        assert_eq!(change(&f, &admin, &kim, roles).await, 303);
+        assert_eq!(used().await == 200, works);
+        assert_eq!(get(&f, &admin, &kim).await.1.contains(working), works);
+        let listed = get(&f, &admin, &users).await.1;
+        assert_eq!(listed.contains(id(0)), works);
     }
+    for (roles, works) in [(vec![Role::OrgAdmin], true), (vec![], false)] {
+        let login = Some("kim@example.test");
+        let seen = tenant.remember_person(&kims, "kim Example", login, &roles);
+        seen.await.unwrap();
+        assert_eq!(used().await == 200, works, "{roles:?}");
+    }
+    let why = "SELECT count(*) FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='pipeline.refused'
+               AND entry->'details'->>'reason'='owner_not_administrator'";
+    let why = sqlx::query_scalar::<_, i64>(why).bind(org);
+    assert_eq!(why.fetch_one(&f.admin).await.unwrap(), 1);
+    let page = get(&f, &admin, &format!("/orgs/{org}/audit?show=access"))
+        .await
+        .1;
+    assert!(page.contains("Whoever made its API token is no longer an administrator"));
+    assert_eq!(
+        hand_to("priya@example.test").await.unwrap().rows_affected(),
+        1
+    );
+    assert_eq!(used().await, 200);
     let off = format!("{tokens}/{}", id(0));
     let off = request(
         &f,

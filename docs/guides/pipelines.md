@@ -355,7 +355,7 @@ Open **Audit log** in Brigalow and choose **Sign-ins and access**. The entry say
 - After 50 refusals in an hour, one entry says there were more. They're still refused.
 - A made-up token or a forged identity is refused without an entry, because it could be from anyone.
 
-API tokens are covered too. An entry says if a token was turned off, has expired, or was made by someone who's now blocked.
+API tokens are covered too. An entry says if a token was turned off, has expired, or was made by someone who's now blocked or no longer an administrator.
 
 ## Stop trusting one
 

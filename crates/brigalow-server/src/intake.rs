@@ -2129,6 +2129,8 @@ pub(crate) struct PageTemplate {
     pub asked_again: bool,
     /// Whoever wrote it could be the person deciding. Brigalow knows only which build sent it.
     pub from_a_build: bool,
+    /// If it came through an API token, whoever made that. Anyone who has the token can send files with it.
+    pub token_by: Option<String>,
     /// Another reviewer who has it open, and since when.
     pub opened_by: Option<(String, When)>,
     /// Scripts that a person has to approve and that use a file with this name: when each was signed, and whether it's approved.
@@ -2947,6 +2949,7 @@ pub(crate) fn view(
                 .and_then(|r| r.approval.as_ref())
                 .is_some_and(|a| a.may_change_mind(p, now)),
         from_a_build: !listed.intake.principal.human,
+        token_by: people.token(&listed.intake.principal.actor),
         opened_by: None,
         twin: None,
         loaded_by: vec![],

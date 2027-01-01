@@ -55,7 +55,7 @@
 
 4. Ask them to sign in again.
 5. Open their page once more. If a role you took out of a group now has a tick box, it was given in Brigalow as well. Untick it and save.
-6. If they're no longer an administrator and their page says that API tokens they made still work, find out what uses each one: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place. Then turn the old one off (*Administrator Guide*, "Turn a token off").
+6. **Before you take away somebody's Administrator role,** look at whether their page says that API tokens they made still work. Those stop with the role, and so does every build that uses one. Find out what uses each: ask them, or choose **See what it did** beside it on **Users**. If one is still needed, make a new one from your own account and put it in place first. If you only took them out of the group in Entra ID, their tokens go on working until Brigalow hears about it, so turn off any that are left (*Administrator Guide*, "Turn a token off").
 7. **If they should never have had the role,** check what they did with it. On their page, choose **See their signed files**. It lists files they sent and files they approved, and **Approved by** says which is which. Have another approver read each one they approved, and stop any that isn't fine (SOP 4). If they were an administrator, choose **See their activity** too, and look at **Sign-ins and access** and **Keys and settings**.
 
 **Check it worked.** Their page shows only the roles they should have.
@@ -87,6 +87,18 @@ You can't change your own access. Ask another administrator.
 ![A blocked person's page](images/user-blocked.png){.part}
 
 **If they were an administrator, or looked after the server,** blocking them isn't enough. Do SOP 26 as well, the same day.
+
+**How long each way in stays open, at most:**
+
+| Way in | If you block them in Brigalow | If you only take them out of the group in Entra ID |
+|---|---|---|
+| A browser they're signed in with | Closed at once | Reading: one hour. Approving, and giving anyone access: 5 minutes, and as long as Microsoft takes to notice, which can be longer |
+| An approval they've given on a file that needs two | Stops counting at once | 12 hours after they last signed in |
+| An API token they made as an administrator | Closed at once | **30 days, unless they sign in again.** Brigalow only hears about a group when somebody signs in |
+| A build that needs no token | Stays open. It belongs to the repository, not to a person | Stays open. SOP 27 cuts it off |
+| A signed file they already have | Goes on working. SOP 4 stops one | The same |
+
+That's why blocking comes first. To prove that it's closed, look at their page: it says **Blocked**, and no longer mentions API tokens that work.
 
 **If their account was compromised,** also:
 
@@ -416,7 +428,9 @@ Disabling a key is permanent. You'll need a new key and certificate afterwards. 
 
    ![Brigalow asks before it disables a key](images/key-disable.png)
 
-   Nothing more can be signed with it, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, sign out of Brigalow and sign in again first.
+   Nothing more can be signed with it through Brigalow, and nobody can download files it signed. **This can't be undone.** If you've just joined the custodians group, sign out of Brigalow and sign in again first.
+
+   **On Azure, turn it off in the vault as well.** Brigalow may sign with the key there, but isn't allowed to change it, so the key stays on. Its page in Brigalow says so until you retire it. Someone who manages the vault opens it in the Azure portal, chooses **Keys**, the key and its current version, sets **Enabled** to **No**, and saves. With Azure Artifact Signing, take away Brigalow's role on the certificate profile instead.
 
    Each file's page says why, and tells people to ask your security team about copies they already have:
 

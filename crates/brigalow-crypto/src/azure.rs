@@ -362,6 +362,9 @@ impl KeyBackend for KeyVault {
             .map_err(|_| Error::Backend)?;
         Ok(signature)
     }
+    fn stays_on(&self, _key: &Key) -> Option<&'static str> {
+        Some("The key is still on in Azure Key Vault, because Brigalow isn\u{2019}t allowed to change it there. Someone who manages the vault has to turn it off too: open the vault in the Azure portal, choose Keys, the key and its current version, set Enabled to No, and save.")
+    }
     fn disable(&self, key: &Key) -> Result<()> {
         // Database authority is revoked first. The vault key itself stays under operator control.
         self.records

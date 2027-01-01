@@ -220,6 +220,8 @@ pub(crate) struct RequestTemplate<'a> {
     pub asked_again: bool,
     /// Whoever wrote it could be the person deciding. Brigalow knows only which build sent it.
     pub from_a_build: bool,
+    /// If it came through an API token, whoever made that. Anyone who has the token can send files with it.
+    pub token_by: Option<String>,
     /// They've approved it, it still counts, and they can still reject it.
     pub changed_mind: bool,
     /// They sent it, and it's still waiting.
@@ -456,6 +458,7 @@ pub async fn page(
                 .as_ref()
                 .is_some_and(|a| a.may_change_mind(&session.principal, crate::auth::now())),
         from_a_build: request.principal.as_ref().is_some_and(|p| !p.human),
+        token_by: people.token(&request.requester),
         asked_again: progress
             .as_ref()
             .is_some_and(|r| outcome::asked_again(r, &session.principal)),

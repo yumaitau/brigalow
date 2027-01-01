@@ -99,6 +99,14 @@ impl People {
         &self.viewer
     }
     /// `full`, for the middle of a sentence.
+    /// What to call the API token that sent something, such as "an API token made by Kim Walker". `None` for anyone else.
+    pub(crate) fn token(&self, actor: &str) -> Option<String> {
+        let called = actor.starts_with("api:").then(|| self.mention(actor))?;
+        Some(match called.starts_with("API token made by ") {
+            true => format!("an {called}"),
+            false => "an API token".into(),
+        })
+    }
     pub(crate) fn mention(&self, actor: &str) -> String {
         if actor == self.viewer {
             "you".into()

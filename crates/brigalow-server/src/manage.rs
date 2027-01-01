@@ -428,6 +428,8 @@ pub(crate) struct KeyTemplate {
     pub doubts: Vec<String>,
     pub can_disable: bool,
     pub can_retire: bool,
+    /// What somebody still has to do where the key is kept, once it's turned off here.
+    pub stays_on: Option<&'static str>,
     pub csr_pem: Option<String>,
     pub notice: Option<(String, String)>,
     pub error: Option<String>,
@@ -712,6 +714,15 @@ impl KeyTemplate {
     async fn counted(mut self, state: &AppState, p: &Principal) -> Result<Self> {
         let tenant = state.store.tenant(p.org_id);
         self.lists_files = crate::intake::sees_all(p);
+        if self.can_retire {
+            let record = tenant.key(self.id).await?;
+            let service = state.keys.as_ref();
+            self.stays_on = record.zip(service).and_then(|(r, s)| {
+                (r.backend == s.id)
+                    .then(|| s.backend.stays_on(&r.key))
+                    .flatten()
+            });
+        }
         if self.can_import && !self.managed {
             let events = tenant.key_events(self.id).await?;
             let last = |action: &str| events.iter().rev().find(|e| e.action == action);
@@ -916,6 +927,7 @@ pub(crate) fn key_detail_view(
         doubts: vec![],
         can_disable: record.state != KeyState::Retired,
         can_retire: record.state == KeyState::Disabled,
+        stays_on: None,
         csr_pem,
         notice,
         error,
@@ -2466,7 +2478,10 @@ pub async fn create_policy_form(
         .create_policy(&credential.principal.actor, &policy, lab)
         .await
     {
-        Ok(()) => Ok(Redirect::to(&format!("/orgs/{org}/policies?done=policy")).into_response()),
+        Ok(()) => {
+            crate::mail::tell_of_policy(&tenant, &credential.principal.actor, &policy).await;
+            Ok(Redirect::to(&format!("/orgs/{org}/policies?done=policy")).into_response())
+        }
         Err(brigalow_store::Error::Conflict) => {
             render_err("This project already has a policy with that name.".into()).await
         }

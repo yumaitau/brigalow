@@ -689,6 +689,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
+| Administrators, including whoever did it | Somebody makes a signing policy or an API token. It says who, for which project, and for a policy, how many people have to approve. If nobody knows about it, block their account and tell your security team |
 | Administrators and key custodians, including whoever did it | A key is activated, so it can sign. It says who did it, and which certificate it has. If nobody knows about it, turn the key off (SOP 9) |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
@@ -1371,6 +1372,7 @@ Open **Audit log** and choose **Sign-ins and access**. Each entry says which pip
 | Its API token has expired | Create a new one |
 | Its API token has been turned off | Find out who's still using it. **If you turned it off because it was stolen, tell your security team** |
 | Whoever made its API token is blocked | Create a new one from your own account |
+| Whoever made its API token is no longer an administrator | Create a new one from your own account. If they should still be one, their token works again once they have the role and, for a group, have signed in |
 
 The entry also has the run number, so you can find it in the build system.
 
@@ -1389,7 +1391,8 @@ A token can upload the same types of file as the person who made it. For a progr
 
 3. Copy `token` from the answer straight into your build system's secret store. Brigalow can't show it again.
 4. **Users** now lists the token under **API tokens**, with its ID. You need that to turn it off.
-5. **Note where you put it,** with its ID. Brigalow can show you when it was last used and which files it sent, but not which computer has it.
+5. **It works only while you're an administrator.** If you change jobs, somebody else has to make a new one first. Every administrator gets an email about a new token.
+6. **Note where you put it,** with its ID. Brigalow can show you when it was last used and which files it sent, but not which computer has it.
 
 **Before it runs out,** the **Overview** warns administrators from 5 days before, and they get an email then and again a day before. Make a new token, put it where the old one was, then turn the old one off. The warning goes when you do. Tokens made to last less than a week don't have a warning.
 
@@ -1449,7 +1452,7 @@ Find its ID on the **Users** page, under **API tokens**. Then, signed in as an a
 api "$B/v1/orgs/$ORG/tokens/<id>" --request DELETE
 ```
 
-Blocking the person who made a token also turns it off. Taking away their role doesn't, so their page says if any of their tokens still work.
+Blocking the person who made a token also turns it off, for good. Taking away their Administrator role stops it for as long as they don't have the role. If the role came from a group in Entra ID, Brigalow hears that it's gone the next time they sign in. Someone who never signs in again keeps a working token for 30 days at most, so block people who leave.
 
 # Looking after Brigalow
 

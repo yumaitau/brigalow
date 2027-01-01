@@ -185,6 +185,9 @@ fn refused(d: &Value) -> String {
         "token_revoked" => "Its API token has been turned off".into(),
         "token_expired" => "Its API token has expired".into(),
         "owner_blocked" => "Whoever made its API token is blocked".into(),
+        "owner_not_administrator" => {
+            "Whoever made its API token is no longer an administrator".into()
+        }
         other => other.to_string(),
     };
     match d["run_id"].as_str() {
@@ -964,6 +967,7 @@ mod tests {
             "lifetime",
             "token_expired",
             "owner_blocked",
+            "owner_not_administrator",
         ] {
             assert_ne!(said(serde_json::json!({"reason":reason})), reason);
         }

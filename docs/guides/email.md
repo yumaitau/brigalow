@@ -15,6 +15,7 @@ An email never approves anything. It links to the file's page, where the reviewe
 | Administrators, and reviewers who can read it | A signed file that nobody read needs a reviewer. One message a day, however many there are |
 | Administrators | Someone ends a hold on a file |
 | Administrators | An API token stops working in 5 days, and again a day before. Ones made to last less than a week are left out |
+| Administrators | Somebody makes a signing policy or an API token |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
 
 Once a signing key is turned off, or its certificate expires, reviewers don't get emails about files that need it, because nobody can sign them.

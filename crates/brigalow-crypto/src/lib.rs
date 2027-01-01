@@ -77,6 +77,10 @@ pub trait KeyBackend: Send + Sync {
         Err(Error::Unavailable)
     }
     fn disable(&self, key: &Key) -> Result<()>;
+    /// What somebody still has to do where the key is kept, if `disable` only stops Brigalow from using it.
+    fn stays_on(&self, _key: &Key) -> Option<&'static str> {
+        None
+    }
     fn is_lab(&self) -> bool;
 }
 pub fn check_digest(digest: &[u8]) -> Result<()> {

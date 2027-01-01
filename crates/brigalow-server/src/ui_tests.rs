@@ -1165,6 +1165,11 @@ fn from_a_build() -> PageTemplate {
 fn a_reviewer_is_told_when_nobody_knows_who_wrote_it() {
     let said = "Brigalow doesn\u{2019}t know who wrote it";
     assert!(from_a_build().render().unwrap().contains(said));
+    let mut token = from_a_build();
+    token.token_by = Some("an API token made by Kim Walker".into());
+    let token = token.render().unwrap();
+    assert!(token.contains("This came through an API token made by Kim Walker, so Brigalow doesn\u{2019}t know who sent it or wrote it."));
+    assert!(!token.contains("A build sent this"));
     let person = script(Sample::Waiting, "alex").render().unwrap();
     assert!(!person.contains(said));
 }
@@ -1440,7 +1445,6 @@ fn program(name: &str, kind: Sample, viewer: &str) -> PageTemplate {
     let file = if name.ends_with(".exe") {
         Program {
             text: "https://labels.example.gov.au/api",
-            administrator: true,
             ..Default::default()
         }
         .build()
@@ -1884,6 +1888,7 @@ fn request(is_script: bool, rejected: bool) -> RequestTemplate<'static> {
         key_off: false,
         asked_again: false,
         from_a_build: true,
+        token_by: None,
         changed_mind: false,
         can_withdraw: false,
         why_not: None,
