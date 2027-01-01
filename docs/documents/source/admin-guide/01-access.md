@@ -2005,14 +2005,14 @@ If several projects have keys and somebody turns one of them off in the vault, o
 | People in that project | **Files have to wait before they're signed**, on **Scripts** and **Folders**. They can still upload, and their files are checked and reviewed as usual |
 | Administrators and key custodians | **Off where it's kept** beside the key on **Keys**, and a message on **Overview**, **Keys** and **Policies** |
 | People in other projects | Nothing |
-| Whoever runs the server | `"keys_off"` in the answer from `/healthz`, and **this key is off in the vault, or gone** in the log, with the key's name and its project |
+| Whoever runs the server | `"keys_off"` in the answer from `/healthz`, and **this key is off in the vault** in the log, with the key's name and its project. If the key isn't there at all, the log says that somebody deleted it or that its name in the settings is wrong |
 
 Brigalow notices when it next needs the key, or when `/healthz` gets to it. If your monitoring opens that address every minute, it gets to one key each time, so ten keys take about ten minutes.
 
 - **If it was a mistake,** turn it on again in the vault. You don't have to restart anything. Brigalow asks again within a minute, and signs what waits within about ten. Files that have waited for 24 hours say **Couldn't finish**, and have to be sent again.
 - **If it was on purpose,** choose **Disable key** in Brigalow too. Then the files that wait are closed, and nobody can download what it signed. Replace it with SOP 8.
 
-**Brigalow is as strict as before about everything else.** It doesn't start if only one project has keys and one of them is off, if no other project's key works, if a key is the wrong kind, or if the vault doesn't answer. We've tried this with a stand-in for the vault, and not in Azure.
+**Brigalow is as strict as before about everything else.** It doesn't start if only one project has keys and one of them is off, if no other project has a key that signs files, if a key is the wrong kind, if the vault has the key and not the version in the settings, or if the vault doesn't answer. A key for tests doesn't count, on or off. If it couldn't start again, `/healthz` says `unavailable` while it still runs, so you hear before the next restart. We've tried this with a stand-in for the vault, and not in Azure.
 
 **With your own HSM,** Brigalow connects again by itself after the HSM restarts or the network breaks. That can take a few seconds after the HSM is back, and files that wait are signed within ten minutes. Sometimes **a person is needed: if the HSM refuses the PIN, or doesn't say why it didn't accept five logins in a row.** For a refused PIN, Brigalow tries it once and then stops, because more tries could lock the account. The log then says **the HSM didn't accept the login, so Brigalow has stopped trying**. Ask whoever runs the HSM what happened to the PIN, put the right one in the server's settings, and restart Brigalow after that and not before. When nobody knows why the logins failed, check the HSM first and then the PIN. **Stop Brigalow before anybody changes the PIN,** so that it never tries the old one. We've tried this with a software HSM, and not with any maker's.
 
@@ -2146,7 +2146,9 @@ You don't have to do it in one day. People who still have a role for the whole o
 
 ![Users, once there are teams](images/users-teams.png)
 
-1. Open **Users**. Once there are teams, a line above the people says how many see every project's files. Open it. It has everybody with a role for the whole organisation, with what they see. **Whoever has "Every file, in every project" beside their name isn't kept apart from any team,** so check that each one should be there.
+1. Open **Users**. Once there are teams, a line above the people says how many see every project's files. Open it. It has everybody with a role for the whole organisation who has signed in, with what they see. **Whoever has "Every file, in every project" beside their name isn't kept apart from any team,** so check that each one should be there.
+   **Under it are the groups that give such a role. Look at who's in each one, in your sign-in service.** Brigalow only knows people once they've signed in. If 40 people are in the approvers' group and 12 have used Brigalow, it shows 12, and the other 28 see every team's files the day they first sign in.
+   If you take somebody out of a group while they're signed in, they keep what it gave them until their session ends, within an hour. To end it now, open their name and choose **Only sign them out**.
 2. Look at **Check who has these roles**. It says which projects have nobody who can approve, only one, or nobody who can upload.
 3. Choose **Filter** and a project. That's everybody with a role in it, and where each role comes from.
 4. Open one person's page. **What their roles come to** says in words which files they see.
@@ -2155,7 +2157,7 @@ You don't have to do it in one day. People who still have a role for the whole o
    - The address of another team's file says **Page not found**, the same as an address that never existed.
    - The menu has no **Audit log**, **Users**, **Threat lists**, **Email** or **Retention**.
 
-**Download for Excel** on **Users** gets three more columns once there are teams: roles in one project from groups, the ones given in Brigalow, and **Whose files they can see**. Use that for your access review.
+**Download for Excel** on **Users** gets three more columns once there are teams: roles in one project from groups, the ones given in Brigalow, and **Whose files they can see**. Use that for your access review, together with the members of those groups. The spreadsheet has nobody who hasn't signed in.
 
 ## What stays visible to other teams
 
@@ -2211,4 +2213,5 @@ Nothing changes for anybody until you give out the first role in a project. The 
 | **Policies** says that **no project has the ID** in the settings, or **Check who has these roles** shows an ID in place of a project's name | The settings have an ID that no project has | Compare it with the one on the project's page, and have whoever runs the server correct it |
 | Nobody can approve a file | The project has no approver besides whoever sent it, or the policy names people who've left | Give somebody the role there. If the policy names people, make a new one (SOP 7) |
 | The server doesn't start, and the log names **human.group_projects** | A mistake in that entry. The message says what | Correct it. On Azure, the old copy keeps running until then. With Docker or Kubernetes, the site is away |
+| **Somebody else has changed their access**, when you save a person's page | Another administrator changed it after you opened the page. Nothing was saved, because that could have given a role back | Open the page again, look at what they have now, and make your change |
 | A key custodian was given **Approver** in a project, and can't approve | A custodian never uploads or approves, whatever other roles they have. It does show them that project's files | Give the role to somebody else |

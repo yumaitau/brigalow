@@ -200,6 +200,88 @@ async fn at_team_10_an_administrator_gives_and_takes_roles_in_projects() {
     t.close().await;
 }
 
+/// AT-USR-03: two administrators with the same person's page open. The one who saves last doesn't undo what the other did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_usr_03_an_old_page_never_gives_a_role_back() {
+    let t = Teams::new(1).await;
+    let ruth = role_session(&t.f, "ruth", vec![Role::OrgAdmin]).await;
+    let roles = [(Role::Approver, t.payroll), (Role::Auditor, t.finance)];
+    with_both(&t.f, "jo", &[], &roles).await;
+    let opened = || async {
+        let path = format!("/users/{}", auth::hash("jo"));
+        let page = t.page(&t.admin, &path).await;
+        let value = page.split("name=\"as_opened\" value=\"").nth(1).unwrap();
+        value.split('"').next().unwrap().to_string()
+    };
+    let old = opened().await;
+    // Ruth takes Approver in Payroll away. She has only that in her form, and it goes by what she saw as well.
+    let audits = format!("{}:auditor", t.finance);
+    let less = [
+        ("do", "save"),
+        ("as_opened", old.as_str()),
+        ("type", "ps1"),
+        ("type", "psm1"),
+        ("projects", "chosen"),
+        ("project_role", audits.as_str()),
+    ];
+    assert_eq!(change(&t.f, &ruth, &t.user("jo"), &less).await, 303);
+    let now = t.has("jo").await;
+    assert_eq!(now, [(Role::Auditor, t.finance, false)]);
+
+    // Priya has had the page open since before, and only wants another type of file.
+    let approves = format!("{}:approver", t.payroll);
+    let stale = [
+        ("as_opened", old.as_str()),
+        ("projects", "chosen"),
+        ("project_role", approves.as_str()),
+        ("project_role", audits.as_str()),
+    ];
+    let access = t.all().access("jo").await.unwrap();
+    let entries = t.all().audit_page(0, 1000).await.unwrap().len();
+    assert_eq!(t.saves("jo", &stale).await, 409);
+    assert_eq!(t.has("jo").await, now);
+    assert_eq!(t.all().access("jo").await.unwrap(), access);
+    assert_eq!(t.all().audit_page(0, 1000).await.unwrap().len(), entries);
+    // Both in the same moment: the database decides, with the one that came second still looking at what was there.
+    let seen = t.all().users().await.unwrap();
+    let seen = seen.into_iter().find(|u| u.actor == "jo").unwrap();
+    for (wanted, saved) in [(vec![], true), (roles.to_vec(), false)] {
+        let all = t.all();
+        let done = all.set_everything("ruth", "jo", &access, Some(&wanted), Some(&seen));
+        assert_eq!(done.await.is_ok(), saved);
+    }
+    assert!(t.has("jo").await.is_empty());
+    // With the page opened again, it's saved.
+    let fresh = opened().await;
+    let again = [
+        ("as_opened", fresh.as_str()),
+        ("projects", "chosen"),
+        ("project_role", audits.as_str()),
+    ];
+    assert_eq!(t.saves("jo", &again).await, 303);
+
+    // One entry for what changed, and none for what didn't.
+    let actions = || async {
+        let log = t.all().audit_page(0, 1000).await.unwrap();
+        let about = log.into_iter().filter(|e| e.subject == "jo");
+        about.collect::<Vec<_>>()
+    };
+    let before = actions().await.len();
+    let _ = role_session(&t.f, "jo", vec![]).await;
+    let only_projects = [("projects", "chosen"), ("project_role", approves.as_str())];
+    assert_eq!(t.saves("jo", &only_projects).await, 303);
+    let log = actions().await;
+    assert_eq!(log.len(), before + 1);
+    assert_eq!(log[before].action, "access.projects_changed");
+    assert_eq!(log[before].details["sessions_ended"], 1);
+    assert_eq!(t.saves("jo", &only_projects).await, 303);
+    assert_eq!(actions().await.len(), before + 1, "nothing changed");
+    // They're signed out all the same, as the page says.
+    let _ = role_session(&t.f, "jo", vec![]).await;
+    assert_eq!(t.saves("jo", &only_projects).await, 303);
+    assert_eq!(actions().await[before + 1].action, "access.signed_out");
+    t.close().await;
+}
 /// A server that reads groups from the test sign-in service.
 fn with_groups(t: &Teams, groups: Value) -> Router {
     let human = json!({"client_id":"cli-app","scope":"openid profile","authorization_url":format!("{}/authorize", t.f.issuer),
@@ -320,6 +402,15 @@ async fn at_team_11_a_group_gives_a_role_in_one_project_until_the_next_sign_in()
         .unwrap();
     assert_eq!(signs_in(&t, "gina", too_many).await.0, 403);
 
+    // An administrator reads which groups let everybody in them see everything, whether or not anybody has signed in yet.
+    let (_, admin, _) = signs_in(&t, "ada", json!({"groups":["admins"]})).await;
+    let users = t.page(&admin, "/users").await;
+    for text in [
+        " every project\u{2019}s files, and so does everybody in 2 groups</h2>",
+        "<td data-label=\"Group\">approvers</td><td data-label=\"Role\">Approver</td>",
+    ] {
+        assert!(users.contains(text), "{text}");
+    }
     // Both kinds of group. The wider role counts.
     let (_, wide, said) = signs_in(&t, "wes", json!({"groups":["approvers","pay-team"]})).await;
     assert_eq!(said["roles"], json!(["approver"]));

@@ -77,6 +77,35 @@ fn form(answer: &Answer) -> (String, Fields) {
     });
     (path, fields.collect())
 }
+/// An administrator blocks somebody who has just sent something and is being asked again. Their groups still give them every role, so
+/// they haven't lost one by name.
+async fn blocked_meanwhile(f: &Fixture, org: Uuid, person: &str, path: &str) {
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
+    let (session, csrf) = login(f, org).await;
+    sqlx::query("UPDATE brigalow.credentials SET made_at=clock_timestamp()-interval '6 minutes' WHERE org_id=$1 AND kind='session'")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let unblock: Fields = [("csrf", csrf.as_str()), ("do", "unblock")]
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .to_vec();
+    let asked = send(f, path, &session, &unblock).await;
+    assert_eq!(asked.status, 200);
+    let mut access = tenant.access(person).await.unwrap();
+    access.blocked = true;
+    tenant.set_access("another", person, &access).await.unwrap();
+    let back = come_back(f, org, &asked, false).await;
+    assert_eq!(back.status, 403);
+    assert!(
+        back.body.contains("Nothing was saved.")
+            && back.body.contains("You don\u{2019}t have access any more"),
+        "{}",
+        back.body
+    );
+    access.blocked = false;
+    tenant.set_access("another", person, &access).await.unwrap();
+}
 pub(crate) async fn a_role_is_checked_before_it_is_used(f: &Fixture) {
     let org = f.orgs[0];
     let tenant = f.store.whole(org, brigalow_store::Why::Tests);
@@ -264,6 +293,9 @@ pub(crate) async fn a_role_is_checked_before_it_is_used(f: &Fixture) {
         .iter()
         .find(|c| c.starts_with("__Host-brigalow="));
     assert_eq!(look(new.unwrap().clone()).await, 200);
+
+    // Blocked while they were being asked again. They read that nothing was saved, and not that they have no access yet.
+    blocked_meanwhile(f, org, person, &path).await;
 
     // Someone else's account in the same browser can't finish what the first one started.
     let theirs = brigalow_core::rbac::Principal {

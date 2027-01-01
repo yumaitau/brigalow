@@ -223,7 +223,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Do they still work here, in the same job?
    - Have they used it in the last three months? Sort the list by **Days since then**.
    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
-   - **If you keep teams apart,** is everybody who sees every project's files meant to? The last column says **Every project** for them, and **Users** lists them above the people.
+   - **If you keep teams apart,** is everybody who sees every project's files meant to? The last column says **Every project** for them, and **Users** lists them above the people. That's only who has signed in. **Users** also names the groups that give such a role, so go through the members of each one in your sign-in service.
    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. It also shows if somebody else signs in with a leaver's address now. Put those right.
 4. Change or block people with SOPs 2 and 3.
 5. **See who approves whom.** Open **Scripts**, **Signed files**, then **Who approves whom**. It shows how often each reviewer approved each author in the last 90 days, how often it went the other way, and how many were approved within a minute of being ready.
@@ -1654,7 +1654,7 @@ Brigalow asks the owners and writes down what they say. **It doesn't stop anythi
 
 **Check it worked**
 
-- On **Users**, open the line that says how many people see every project's files. Nobody from the team has **Every file, in every project** beside their name.
+- On **Users**, open the line that says how many people see every project's files. Nobody from the team has **Every file, in every project** beside their name. Nobody from the team is in one of the groups under it either, also if they haven't signed in yet.
 - **Check who has these roles** says nothing about the project, and **Policies** names nothing that's missing.
 - Somebody from the team uploads a harmless script and gets it signed. Then they upload one that needs a person, and a colleague approves it.
 - They open the address of a file from another project. It says **Page not found**.

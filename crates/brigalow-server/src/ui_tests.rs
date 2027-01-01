@@ -563,6 +563,17 @@ fn users_with_teams(project: Option<Uuid>) -> users::ListTemplate {
         builds: vec![],
         project: project.map(|p| (p, "Payroll".into())),
         wide: crate::teams::everywhere(&all, &names),
+        wide_groups: [
+            (Role::OrgAdmin, 21),
+            (Role::Approver, 22),
+            (Role::KeyCustodian, 23),
+            (Role::Submitter, 24),
+        ]
+        .map(|(role, n)| {
+            let issuer = "https://login.microsoftonline.com/example/v2.0";
+            crate::teams::WideGroup::new(issuer, &Uuid::from_u128(n).to_string(), role)
+        })
+        .into(),
         groups: match project {
             Some(_) => vec![],
             None => vec![
@@ -573,13 +584,25 @@ fn users_with_teams(project: Option<Uuid>) -> users::ListTemplate {
         projects: names,
     }
 }
+/// An option never breaks after its first dash.
+#[test]
+fn an_option_of_a_command_stays_on_one_line() {
+    let style = include_str!("../static/app.css");
+    assert!(style.contains("code[data-whole] {\n  white-space: nowrap;"));
+    for (name, page) in pages() {
+        let option = page.find("<code>--");
+        assert!(option.is_none(), "{name} has one that can break");
+    }
+}
 /// AT-TEAM-10: what an administrator reads about teams, and that nobody reads about them before there are any.
 #[test]
 fn the_users_pages_say_where_a_role_counts() {
     let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
     let all = page("users-teams");
     for text in [
-        "2 people see every project\u{2019}s files",
+        "2 people see every project\u{2019}s files, and so does everybody in 2 groups",
+        "gets the same the day they first sign in",
+        "data-label=\"Role\">Key custodian</td><td data-label=\"What everybody in it sees\">Every key</td>",
         "Submitter and Approver in Payroll",
         "Approver given in Brigalow, the rest managed in Microsoft Entra ID",
         "Approver, for the whole organisation",
@@ -3417,6 +3440,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     projects: vec![],
                     project: None,
                     wide: vec![],
+                    wide_groups: vec![],
                     groups: vec![],
                 }
                 .render(),
@@ -3456,6 +3480,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 projects: vec![],
                 project: None,
                 wide: vec![],
+                wide_groups: vec![],
                 groups: vec![],
             };
             render(page.render())
@@ -4518,7 +4543,7 @@ fn a_kind_of_file_can_have_a_policy_of_its_own() {
     for text in [
         "Programs can\u{2019}t be signed until this is fixed",
         "but it has no approvers or isn\u{2019}t for uploads",
-        "<code>--program-policy</code>",
+        "<code data-whole>--program-policy</code>",
         "that\u{2019}s program_policy in",
     ] {
         assert!(wrong.contains(text), "{text}");
@@ -4526,7 +4551,10 @@ fn a_kind_of_file_can_have_a_policy_of_its_own() {
     assert!(!wrong.contains("Uploads can\u{2019}t be signed") && !wrong.contains("--policies"));
     let uploads = policies_named(false, "Uploads");
     assert!(uploads.contains("Uploads can\u{2019}t be signed until this is fixed"));
-    assert!(uploads.contains("<code>--policies</code>") && !uploads.contains("no approvers or"));
+    assert!(
+        uploads.contains("<code data-whole>--policies</code>")
+            && !uploads.contains("no approvers or")
+    );
 }
 /// AT-POL-07: a new site is told about every policy it needs, and isn't ready until they're all there.
 #[test]
@@ -6608,7 +6636,7 @@ fn a_missing_policy_is_listed_under_its_project() {
         "<strong>Finance:</strong> <code>finance-auto</code> and <code>finance-review</code>. A key custodian has to",
         "<strong>Payroll:</strong> <code>payroll-review</code></li>",
         "No project has the ID <code>00000000-0000-0000-0000-000000000021</code>",
-        "<code>--projects</code> file for any other",
+        "<code data-whole>--projects</code> file for any other",
         "block in <code>config.toml</code>",
     ] {
         assert!(policies.contains(text), "{text}");

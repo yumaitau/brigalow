@@ -65,6 +65,8 @@ pub(crate) struct ListTemplate {
     pub project: Option<(Uuid, String)>,
     /// Everybody with a role for the whole organisation, once there are teams.
     pub wide: Vec<teams::Wide>,
+    /// The groups that give one. Somebody in them who has never signed in isn't among `wide`, and will be the day they do.
+    pub wide_groups: Vec<teams::WideGroup>,
     /// Groups that give a role in one project.
     pub groups: Vec<teams::GroupRow>,
 }
@@ -72,6 +74,10 @@ impl ListTemplate {
     /// How many see every project's files.
     fn see_everything(&self) -> usize {
         self.wide.iter().filter(|w| w.every_file).count()
+    }
+    /// How many groups let everybody in them do that.
+    fn groups_see_everything(&self) -> usize {
+        self.wide_groups.iter().filter(|g| g.every_file).count()
     }
     fn chosen(&self, id: &Uuid) -> bool {
         self.project.as_ref().is_some_and(|(p, _)| p == id)
@@ -291,6 +297,8 @@ pub(crate) struct UserTemplate {
     pub teams: bool,
     /// What their roles come to, once there are teams.
     pub means: Vec<String>,
+    /// What they had when this page was made.
+    pub as_opened: String,
 }
 /// In the order people meet them.
 pub(crate) const EVERY: [Role; 6] = [
@@ -476,6 +484,10 @@ pub async fn list(
         true => teams::everywhere(&rows, &names),
         false => vec![],
     };
+    let wide_groups = match on && wanted.is_empty() {
+        true => teams::wide_groups(&state, org),
+        false => vec![],
+    };
     let rows = rows
         .iter()
         .filter(|u| only.is_none_or(|p| u.projects.iter().any(|r| r.project == p)))
@@ -544,6 +556,7 @@ pub async fn list(
             projects: if on { names } else { vec![] },
             project,
             wide,
+            wide_groups,
         }
         .render(),
     )
@@ -897,7 +910,28 @@ pub(crate) fn view(
         projects: vec![],
         teams: false,
         means: vec![],
+        as_opened: as_it_is(user),
     }
+}
+/// What an administrator gave somebody, in a few letters. A page carries it, so that saving an old one is noticed.
+fn as_it_is(user: &User) -> String {
+    let mut roles: Vec<&str> = user.access.roles.iter().map(|r| r.as_str()).collect();
+    roles.sort_unstable();
+    let inside = brigalow_store::access::given_here(&user.projects);
+    let all = (roles, &user.access.file_types, user.access.blocked, inside);
+    auth::hash(&serde_json::json!(all).to_string())
+}
+/// Somebody else changed this person's access after the page was opened.
+fn changed_meanwhile(state: &AppState, org: Uuid, key: &str, name: &str) -> Result<Response> {
+    let page = web::ErrorTemplate {
+        marking: state.portal.marking,
+        heading: "Somebody else has changed their access",
+        advice: format!("Nothing was saved. What {name} can do has changed since you opened their page, so saving it could have undone that. Open the page again to see what they have now, then make your change.").into(),
+        support: None,
+        actions: vec![(format!("/orgs/{org}/users/{key}"), "Open it again")],
+    };
+    let page = html(page.render())?;
+    Ok((StatusCode::CONFLICT, page).into_response())
 }
 /// The form repeats a field for each ticked box, so it's read as pairs.
 pub async fn change(
@@ -931,6 +965,11 @@ pub async fn change(
     }
     match action.as_str() {
         "save" => {
+            // A page from before this was asked doesn't say.
+            let opened = all("as_opened");
+            if opened.first().is_some_and(|o| *o != as_it_is(&user)) {
+                return changed_meanwhile(&state, org, &key, &user.name);
+            }
             let roles = all("role")
                 .iter()
                 .map(|r| Role::parse(r).ok_or(WebError(StatusCode::BAD_REQUEST)))
@@ -991,9 +1030,14 @@ pub async fn change(
                 ..access
             };
             let before = crate::mail::administrators(&state, org).await?;
-            tenant
-                .set_everything(by, &user.actor, &access, inside.as_deref())
-                .await?;
+            let saved = tenant
+                .set_everything(by, &user.actor, &access, inside.as_deref(), Some(&user))
+                .await;
+            // Two people saved in the same moment.
+            if matches!(saved, Err(brigalow_store::Error::Conflict)) {
+                return changed_meanwhile(&state, org, &key, &user.name);
+            }
+            saved?;
             crate::mail::tell_of_loss(&state, org, by, &user, &before).await?;
             let given = crate::mail::powers(&user.access.roles, &access.roles);
             let mut given: Vec<String> = given.iter().map(|r| role_name(*r).into()).collect();

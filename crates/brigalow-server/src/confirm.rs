@@ -204,6 +204,15 @@ pub(crate) fn lost_since(had: &Resume, now: &Principal) -> Vec<(Role, Option<Uui
     };
     everywhere.chain(inside).filter(gone).collect()
 }
+/// They're blocked, or nothing gives them access any more. Which of the two is for an administrator to say.
+pub(crate) fn no_access_now(org: Uuid) -> Response {
+    page(
+        StatusCode::FORBIDDEN,
+        "You don\u{2019}t have access any more",
+        "Nothing was saved. Your access to Brigalow has been taken away since you opened that page. Ask a Brigalow administrator if you still need it.".into(),
+        vec![(format!("/orgs/{org}"), "Back to Brigalow")],
+    )
+}
 /// `lost` has the names of the roles, each with its project if it was only for one.
 pub(crate) fn changed(org: Uuid, lost: &[String]) -> Response {
     page(

@@ -194,6 +194,11 @@ code {
   overflow-wrap: anywhere;
 }
 
+/* An option of a command, which reads as two things if a line ends after its first dash. */
+code[data-whole] {
+  white-space: nowrap;
+}
+
 small {
   color: var(--ui-muted-foreground);
   font-size: var(--text-label);

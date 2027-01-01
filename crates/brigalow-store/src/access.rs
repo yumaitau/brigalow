@@ -2,7 +2,7 @@
 //! gives here. Every change is audited and signs the person out, so it applies at once.
 use crate::{Error, Tenant, Whole};
 use brigalow_core::rbac::Role;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,6 +99,16 @@ fn by_project(roles: &[ProjectRole]) -> BTreeMap<Uuid, Vec<Role>> {
         }
     }
     out
+}
+/// The ones that an administrator gave, and not a group. Always in the same order, so that two lists can be compared.
+pub fn given_here(all: &[ProjectRole]) -> Vec<(&'static str, Uuid)> {
+    let given = all.iter().filter(|r| !r.from_group);
+    let mut given: Vec<_> = given.map(|r| (r.role.as_str(), r.project)).collect();
+    given.sort_unstable();
+    given
+}
+fn roles_of(names: &[String]) -> BTreeSet<&str> {
+    names.iter().map(String::as_str).collect()
 }
 type RoleRow = (String, Uuid, bool, String, i64);
 fn project_role((role, project, from_group, by, at): RoleRow) -> Option<ProjectRole> {
@@ -473,16 +483,18 @@ impl Tenant {
     }
     /// Replaces what an administrator gave `actor`, and signs them out so it applies at once.
     pub async fn set_access(&self, by: &str, actor: &str, access: &Access) -> Result<(), Error> {
-        self.set_everything(by, actor, access, None).await
+        self.set_everything(by, actor, access, None, None).await
     }
     /// The same, with their roles in single projects, if somebody chose those too. It's all or nothing: somebody who's moving to a
-    /// team never has neither kind of role, or both, because the second half failed.
+    /// team never has neither kind of role, or both, because the second half failed. `seen` is what whoever chose had in front of them.
+    /// If it isn't like that any more, this changes nothing and says `Conflict`, or a role that was just taken away would come back.
     pub async fn set_everything(
         &self,
         by: &str,
         actor: &str,
         access: &Access,
         in_projects: Option<&[(Role, Uuid)]>,
+        seen: Option<&User>,
     ) -> Result<(), Error> {
         if access.roles.iter().any(|r| !r.can_be_given()) {
             return Err(Error::Invalid);
@@ -518,8 +530,25 @@ impl Tenant {
         .fetch_optional(&mut *tx)
         .await?;
         let (old_roles, old_types, was_blocked) = was.unwrap_or_default();
+        if let Some(seen) = seen {
+            let now = self.roles_by_project(&mut tx, actor).await?;
+            let same = roles_of(&old_roles) == roles_of(&names(&seen.access.roles))
+                && (&old_types, was_blocked) == (&seen.access.file_types, seen.access.blocked)
+                && given_here(&now) == given_here(&seen.projects);
+            if !same {
+                return Err(Error::Conflict);
+            }
+        }
         let role_names = names(&roles);
-        sqlx::query(
+        let inside = match in_projects {
+            Some(wanted) => self.give_in_projects(&mut tx, by, actor, wanted).await?,
+            None => None,
+        };
+        let same = roles_of(&old_roles) == roles_of(&role_names)
+            && (&old_types, was_blocked) == (&file_types, access.blocked);
+        // This also says who changed their access last, and roles in projects are part of that.
+        if !same || inside.is_some() {
+            sqlx::query(
             "INSERT INTO brigalow.access (org_id,actor,roles,file_types,blocked,changed_by) VALUES ($1,$2,$3,$4,$5,$6)
              ON CONFLICT (org_id,actor) DO UPDATE SET roles=excluded.roles, file_types=excluded.file_types,
                  blocked=excluded.blocked, changed_by=excluded.changed_by, changed_at=clock_timestamp()",
@@ -532,24 +561,40 @@ impl Tenant {
         .bind(by)
         .execute(&mut *tx)
         .await?;
+        }
         let ended = self.end_sessions(&mut tx, actor, access.blocked).await?;
-        self.append(
-            &mut tx,
-            by,
-            "access.changed",
-            actor,
-            serde_json::json!({
-                "roles":role_names,"file_types":file_types,"blocked":access.blocked,
-                "was":{"roles":old_roles,"file_types":old_types,"blocked":was_blocked},
-                "sessions_ended":ended
-            }),
-        )
-        .await?;
-        if let Some(wanted) = in_projects {
-            if let Some(change) = self.give_in_projects(&mut tx, by, actor, wanted).await? {
-                // The entry above says how many sessions ended.
-                self.say_projects(&mut tx, by, actor, change, None).await?;
+        // One entry for each kind of change, and none for a kind that didn't, or an alert would go off for nothing.
+        if !same {
+            self.append(
+                &mut tx,
+                by,
+                "access.changed",
+                actor,
+                serde_json::json!({
+                    "roles":role_names,"file_types":file_types,"blocked":access.blocked,
+                    "was":{"roles":old_roles,"file_types":old_types,"blocked":was_blocked},
+                    "sessions_ended":ended
+                }),
+            )
+            .await?;
+        }
+        match inside {
+            // If there's an entry above, it says how many sessions ended.
+            Some(change) => {
+                let ended = same.then_some(ended);
+                self.say_projects(&mut tx, by, actor, change, ended).await?;
             }
+            None if same && ended > 0 => {
+                self.append(
+                    &mut tx,
+                    by,
+                    "access.signed_out",
+                    actor,
+                    serde_json::json!({"sessions_ended":ended}),
+                )
+                .await?;
+            }
+            None => {}
         }
         tx.commit().await?;
         Ok(())

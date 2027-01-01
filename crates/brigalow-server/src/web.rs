@@ -1422,6 +1422,8 @@ pub async fn complete(
             // Their other sessions say what they could do before, so those end too.
             tenant.sign_out_everywhere("system", &actor).await?;
             return Ok(match lost.is_empty() {
+                // They'd sent something. "No access yet" would leave them wondering whether it was saved.
+                true if resume.is_some() => crate::confirm::no_access_now(org),
                 true => {
                     let managed = tenant.has_administrator().await?;
                     if !managed {

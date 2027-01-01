@@ -15,7 +15,7 @@
 {% if !is_self && !blocked %}<details class="disclosure"><summary>How to take one of these away</summary>
 <ol class="how"><li>Open the group {% if provider == "Microsoft Entra ID" %}with the link above{% else %}in {{ provider }}{% endif %}.</li><li>Choose <b>Members</b>, tick {{ row.name }}, then choose <b>Remove</b>.</li><li>Come back here and choose <b>Only sign them out</b>.</li><li>After they next sign in, check this page. If the role now has a tick box, it was given here too: untick it and choose <b>Save access</b>.</li></ol></details>{% endif %}
 </section>{% endif %}
-<form method="post" action="/orgs/{{ shell.org }}/users/{{ row.key }}" class="sections"><input type="hidden" name="csrf" value="{{ shell.csrf }}">
+<form method="post" action="/orgs/{{ shell.org }}/users/{{ row.key }}" class="sections"><input type="hidden" name="csrf" value="{{ shell.csrf }}"><input type="hidden" name="as_opened" value="{{ as_opened }}">
 <fieldset class="panel"{% if is_self %} disabled{% endif %}><legend class="unseen">Access given in Brigalow</legend>
 <div class="panel-header">{% if is_self %}<h2>Roles given in Brigalow</h2><p>Only another administrator can change these for you.</p>{% else %}<h2>{% if from_groups.is_empty() %}Roles{% else %}Other roles{% endif %} you can give here{% if teams %}, for the whole organisation{% endif %}</h2>{% endif %}</div>
 <div class="panel-body choices">{% for c in roles %}<label class="choice"><input type="checkbox" name="role" value="{{ c.value }}"{% if c.on %} checked{% endif %}><span class="note"><strong>{{ c.label }}</strong><span>{{ c.detail }}</span></span></label>{% endfor %}</div>

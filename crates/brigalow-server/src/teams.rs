@@ -91,13 +91,13 @@ pub(crate) fn listed(user: &User, names: &Names, from_group: bool) -> String {
 }
 /// Roles for the whole organisation that show somebody every project's files.
 fn wide(user: &User) -> Vec<Role> {
-    let sees = |r: &Role| {
-        matches!(
-            r,
-            Role::OrgAdmin | Role::ProjectAdmin | Role::Approver | Role::Auditor
-        )
-    };
-    user.roles().into_iter().filter(sees).collect()
+    user.roles().into_iter().filter(sees_every_file).collect()
+}
+fn sees_every_file(role: &Role) -> bool {
+    matches!(
+        role,
+        Role::OrgAdmin | Role::ProjectAdmin | Role::Approver | Role::Auditor
+    )
 }
 /// Which files somebody sees, in a few words for a spreadsheet.
 pub(crate) fn sees(user: &User, names: &Names) -> String {
@@ -223,6 +223,41 @@ pub(crate) fn everywhere(users: &[User], names: &Names) -> Vec<Wide> {
         })
         .collect();
     all.sort_by_key(|w| !w.every_file);
+    all
+}
+/// A group that gives a role for the whole organisation. Brigalow only knows who in it has signed in.
+pub(crate) struct WideGroup {
+    pub group: Group,
+    pub role: &'static str,
+    pub every_file: bool,
+    pub sees: &'static str,
+}
+impl WideGroup {
+    pub(crate) fn new(issuer: &str, id: &str, role: Role) -> Self {
+        let every_file = sees_every_file(&role);
+        Self {
+            group: Provider::group(issuer, id),
+            role: role_name(role),
+            every_file,
+            sees: match role {
+                _ if every_file => "Every file, in every project",
+                Role::KeyCustodian => "Every key",
+                _ => "Only their own files. They can send for every project",
+            },
+        }
+    }
+}
+/// The groups in the settings that give one, whoever's see the most first.
+pub(crate) fn wide_groups(state: &AppState, org: Uuid) -> Vec<WideGroup> {
+    let all = state.identity.iter().flat_map(|i| &i.config.authorities);
+    let here = all.filter(|a| a.org_id == org);
+    let mut all: Vec<WideGroup> = here
+        .flat_map(|a| {
+            let groups = a.human.iter().flat_map(|h| &h.group_roles);
+            groups.map(|(id, role)| WideGroup::new(&a.issuer, id, *role))
+        })
+        .collect();
+    all.sort_by_key(|g| !g.every_file);
     all
 }
 /// What's missing in each project, for somebody who looks after teams. `uploads` are the projects that files can be uploaded to, if
