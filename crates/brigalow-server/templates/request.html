@@ -30,5 +30,5 @@
 {% if is_script && shell.scripts %}<p class="panel-body"><a data-slot="button"{% if can_decide %} data-variant="solid"{% endif %} href="/orgs/{{ shell.org }}/scripts/{{ id }}">{% if can_decide %}Read the script and decide{% else %}Open the file and findings{% endif %}</a></p>{% endif %}
 </section>
 {% if can_withdraw && !(is_script && shell.scripts) %}{% let what = "this file" %}{% let kind = "requests" %}{% include "_withdraw.html" %}{% endif %}
-{% if (can_decide || changed_mind) && !(is_script && shell.scripts) %}{% let what = "this file" %}{% let part = None::<&String> %}{% let asker = &requester %}{% let kind = "requests" %}{% let seen = String::new() %}{% include "_decide.html" %}{% endif %}
+{% if (can_decide || changed_mind) && !(is_script && shell.scripts) %}{% let what = "this file" %}{% let part = None::<&String> %}{% let asker = &requester %}{% let kind = "requests" %}{% let seen = String::new() %}{% let sent_from = None::<&str> %}{% include "_decide.html" %}{% endif %}
 {% endblock %}

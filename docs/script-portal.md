@@ -161,6 +161,8 @@ That uses an API token. Pipelines on GitHub, GitLab and Azure DevOps can [sign i
 
 The answer to an upload also has a list of `warnings`, usually empty. `unix-line-endings` means that saving the signed copy in an editor could break its signature. If your pipeline gets its scripts from Git on Linux, add `*.ps1 text=auto eol=crlf` to `.gitattributes` in the repository with your originals, and the same for `*.psm1` and `*.psd1`. Don't leave out `=auto`, because plain `text` damages UTF-16 scripts.
 
+That answer, and the one about a file's status, also has `build`: what the build system vouches for, if the pipeline used its own identity. It has `system`, `repository`, `ref`, `ref_type`, `ref_protected`, `commit`, `environment`, `workflow`, `workflow_file`, `pipeline`, `run` and `commit_url`, and each one is `null` if it isn't known. `build` itself is `null` for a person and for an API token. Nothing that a sender types can get in there.
+
 For a program or installer, add where it came from: `&origin=https://builds.example/482`, with any spaces and symbols URL-encoded.
 
 422 means the file wasn't accepted, and the answer says why. 429 means *not yet*: that token already has 50 files waiting, or has sent too many requests in a minute. Send it again later.

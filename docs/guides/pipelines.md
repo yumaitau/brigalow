@@ -296,10 +296,29 @@ Two jobs that start together can both send the same file, because neither has be
 
 ### Who wrote it, and who approves it
 
-**Brigalow knows which build sent a file, not who wrote it.** So a developer who's also an approver could approve their own script this way. The approval page says that a build sent it, and asks them not to. To make sure of it:
+**Brigalow knows which build sent a file, not who wrote it.** So a developer who's also an approver could approve their own script this way. The approval page says that a build sent it, shows the commit, and asks them not to. To make sure of it:
 
 - protect the branch, as in the first section of this guide
 - or name reviewers in the policy who can't change that repository.
+
+### What a reviewer sees about the build
+
+Nothing has to be set up. The page of a file that a build sent has **Where it came from**, with what the build system signed:
+
+| | GitHub | GitLab | Azure DevOps |
+|---|---|---|---|
+| Repository | `repository` | `project_path` | `rpo_uri` |
+| Branch or tag | `ref` | `ref` | `rpo_ref` |
+| Whether that's protected | `ref_protected` | `ref_protected` | Not known |
+| Commit | `sha` | `sha` | `rpo_ver` |
+| Environment | `environment`, if the job has one | `environment`, if the job has one | Not known |
+| Workflow | `workflow` and `job_workflow_ref` | `ci_config_ref_uri` | The pipeline's name and number |
+| Run number | `run_id` | `pipeline_id` | `run_id` |
+
+- **Who sees it:** whoever could open the file's page already. It's also in **Signed files** and its spreadsheet, in the audit log, and under `build` in the API's answers. Emails and notification webhooks don't have the commit. A check before signing gets the build's identity, as it always has.
+- **The link to the commit** is made only from these facts. GitHub.com, GitLab, and code kept in Azure DevOps (`dev.azure.com`) have one. A company's own GitHub server, an old `visualstudio.com` address, and code that Azure DevOps builds from somewhere else don't.
+- **An API token** says nothing about the build, so there's no such box. Use the build system's identity to get it.
+- **It's about the build that sent the file.** A later run with the same file collects the signed copy and sends nothing. **See who downloaded it** has that run's number.
 
 ### Keep the pipeline itself safe
 

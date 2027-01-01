@@ -506,6 +506,27 @@ For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or ins
 
 ![The Approvals page](images/approvals.png)
 
+## If a build sent the file
+
+The file's page has **Where it came from**: the repository, the branch or tag, the commit, the environment, the workflow or pipeline, and the run. The build system vouches for these, and Brigalow checked its signature, so the sender can't make them up. The commit and the run are also beside the buttons, except on a phone.
+
+1. Check that the repository, the branch and the environment are the ones you expect.
+2. Choose the commit to see who changed what, and who approved it there. You need your own access to that repository. There's a link for GitHub.com, for GitLab, and for code kept in Azure DevOps. For anything else, search for the commit yourself.
+3. Read the file here too. **These facts are about the build, not about what's in the file.** A build can change a file, or make one that isn't in the commit.
+
+| If you see | What it means |
+|---|---|
+| **Not known** | The build system didn't say, or Brigalow didn't keep it yet when the file came. Azure DevOps never says which environment it was. Ask the team if it matters |
+| *Brigalow doesn't know which one* | A build sent it, and nothing was kept about which. Treat it like a file from somebody you have to ask |
+| *not protected* after the branch | People may be able to change that branch without anybody's approval. Ask your administrator if it should be trusted |
+| No **Where it came from** at all | A person or an API token sent it. A repository or commit in a ticket number or a description is only what somebody typed |
+
+- **The names of the workflow and the environment** are whatever the team called them. An environment called *production* doesn't prove that anybody approved it.
+- **If the same file comes from two builds,** each has its own page with its own commit. Once it's signed, later builds of the same pipeline collect that copy and send nothing, so the page goes on naming the build that sent it.
+- **For a folder,** the page also says if every file in it came from the same build. Then you only have to check the commit once. If it doesn't say so, check each file's.
+
+## If a build sent only a fingerprint
+
 Some requests come from a build system that sends only a file's fingerprint. Brigalow doesn't have the file, so you can't see inside it, and the checks haven't looked at it.
 
 1. Look at **Where it came from**. Check that the repository, branch and environment are the ones you expect. Brigalow checked these, so the sender can't make them up.
@@ -1406,9 +1427,12 @@ The answer to an upload always has a list called `warnings`. It's usually empty.
   "id": "0b0f7c1e-5d0a-4c57-9f0e-2f6a4c1d8e11",
   "warnings": [
     { "code": "unix-line-endings", "message": "This script has Mac or Linux line endings. ..." }
-  ]
+  ],
+  "build": null
 }
 ```
+
+`build` is what the build system said about this build, such as its `repository`, `ref`, `commit` and `run`. It's also in the answer about a file's status. It's always `null` for a person and for an API token, even if they typed a commit somewhere.
 
 | `code` | What it means |
 |---|---|
@@ -1431,7 +1455,8 @@ Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after it
 
 - **From the build:** its log has a link to its folder.
 - **From Brigalow:** open **Folders** and choose it. The page lists every file, with what happened to each.
-- **From a file:** open **Signed files** and search for the file's name or fingerprint, or for the build. Each file says which build it came from, and so does the column **Folder or build** in the spreadsheet.
+- **From a file:** open its page and look at **Where it came from**. It has the repository, the branch, the commit and the run.
+- **From the list:** open **Signed files** and search for the file's name or fingerprint, or for the build. Each file says which build it came from, and so does the column **Folder or build** in the spreadsheet.
 
 **Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder's page says which pipeline it was.
 

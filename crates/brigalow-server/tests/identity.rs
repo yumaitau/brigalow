@@ -5473,6 +5473,8 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
 
 #[path = "support/alerts.rs"]
 mod alerts;
+#[path = "support/builds.rs"]
+mod builds;
 #[path = "support/confirm.rs"]
 mod confirm;
 #[cfg(feature = "tool-tests")]

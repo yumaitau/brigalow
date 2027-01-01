@@ -1173,6 +1173,134 @@ fn from_a_build() -> PageTemplate {
     listed.intake.principal.human = false;
     shown(&listed, &content, "alex")
 }
+/// An identity as each build system really sends it.
+type Identity = (&'static str, &'static [(&'static str, &'static str)]);
+const GITHUB: Identity = (
+    "https://token.actions.githubusercontent.com",
+    &[
+        ("sub", "repo:example-org/tools:environment:production"),
+        ("repository", "example-org/tools"),
+        ("ref", "refs/heads/main"),
+        ("ref_type", "branch"),
+        ("ref_protected", "true"),
+        ("sha", "4f1d2c7a9b3e5d6f8a0b1c2d3e4f5a6b7c8d9e0f"),
+        ("environment", "production"),
+        ("workflow", "Release"),
+        (
+            "job_workflow_ref",
+            "example-org/tools/.github/workflows/release.yml@refs/heads/main",
+        ),
+        ("run_id", "20418833907"),
+    ],
+);
+const GITLAB: Identity = (
+    "https://gitlab.example",
+    &[
+        (
+            "sub",
+            "project_path:tools/print/scripts:ref_type:tag:ref:v2.4",
+        ),
+        ("project_path", "tools/print/scripts"),
+        ("ref", "v2.4"),
+        ("ref_type", "tag"),
+        ("sha", "c291ea713801eb300054d353d279e7b02331f671"),
+        (
+            "ci_config_ref_uri",
+            "gitlab.example/tools/print/scripts//.gitlab-ci.yml@refs/tags/v2.4",
+        ),
+        ("pipeline_id", "4201"),
+    ],
+);
+const AZURE: Identity = (
+    "https://vstoken.dev.azure.com/0ca3ddd9-f0b0-4635-a98c-5866526961b6",
+    &[
+        ("sub", "p://example/Internal tools/Sign scripts"),
+        ("def_id", "12"),
+        (
+            "rpo_uri",
+            "https://example@dev.azure.com/example/Internal%20tools/_git/scripts",
+        ),
+        ("rpo_ref", "refs/heads/main"),
+        ("rpo_ver", "c291ea713801eb300054d353d279e7b02331f671"),
+        ("run_id", "77"),
+    ],
+);
+fn pipeline((issuer, claims): Identity) -> Principal {
+    let claims: std::collections::BTreeMap<_, _> = claims
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    Principal {
+        actor: serde_json::json!([issuer, claims["sub"]]).to_string(),
+        human: false,
+        claims,
+        ..person("sam")
+    }
+}
+fn from_this_build(kind: Sample, sender: Principal) -> PageTemplate {
+    let (mut listed, content) = sample(kind);
+    listed.intake.principal = sender;
+    shown(&listed, &content, "alex")
+}
+/// One of a folder that all came from the same build.
+fn from_a_build_folder() -> PageTemplate {
+    let mut page = from_this_build(Sample::Waiting, pipeline(GITHUB));
+    page.build.as_mut().unwrap().folder = Some(40);
+    page.folder = Some(Source {
+        folder: Uuid::from_u128(21),
+        name: "tools, build 412".into(),
+        path: "Print servers/Restart-PrintSpooler.ps1".into(),
+        created_at: NOW - 600,
+    });
+    page
+}
+#[test]
+fn at_id_11_a_reviewer_sees_which_commit_a_build_sent() {
+    let html = |sender| from_this_build(Sample::Waiting, sender).render().unwrap();
+    let github = html(pipeline(GITHUB));
+    let commit = "4f1d2c7a9b3e5d6f8a0b1c2d3e4f5a6b7c8d9e0f";
+    for said in [
+        "GitHub vouches for these".to_string(),
+        "<dt>Repository</dt><dd><code>example-org/tools</code></dd>".into(),
+        "<dt>Branch or tag</dt><dd><code>main</code> (branch, protected)</dd>".into(),
+        format!("<dt>Commit</dt><dd><a href=\"https://github.com/example-org/tools/commit/{commit}\" rel=\"noreferrer\"><code>{commit}</code></a></dd>"),
+        "<dt>Environment</dt><dd><code>production</code></dd>".into(),
+        "<dt>Workflow</dt><dd><code>Release</code></dd>".into(),
+        "<dt>Run number</dt><dd><code>20418833907</code></dd>".into(),
+        // Beside the buttons as well.
+        "It came from example-org/tools on GitHub: main, commit 4f1d2c7a9b3e, run 20418833907.".into(),
+    ] {
+        assert!(github.contains(&said), "{said}");
+    }
+    assert!(!github.contains("<b>Not known</b> means"));
+    let gitlab = html(pipeline(GITLAB));
+    assert!(gitlab.contains("https://gitlab.example/tools/print/scripts/-/commit/c291ea7"));
+    assert!(gitlab.contains("<code>v2.4</code> (tag)"));
+    let azure = html(pipeline(AZURE));
+    assert!(azure.contains("href=\"https://dev.azure.com/example/Internal%20tools/_git/scripts/commit/c291ea713801eb300054d353d279e7b02331f671\""));
+    assert!(azure.contains("<dt>Pipeline</dt><dd><code>Sign scripts</code> (number 12)</dd>"));
+    assert!(azure.contains("<dt>Environment</dt><dd>Not known</dd>"));
+    assert!(azure.contains("means that Azure DevOps didn\u{2019}t say"));
+    // A file from before any of this was kept.
+    let mut old = pipeline(GITHUB);
+    old.claims.clear();
+    let old = html(old);
+    assert!(old.contains("Brigalow doesn\u{2019}t know which one") && !old.contains("vouches"));
+    // Nothing for a person, whatever their sign-in service says about them, or for a token.
+    let person = Principal {
+        human: true,
+        ..pipeline(GITHUB)
+    };
+    let token = Principal {
+        actor: "api:1".into(),
+        ..pipeline(GITHUB)
+    };
+    for page in [html(person), html(token)] {
+        assert!(!page.contains("build-heading") && !page.contains(commit));
+    }
+    let folder = from_a_build_folder().render().unwrap();
+    assert!(folder.contains("All 40 files that Brigalow checked in"));
+}
 #[test]
 fn a_reviewer_is_told_when_nobody_knows_who_wrote_it() {
     let said = "Brigalow doesn\u{2019}t know who wrote it";
@@ -2123,6 +2251,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 signed: Some(When(NOW - 5_000 * n as i64)),
                 approved_by: by.map(Into::into),
                 who: who.into(),
+                build: None,
                 reference: None,
                 deleted: false,
                 since: None,
@@ -2153,6 +2282,10 @@ fn pages() -> Vec<(&'static str, String)> {
                 },
                 entry(6, "Budget 2027.xlsm", Some("Jo Nguyen, Priya Shah"), "Sam Riley"),
                 crate::register::Entry {
+                    build: crate::builds::in_brief(&pipeline(GITHUB)),
+                    ..entry(8, "Set-Proxy.ps1", Some("You"), "example-org/tools on GitHub")
+                },
+                crate::register::Entry {
                     deleted: true,
                     since: Some(crate::intake::NOW_BLOCKED),
                     ..entry(7, "ToolSetup.msi", Some("Priya Shah"), "Jo Nguyen")
@@ -2174,6 +2307,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 signed: Some(When(NOW - 500_000 * n as i64)),
                 approved_by: Some("Alex Chen".into()),
                 who: who.into(),
+                build: None,
                 reference: Some(format!("CHG003133{n}")),
                 deleted: false,
                 since: stopped.then_some(crate::intake::NOW_BLOCKED),
@@ -2205,6 +2339,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 signed: Some(crate::outcome::When(NOW - 86_400)),
                 approved_by: Some("Alex Chen".into()),
                 who: who.into(),
+                build: None,
                 reference: None,
                 deleted: false,
                 since: None,
@@ -2250,6 +2385,7 @@ fn pages() -> Vec<(&'static str, String)> {
                 signed: Some(When(NOW - 90_000 * n as i64)),
                 approved_by: by.map(Into::into),
                 who: "Sam Riley".into(),
+                build: None,
                 reference: None,
                 deleted: false,
                 since: Some(crate::intake::NOW_BLOCKED),
@@ -2523,6 +2659,14 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("script-like-a-stopped-one", render(like_a_stopped_one().render())),
         ("script-from-a-build", render(from_a_build().render())),
+        ("script-build-github", render(from_a_build_folder().render())),
+        ("script-build-gitlab", render(from_this_build(Sample::Signed, pipeline(GITLAB)).render())),
+        ("script-build-azure", render(from_this_build(Sample::Waiting, pipeline(AZURE)).render())),
+        ("script-build-unknown", {
+            let mut old = pipeline(GITHUB);
+            old.claims.clear();
+            render(from_this_build(Sample::Waiting, old).render())
+        }),
         ("script-from-a-token", {
             let mut page = from_a_build();
             page.token_by = Some("an API token made by Kim Walker".into());

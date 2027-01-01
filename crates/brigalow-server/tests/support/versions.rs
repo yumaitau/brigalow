@@ -38,7 +38,7 @@ async fn withdraw_waiting(f: &Fixture, id: Uuid) {
     sqlx::query(late).bind(id).execute(&f.admin).await.unwrap();
 }
 /// Each row of a spreadsheet, from its headings.
-fn rows(sheet: &str) -> Vec<BTreeMap<String, String>> {
+pub(crate) fn rows(sheet: &str) -> Vec<BTreeMap<String, String>> {
     let cells = |l: &str| -> Vec<String> {
         let l = l.trim_start_matches('\u{feff}');
         // One quote from each end. The last cell may be empty.

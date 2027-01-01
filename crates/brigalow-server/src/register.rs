@@ -155,6 +155,8 @@ pub(crate) struct Entry {
     /// Nobody, if it passed every check and didn't need anyone.
     pub approved_by: Option<String>,
     pub who: String,
+    /// The branch, commit and run, if a build sent it.
+    pub build: Option<String>,
     pub reference: Option<String>,
     pub deleted: bool,
     /// What it is now, if something has happened since.
@@ -193,6 +195,7 @@ impl Entry {
                 .and_then(|r| r.approval.as_ref())
                 .map(|_| names.join(", ")),
             who: people.short(&listed.intake.principal.actor),
+            build: crate::builds::in_brief(&listed.intake.principal),
             reference: listed.intake.reference.clone(),
             deleted: listed.deleted_at.is_some(),
             since: file.since.map(|s| match s {
@@ -574,7 +577,7 @@ async fn reader(
     }
     Ok(session)
 }
-const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\",\"Approvers who got or lost the role within a week\",\"Checked by\"\r\n";
+const HEADINGS: &str = "\u{feff}\"File\",\"Where it was in its folder\",\"Signed (UTC)\",\"Approved by\",\"Uploaded by\",\"Uploaded (UTC)\",\"Ticket or change number\",\"Where it came from\",\"What the checks found\",\"Now\",\"Found since\",\"Last checked again (UTC)\",\"Read since by\",\"Stopped by\",\"SHA-256 of the original\",\"Key\",\"Link\",\"Folder or build\",\"SHA-256 of the signed copy\",\"A newer file with this name was signed (UTC)\",\"Policy\",\"Approvals needed\",\"What was signed without a person then\",\"Downloaded by\",\"Approvers who got or lost the role within a week\",\"Checked by\"";
 /// Names for one cell. Excel cuts off what's past 32,767 characters without a word, so a longer list says that it goes on.
 fn everybody(names: Vec<String>) -> String {
     const MOST: usize = 30_000;
@@ -702,7 +705,9 @@ fn row(
             .join(". "),
         crate::intake::checked_by(intake.checked_by.as_ref()),
     ];
-    let mut line = cells.map(|c| cell(&c)).join(",");
+    let build = crate::builds::cells(&intake.principal);
+    let cells = cells.iter().chain(&build).map(|c| cell(c));
+    let mut line = cells.collect::<Vec<_>>().join(",");
     line += "\r\n";
     line
 }
@@ -734,7 +739,8 @@ pub async fn export(
         )
         .await?;
     let marking = state.portal.marking;
-    let headings = crate::marking::headings(HEADINGS, marking).into_owned();
+    let headings = format!("{HEADINGS},{}\r\n", crate::builds::HEADINGS);
+    let headings = crate::marking::rows(headings, marking, true);
     let first =
         futures_util::stream::once(async { Ok::<_, std::io::Error>(Bytes::from(headings)) });
     let copies = state.store.tenant(org).signed_copies().await?;

@@ -236,7 +236,8 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "script.uploaded" => {
             let ticket = d["reference"].as_str().map(|r| format!("Ticket {r}"));
             let path = d["path"].as_str().map(|p| format!("From a folder: {p}"));
-            let more: Vec<_> = ticket.into_iter().chain(path).collect();
+            let build = crate::builds::logged(&d["build"]);
+            let more: Vec<_> = ticket.into_iter().chain(path).chain(build).collect();
             ("uploaded a file".into(), more.join(". "))
         }
         "folder.created" => ("started sending a folder".into(), text("name")),

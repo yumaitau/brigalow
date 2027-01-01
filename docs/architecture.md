@@ -106,6 +106,7 @@ Most keys have one certificate that a custodian imports. Azure Artifact Signing 
 - A signed-out browser that opens a page goes straight to the sign-in service when there is only one, then back to that page. With several services, people choose first.
 - Humans on the command line (off by default): an access token that an approved client, such as the Azure CLI, obtained for Brigalow is exchanged for an ordinary session with the same roles. Both routes must identify people by the same stable claim.
 - Workloads: OIDC ID tokens from CI (GitHub Actions first). Trust is configured per org as `{issuer, audience}` plus claim rules per submitter.
+- Where a file came from: each upload keeps the checked claims of the build that sent it. `brigalow-core`'s `build` module is the only thing that turns them into the repository, commit and run that people see, in one way for every build system. It gives nothing for a person or an API token.
 - API tokens: for systems without OIDC. Hashed at rest, scoped to one project and one policy, mandatory expiry.
 - Tenancy: `org_id` on every tenant table, enforced in the store layer and tested by cross-tenant access tests on every endpoint.
 

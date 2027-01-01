@@ -5,9 +5,11 @@ use crate::{
     *,
 };
 use brigalow_core::{
+    build::Build,
     intake::{CheckedBy, Intake, Report, Route, State, Verdict},
     intel::Compared,
     policy::RequestState,
+    rbac::Principal,
 };
 use std::collections::{HashMap, HashSet};
 pub struct Listed {
@@ -204,6 +206,10 @@ impl Tenant {
             return Err(Error::Conflict);
         }
         let mut details = serde_json::json!({"name":intake.name,"sha256":intake.sha256,"size":intake.size,"reference":intake.reference,"origin":intake.origin});
+        // A file that the checks block never gets a signing request, so this is all that says which commit it was.
+        if let Some(build) = Build::of(&intake.principal) {
+            details["build"] = serde_json::json!(build);
+        }
         if let Some(place) = place {
             let placed = self
                 .place(&mut tx, &intake.principal.actor, place, Ok(intake.id))
@@ -226,6 +232,21 @@ impl Tenant {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+    /// Who sent the files that are in a folder now, and how many each. One pipeline is here once for each of its builds.
+    pub async fn senders(&self, folder: Uuid) -> Result<Vec<(Principal, i64)>, Error> {
+        let mut tx = self.begin().await?;
+        let rows: Vec<(Json<Principal>, i64)> = sqlx::query_as(
+            "SELECT i.record->'principal', count(*) FROM brigalow.folder_files p
+             JOIN brigalow.script_intakes i ON i.org_id=p.org_id AND i.id=p.intake_id
+             WHERE p.org_id=$1 AND p.folder_id=$2 GROUP BY 1",
+        )
+        .bind(self.org_id)
+        .bind(folder)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(|(p, n)| (p.0, n)).collect())
     }
     /// An upload and its contents, unless they've been deleted.
     pub async fn intake(&self, id: Uuid) -> Result<Option<(Listed, Option<Vec<u8>>)>, Error> {

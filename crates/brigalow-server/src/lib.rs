@@ -3,6 +3,7 @@ pub const VERSION: &str = "1.119";
 pub mod again;
 pub mod approvals;
 pub mod auth;
+mod builds;
 mod changes;
 pub mod config;
 mod confirm;

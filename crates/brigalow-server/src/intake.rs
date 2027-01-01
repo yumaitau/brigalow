@@ -2357,6 +2357,8 @@ pub(crate) struct PageTemplate {
     pub asked_again: bool,
     /// Whoever wrote it could be the person deciding. Brigalow knows only which build sent it.
     pub from_a_build: bool,
+    /// Which build that was. Only from what its build system signed.
+    pub build: Option<crate::builds::Shown>,
     /// If it came through an API token, whoever made that. Anyone who has the token can send files with it.
     pub token_by: Option<String>,
     /// Another reviewer who has it open, and since when.
@@ -2697,6 +2699,10 @@ async fn page(
     };
     let mut page = view(shell, p, now, &listed, &reading, query.page, &people);
     page.folder = tenant.sources(&[id]).await?.remove(&id);
+    if let Some((build, folder)) = page.build.as_mut().zip(page.folder.as_ref()) {
+        let all = crate::builds::of_folder(&tenant, folder.folder).await?;
+        build.folder = all.and_then(|b| b.folder);
+    }
     if outcome::lost_its_key(&listed)
         && no_key(&state, org, Some(listed.intake.project))
             .await?
@@ -2946,6 +2952,11 @@ impl PageTemplate {
             self.id,
             page.unwrap_or_default()
         )
+    }
+    /// The build in one line, for beside the decision.
+    fn sent_from(&self) -> Option<&str> {
+        let build = self.build.as_ref().filter(|b| !b.facts.is_empty())?;
+        Some(&build.brief)
     }
     /// Shows something found since it was signed.
     fn checking_again(&self) -> bool {
@@ -3202,6 +3213,7 @@ pub(crate) fn view(
                 .and_then(|r| r.approval.as_ref())
                 .is_some_and(|a| a.may_change_mind(p, now)),
         from_a_build: !listed.intake.principal.human,
+        build: crate::builds::Shown::of(&listed.intake.principal),
         token_by: people.token(&listed.intake.principal.actor),
         opened_by: None,
         twin: None,
@@ -3439,7 +3451,7 @@ async fn upload_api(
             Ok(Accepted { id, unix }) => {
                 // Always there, so a pipeline never has to ask whether this version sends it.
                 let warnings: Vec<_> = unix.then(line_ends_warning).into_iter().collect();
-                let answer = serde_json::json!({"id":id,"warnings":warnings});
+                let answer = serde_json::json!({"id":id,"warnings":warnings,"build":crate::builds::answer(&p)});
                 (StatusCode::ACCEPTED, Json(answer)).into_response()
             }
             Err(refused) => {
@@ -3586,6 +3598,8 @@ async fn status_api(
         "sha256": listed.intake.sha256,
         "reference": listed.intake.reference,
         "origin": listed.intake.origin,
+        // What the build system vouches for. `origin` and `reference` are only what somebody typed.
+        "build": crate::builds::answer(&listed.intake.principal),
         // A pipeline that sees "signed" goes on to download it, and that would be refused.
         // "rejected" means a person said no. Anything else that stopped it is "failed", which is worth sending again.
         // So is one that was taken back, with "withdrawn" as its failure.
