@@ -2052,6 +2052,8 @@ Do these in order. Whoever already works in Brigalow keeps their access until th
 5. Give people their roles. Open **Users**, choose a name, and open **Roles in one project**. Tick what they need beside the project, and choose **Save access**. They're signed out, and it counts from their next sign-in. Give each team at least two approvers, because nobody can approve their own files, and somebody who can upload.
 6. **Take away their roles for the whole organisation.** Untick them on the same page. You can do steps 5 and 6 in one save. If a group gives the role, take the person out of that group, then choose **Only sign them out**.
 
+![One person's roles, in projects and for the whole organisation](images/user-in-teams.png)
+
 ::: warning
 **Step 6 is the one that keeps teams apart.** Until it's done, those people see every project's files, whatever you ticked in step 5.
 :::
@@ -2079,7 +2081,11 @@ without_review = "plain"
 
 **Between steps 3 and 4, Brigalow doesn't take files for the new project.** They couldn't be signed, so it refuses them at once and keeps nothing. People there read **Files can't be signed here yet** on **Scripts** and **Folders**, and whether a key custodian or an administrator has to do something first. A build gets the same answer, and sends its files again the next time it runs. In a folder, they're listed as left out. People in other projects hear nothing, and their files are signed as usual.
 
+![What people there read until the key and the policies are ready](images/scripts-not-yet.png){.part}
+
 **Overview**, **Keys** and **Policies** tell you which projects aren't ready. **Policies** has the names of the policies that are missing, for each project. If only some are there, Brigalow takes files again: those that need the missing one end as **Couldn't finish**, and **Scripts** says that **some files can't be signed yet**.
+
+![What's missing, for each project](images/policies-projects.png){.part}
 
 **If you use groups,** have them added in step 3 too, so that Brigalow starts again only once.
 
@@ -2137,6 +2143,8 @@ You don't have to do it in one day. People who still have a role for the whole o
 **Look at who looks after signed files.** Somebody who loses access to a project can't answer for its files any more, except ones they sent. Their page on **Users** says how many they look after. Hand those over (guide 2).
 
 ## Check that it works
+
+![Users, once there are teams](images/users-teams.png)
 
 1. Open **Users**. Once there are teams, a line above the people says how many see every project's files. Open it. It has everybody with a role for the whole organisation, with what they see. **Whoever has "Every file, in every project" beside their name isn't kept apart from any team,** so check that each one should be there.
 2. Look at **Check who has these roles**. It says which projects have nobody who can approve, only one, or nobody who can upload.
