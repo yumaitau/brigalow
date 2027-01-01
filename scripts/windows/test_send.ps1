@@ -538,6 +538,10 @@ try {
     $glToken = (Invoke-RestMethod -Uri "$site/oidc/gitlab/main" -Headers @{ Authorization = 'Bearer step-secret' } -UseBasicParsing).oidcToken
     $env:GITLAB_CI = 'true'; $env:CI_PROJECT_PATH = 'example-org/tools'; $env:CI_PIPELINE_ID = '42'; $env:CI_PROJECT_DIR = $repo; $env:BRIGALOW_TOKEN = $glToken
     [void] (& $log)
+    $env:BRIGALOW_TOKEN = (Invoke-RestMethod -Uri "$site/oidc/gitlab/stranger" -Headers @{ Authorization = 'Bearer step-secret' } -UseBasicParsing).oidcToken
+    $open = & $run @('-Pipeline') (Join-Path $work 'open') $glSrc
+    Check 'a pipeline on a branch that nothing protects is told so' ($open.Code -eq 1 -and $open.Said -like '*"ref_protected"*"false"*' -and $open.Said -like '*nothing protects this branch or tag*' -and $stranger.Said -notlike '*nothing protects*')
+    $env:BRIGALOW_TOKEN = $glToken
     $gitlab = & $run @('-Pipeline') (Join-Path $work 'gitlab') $glSrc
     $glLog = @(& $log)
     Check 'GitLab CI names the folder with project path and pipeline ID and reports errors' (

@@ -205,13 +205,14 @@ function Get-Trust {
     # What an administrator adds to pipelines.json for this pipeline. None of it is secret.
     $names = switch ($system) {
         'Azure' { 'org_id', 'prj_id', 'def_id', 'rpo_id', 'rpo_ref' }
-        'GitHub' { 'repository', 'repository_id', 'ref', 'workflow_ref' }
+        'GitHub' { 'repository', 'repository_id', 'ref', 'workflow_ref', 'ref_protected' }
         default { 'project_path', 'project_id', 'ref', 'ref_type', 'ref_protected', 'pipeline_source' }
     }
     $trust = [ordered] @{}
-    foreach ($name in $names) { if ($identity.Facts.PSObject.Properties[$name]) { $trust[$name] = [string] $identity.Facts.$name } }
+    foreach ($name in $names) { if ($identity.Facts.PSObject.Properties[$name]) { $value = $identity.Facts.$name; $trust[$name] = if ($value -is [bool]) { ([string] $value).ToLowerInvariant() } else { [string] $value } } }
     "It says it's from $($identity.Facts.iss), and that these are its details:"
     ConvertTo-Json $trust
+    if ($trust['ref_protected'] -eq 'false') { "$system says that nothing protects this branch or tag. Protect it first, and run this again." }
 }
 function Get-Number { param([int] $Count, [string] $Thing) "$Count $Thing$(if ($Count -ne 1) { 's' })" }
 function Get-Field {

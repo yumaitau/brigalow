@@ -156,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
             if parts[1] == "gitlab":
                 branch = parts[2]
                 facts = {"iss": "https://gitlab.example", "exp": int(time.time()) + 600, "project_path": "example-org/tools", "project_id": "42",
-                         "ref": branch, "ref_type": "branch", "ref_protected": "true", "pipeline_source": "push", "secret_looking": "never shown"}
+                         "ref": branch, "ref_type": "branch", "ref_protected": "false" if branch == "stranger" else "true", "pipeline_source": "push", "secret_looking": "never shown"}
             else:
                 branch = parts[1]
                 facts = {"iss": "https://vstoken.example/1", "exp": int(time.time()) + (30 if branch == "short" else 600), "org_id": "org-1", "prj_id": "prj-1", "def_id": "12", "rpo_id": "rpo-1",
