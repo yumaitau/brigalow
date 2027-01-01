@@ -2,11 +2,18 @@
 //! A macro always goes to a person, so most findings explain. The few that block are things an ordinary
 //! macro has no reason to do.
 use crate::intake::{Finding, Severity};
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+};
 
 pub mod summary;
 
 /// These rules, so anyone can tell when they've changed.
 pub const RULES: &str = include_str!("macros.rs");
+
+/// How much of a line to look through for a name as its author wrote it. VBA's own lines are far shorter.
+const START: usize = 8192;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
@@ -15,18 +22,38 @@ enum Token {
     Text(String),
     Mark(char),
 }
+/// What's between a token and the one before it. A dot after a blank starts a value of its own inside With: `Shell .Path`
+/// isn't `shell.Path`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Gap {
+    None,
+    Blank,
+    /// The line went on after " _". People also put the dot of `x.y` there.
+    NewLine,
+}
 /// One statement line, after joining lines that end in " _".
 struct Line {
     number: u32,
     tokens: Vec<Token>,
+    /// One for each token.
+    gaps: Vec<Gap>,
     /// As it was written, for showing a name the way its author did.
     text: String,
+    /// The start of that in lowercase, made once. Otherwise every name in a line would read the whole line again.
+    lower: OnceCell<String>,
 }
 impl Line {
     fn written(&self, name: &str) -> String {
-        let at = self.text.to_ascii_lowercase().find(name);
-        let found = at.and_then(|at| self.text.get(at..at + name.len()));
+        let start = &self.text[..self.text.floor_char_boundary(START)];
+        let lower = self.lower.get_or_init(|| start.to_ascii_lowercase());
+        let found = lower
+            .find(name)
+            .and_then(|at| start.get(at..at + name.len()));
         found.unwrap_or(name).to_owned()
+    }
+    /// Whether the dot or "!" at `i` starts a value, instead of belonging to the word before it.
+    fn begins_value(&self, i: usize) -> bool {
+        matches!(self.tokens.get(i), Some(Token::Mark('.' | '!'))) && self.gaps[i] != Gap::None
     }
     fn words(&self) -> impl Iterator<Item = &str> {
         self.tokens.iter().filter_map(|t| match t {
@@ -34,8 +61,26 @@ impl Line {
             _ => None,
         })
     }
-    fn says(&self, word: &str) -> bool {
-        self.words().any(|w| w == word)
+    fn word(&self, i: usize) -> Option<&str> {
+        match self.tokens.get(i) {
+            Some(Token::Word(w)) => Some(w),
+            _ => None,
+        }
+    }
+    /// The name after `New` at `i`, such as "outlook.application".
+    fn made(&self, i: usize) -> Option<String> {
+        if self.word(i) != Some("new") {
+            return None;
+        }
+        let mut name = self.word(i + 1)?.to_owned();
+        for n in [i + 2, i + 4] {
+            let Some(next) = self.word(n + 1) else { break };
+            if self.tokens[n] != Token::Mark('.') {
+                break;
+            }
+            name = name + "." + next;
+        }
+        Some(name)
     }
     fn after_all<'a>(&'a self, word: &'a str) -> impl Iterator<Item = &'a Token> + 'a {
         self.tokens
@@ -123,10 +168,14 @@ fn lines(source: &str) -> Vec<Line> {
         } else {
             trimmed
         };
-        let (tokens, comment) = tokens(code);
+        let mut read = tokens(code);
         match out.last_mut().filter(|_| open) {
             Some(last) => {
-                last.tokens.extend(tokens);
+                if let Some(first) = read.gaps.first_mut() {
+                    *first = Gap::NewLine;
+                }
+                last.tokens.extend(read.tokens);
+                last.gaps.extend(read.gaps);
                 if last.text.len() < 4096 {
                     last.text.push(' ');
                     last.text.push_str(code);
@@ -134,50 +183,144 @@ fn lines(source: &str) -> Vec<Line> {
             }
             None => out.push(Line {
                 number,
-                tokens,
+                tokens: read.tokens,
+                gaps: read.gaps,
                 text: code.to_owned(),
+                lower: OnceCell::new(),
             }),
         }
         // A comment can be continued too, but nothing in it runs.
-        open = more && comment.is_none();
+        open = more && read.comment.is_none();
     }
     out
 }
+/// One line, before any are joined.
+#[derive(Default, Debug)]
+struct Read {
+    tokens: Vec<Token>,
+    gaps: Vec<Gap>,
+    comment: Option<String>,
+}
+impl Read {
+    fn add(&mut self, token: Token, blank: bool) {
+        self.tokens.push(token);
+        self.gaps.push(if blank { Gap::Blank } else { Gap::None });
+    }
+}
 /// The tokens of one line, and the comment at the end of it.
-fn tokens(code: &str) -> (Vec<Token>, Option<String>) {
-    let mut out = vec![];
-    let mut chars = code.chars().peekable();
-    while let Some(c) = chars.next() {
+///
+/// Square brackets hold a name, which can have an apostrophe or a quotation mark in it: `['Data Sheet'!A1]`. Neither one starts
+/// a comment or text that goes on after the bracket. Where it isn't clear which bracket ends the name, this reads the line in
+/// each way, one after the other, so that nothing in it can hide from the rules.
+fn tokens(code: &str) -> Read {
+    let plain = scan(code, Brackets::Nothing);
+    if !code.contains('[') || !code.contains(['\'', '"']) {
+        return plain;
+    }
+    let mut names = scan(code, Brackets::AfterText);
+    let first = scan(code, Brackets::First);
+    if first.tokens != names.tokens {
+        names.add(Token::Mark(':'), false);
+        names.tokens.extend(first.tokens);
+        names.gaps.extend(first.gaps);
+    }
+    // Usually the same up to an apostrophe, where the plain reading stops.
+    if !names.tokens.starts_with(&plain.tokens) {
+        names.add(Token::Mark(':'), false);
+        names.tokens.extend(plain.tokens);
+        names.gaps.extend(plain.gaps);
+    }
+    names
+}
+/// What ends a name in square brackets.
+#[derive(Clone, Copy, PartialEq)]
+enum Brackets {
+    /// They mean nothing.
+    Nothing,
+    /// The first "]".
+    First,
+    /// The first "]" that isn't in quotation marks, or else the first one.
+    AfterText,
+    /// This is what's inside them.
+    Inside,
+}
+/// Where the name that starts at the beginning of `rest` ends.
+fn closes(rest: &str, how: Brackets) -> Option<usize> {
+    let first = rest.find(']')?;
+    if how == Brackets::First {
+        return Some(first);
+    }
+    // A line in VBA is never longer than this.
+    let (mut text, near) = (false, &rest[..rest.floor_char_boundary(1023)]);
+    let outside = near.bytes().position(|b| {
+        text ^= b == b'"';
+        b == b']' && !text
+    });
+    Some(outside.unwrap_or(first))
+}
+fn scan(code: &str, brackets: Brackets) -> Read {
+    let mut out = Read::default();
+    let (mut at, mut blank) = (0, false);
+    // Without one of these left, there's nothing to look for.
+    let last = code.rfind(']').unwrap_or(0);
+    while let Some(c) = code[at..].chars().next() {
+        let start = at;
+        at += c.len_utf8();
         match c {
-            '\'' => return (out, Some(chars.collect())),
+            '\'' if brackets != Brackets::Inside => {
+                out.comment = Some(code[at..].to_owned());
+                return out;
+            }
+            '[' if last >= at && matches!(brackets, Brackets::First | Brackets::AfterText) => {
+                out.add(Token::Mark('['), blank);
+                if let Some(end) = closes(&code[at..], brackets) {
+                    let name = scan(&code[at..at + end], Brackets::Inside);
+                    out.tokens.extend(name.tokens);
+                    out.gaps.extend(name.gaps);
+                    at += end;
+                }
+            }
             '"' => {
                 let mut text = String::new();
-                while let Some(c) = chars.next() {
+                while let Some(c) = code[at..].chars().next() {
+                    at += c.len_utf8();
                     // Two quotes are one quote inside the text.
-                    if c == '"' && chars.next_if_eq(&'"').is_none() {
-                        break;
+                    if c == '"' {
+                        if !code[at..].starts_with('"') {
+                            break;
+                        }
+                        at += 1;
                     }
                     text.push(c);
                 }
-                out.push(Token::Text(text));
+                out.add(Token::Text(text), blank);
             }
             c if c.is_alphanumeric() || c == '_' => {
-                let mut word = c.to_lowercase().to_string();
-                while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
-                    word.extend(c.to_lowercase());
-                }
+                let rest = &code[start..];
+                let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
+                let word = &rest[..end.unwrap_or(rest.len())];
+                at = start + word.len();
+                let word: String = word.chars().flat_map(char::to_lowercase).collect();
                 // Chr$ and Environ$ are the same as Chr and Environ.
-                chars.next_if_eq(&'$');
-                if word == "rem" && matches!(out.last(), None | Some(Token::Mark(':'))) {
-                    return (out, Some(chars.collect()));
+                if code[at..].starts_with('$') {
+                    at += 1;
                 }
-                out.push(Token::Word(word));
+                let first = matches!(out.tokens.last(), None | Some(Token::Mark(':')));
+                if word == "rem" && first && brackets != Brackets::Inside {
+                    out.comment = Some(code[at..].to_owned());
+                    return out;
+                }
+                out.add(Token::Word(word), blank);
             }
-            c if c.is_whitespace() => {}
-            c => out.push(Token::Mark(c)),
+            c if c.is_whitespace() => {
+                blank = true;
+                continue;
+            }
+            c => out.add(Token::Mark(c), blank),
         }
+        blank = false;
     }
-    (out, None)
+    out
 }
 
 /// Office runs these by name. The ones after an underscore belong to an object, such as Workbook_Open.
@@ -210,7 +353,21 @@ const AUTORUN: [&str; 26] = [
     "app_presentationopen",
 ];
 /// Events that controls fire while a page is drawn, with nobody clicking anything.
-const DRAWN: [&str; 4] = ["_painted", "_layout", "_gotfocus", "_resize"];
+const DRAWN: [&str; 12] = [
+    "_painted",
+    "_layout",
+    "_gotfocus",
+    "_resize",
+    // A browser on a sheet or form.
+    "_beforenavigate2",
+    "_documentcomplete",
+    "_downloadbegin",
+    "_downloadcomplete",
+    "_navigatecomplete2",
+    "_navigateerror",
+    "_progresschange",
+    "_statustextchange",
+];
 const DOWNLOADS: [&str; 7] = [
     "msxml2.xmlhttp",
     "msxml2.serverxmlhttp",
@@ -252,14 +409,16 @@ const MISUSED: [&str; 9] = [
 #[derive(Default)]
 struct Found {
     items: Vec<(Finding, usize)>,
+    /// Where each one is in the list, by its rule and what it says.
+    places: HashMap<(String, String), usize>,
     dropped: usize,
 }
 impl Found {
     fn add(&mut self, rule: &str, severity: Severity, detail: impl Into<String>, line: u32) {
         let detail: String = detail.into().chars().take(300).collect();
-        let same = |f: &Finding| f.rule == rule && f.detail == detail;
-        if let Some((_, times)) = self.items.iter_mut().find(|(f, _)| same(f)) {
-            *times += 1;
+        let key = (rule.to_owned(), detail.clone());
+        if let Some(at) = self.places.get(&key) {
+            self.items[*at].1 += 1;
             return;
         }
         let item = (
@@ -272,6 +431,7 @@ impl Found {
             1,
         );
         if self.items.len() < 500 {
+            self.places.insert(key, self.items.len());
             self.items.push(item);
             return;
         }
@@ -283,6 +443,9 @@ impl Found {
             .min_by_key(|(_, (f, _))| f.severity);
         if let Some((at, (existing, _))) = lowest {
             if severity > existing.severity {
+                self.places
+                    .remove(&(existing.rule.clone(), existing.detail.clone()));
+                self.places.insert(key, at);
                 self.items[at] = item;
             }
         }
@@ -294,6 +457,40 @@ fn names(text: &str, name: &str) -> bool {
     text.match_indices(name).any(|(at, _)| {
         let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '_');
         edge(text[..at].chars().next_back()) && edge(text[at + name.len()..].chars().next())
+    })
+}
+/// A formula such as `=cmd|'/c calc'!A0`, which asks another program for something and can start it. `text` is lowercase.
+fn starts_by_formula(text: &str) -> bool {
+    let text = text.trim_start();
+    let asked = text
+        .split_once('|')
+        .filter(|_| text.starts_with(['=', '+', '-', '@']));
+    asked.is_some_and(|(before, rest)| {
+        let program = before.rsplit(['=', '+', '-', '@', '&', '(', ',']).next();
+        let program = program.unwrap_or_default().trim_matches(['\'', ' ']);
+        let named = |c: char| c.is_alphanumeric() || "_.:\\/ ".contains(c);
+        !program.is_empty() && program.chars().all(named) && rest.contains('!')
+    })
+}
+/// What a program or library made with `New` is for. CreateObject has the same ones in quotation marks.
+fn made(name: &str) -> Option<(&'static str, &'static str)> {
+    let name = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let last = name.rsplit('.').next().unwrap_or(name);
+    Some(match (name, last) {
+        ("outlook.application", _) => ("macro-email", "Uses Outlook, so it may send email"),
+        ("shell32.shell", _) | (_, "wshshell") => {
+            ("macro-runs-program", "Can start other programs")
+        }
+        (
+            _,
+            "xmlhttp"
+            | "serverxmlhttp"
+            | "freethreadedxmlhttp"
+            | "winhttprequest"
+            | "internetexplorer",
+        ) => ("network-command", "Uses the internet"),
+        (_, "filesystemobject") => ("macro-files", "Reads or changes files"),
+        _ => return None,
     })
 }
 fn encoded(text: &str) -> bool {
@@ -317,7 +514,7 @@ pub fn spoken(source: &str) -> String {
     let mut out: Vec<String> = source.lines().map(comment_text).collect();
     for line in lines(source) {
         // CreateObject("Outlook.Application") names a program, not a website.
-        let programs: Vec<&str> = ["createobject", "getobject"]
+        let programs: HashSet<&str> = ["createobject", "getobject"]
             .iter()
             .flat_map(|w| line.after_all(w))
             .filter_map(|t| match t {
@@ -336,12 +533,15 @@ pub fn spoken(source: &str) -> String {
     out.join("\n")
 }
 fn comment_text(line: &str) -> String {
-    let (_, comment) = tokens(line);
-    let Some(comment) = comment else {
-        return String::new();
+    let comment = tokens(line).comment;
+    let quoted = comment.iter().flat_map(|c| c.split('"').skip(1).step_by(2));
+    // After any apostrophe, even one in a name. Nothing that could be a link is left out because of how a line is read.
+    let after = match line.contains("://") {
+        true => scan(line, Brackets::Nothing).comment,
+        false => None,
     };
-    let quoted = comment.split('"').skip(1).step_by(2);
-    let links = comment.split_whitespace().filter(|w| w.contains("://"));
+    let links = after.iter().flat_map(|c| c.split_whitespace());
+    let links = links.filter(|w| w.contains("://"));
     quoted.chain(links).collect::<Vec<_>>().join(" ")
 }
 
@@ -353,6 +553,7 @@ pub fn review(source: &str) -> Vec<Finding> {
     let mut spelled = (0_usize, 0);
     for line in lines(source) {
         let at = line.number;
+        let said: HashSet<&str> = line.words().collect();
         for word in ["sub", "function"] {
             for token in line.after_all(word) {
                 let Token::Word(name) = token else {
@@ -371,7 +572,7 @@ pub fn review(source: &str) -> Vec<Finding> {
                 }
             }
         }
-        if line.says("declare") {
+        if said.contains("declare") {
             let library = line.after_all("lib").find_map(|t| match t {
                 Token::Text(t) => Some(t.as_str()),
                 _ => None,
@@ -504,6 +705,14 @@ pub fn review(source: &str) -> Vec<Finding> {
                     at,
                 );
             }
+            if starts_by_formula(&text) {
+                found.add(
+                    "macro-runs-program",
+                    Medium,
+                    "Has a formula that can start another program",
+                    at,
+                );
+            }
             if text.contains("adodb.stream") {
                 save.get_or_insert(at);
             }
@@ -534,14 +743,22 @@ pub fn review(source: &str) -> Vec<Finding> {
             let word = |t: Option<&Token>, words: &[&str]| matches!(t, Some(Token::Word(w)) if words.contains(&w.as_str()));
             let part_of_another = last == Some(&Token::Mark('.')) && !word(before(2), &["vba", "interaction"]);
             let named = word(last, &["dim", "static", "private", "public"]);
+            // In a With, `Shell .Path` starts what .Path says.
+            let member = matches!(next, Some(Token::Mark('.'))) && !line.begins_value(i + 1);
             matches!(t, Token::Word(w) if w == "shell")
-                && !matches!(next, Some(Token::Mark('=' | '.')))
+                && !matches!(next, Some(Token::Mark('=')))
+                && !member
                 && !part_of_another
                 && !named
         });
         if shell {
             run.get_or_insert(at);
             found.add("macro-runs-program", Medium, "Starts another program", at);
+        }
+        for (i, _) in line.tokens.iter().enumerate() {
+            if let Some((rule, detail)) = line.made(i).and_then(|name| made(&name)) {
+                found.add(rule, Medium, detail, at);
+            }
         }
         for (words, rule, detail) in [
             (
@@ -593,22 +810,51 @@ pub fn review(source: &str) -> Vec<Finding> {
                 "Presses keys as if someone were typing",
             ),
             (&["followhyperlink"][..], "network-command", "Opens a link"),
+            (
+                &["navigate", "navigate2", "webservice"][..],
+                "network-command",
+                "Opens a web address",
+            ),
+            (
+                &["ddeinitiate", "ddeexecute", "activatemicrosoftapp"][..],
+                "macro-runs-program",
+                "Can start other programs",
+            ),
+            (
+                &["privateprofilestring", "profilestring"][..],
+                "macro-registry",
+                "Reads or changes settings in Windows or in a file",
+            ),
+            (
+                &[
+                    "ontime",
+                    "oncalculate",
+                    "ondata",
+                    "onentry",
+                    "onsheetactivate",
+                    "onsheetdeactivate",
+                    "ondoubleclick",
+                    "setlinkondata",
+                ][..],
+                "macro-autorun",
+                "Sets a macro to run by itself, later or when something happens",
+            ),
         ] {
-            if let Some(word) = words.iter().find(|w| line.says(w)) {
+            if let Some(word) = words.iter().find(|w| said.contains(*w)) {
                 if ["savetofile", "createtextfile"].contains(word) {
                     save.get_or_insert(at);
                 }
                 found.add(rule, Medium, detail, at);
             }
         }
-        if line.says("open")
-            && line.says("for")
-            && (line.says("output") || line.says("append") || line.says("binary"))
+        if said.contains("open")
+            && said.contains("for")
+            && (said.contains("output") || said.contains("append") || said.contains("binary"))
         {
             save.get_or_insert(at);
             found.add("macro-files", Medium, "Creates or changes a file", at);
         }
-        if line.says("createobject") || line.says("getobject") {
+        if said.contains("createobject") || said.contains("getobject") {
             for text in line.texts() {
                 let trimmed = text.trim_start();
                 if trimmed.starts_with("new:") || trimmed.starts_with("script:") {
@@ -644,7 +890,7 @@ pub fn review(source: &str) -> Vec<Finding> {
             }
             spelled.0 += letters;
         }
-        if line.says("adodb") && line.says("connection") {
+        if said.contains("adodb") && said.contains("connection") {
             found.add("macro-database", Low, "Connects to a database", at);
         }
     }

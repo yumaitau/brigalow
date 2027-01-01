@@ -4,7 +4,9 @@
 //! It's stricter than the findings. They point at a word wherever it is, because a reviewer can look. This only says that
 //! code does something if it's written as a call. Whatever a finding points at, and this can't confirm, is listed as not
 //! known, and never as not found.
-use super::{lines, review, tokens, Line, Token, AUTORUN, DRAWN, INJECTION};
+use super::{
+    lines, review, starts_by_formula, tokens, Gap, Line, Token, AUTORUN, DRAWN, INJECTION,
+};
 use crate::text::disguises;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -16,6 +18,11 @@ pub const ABOUT: &str = "Fixed rules read the code to make this list. They never
 /// Said when nothing was recognised, so that an empty list isn't taken for good news.
 pub const NOTHING: &str =
     "The rules didn\u{2019}t recognise anything. That doesn\u{2019}t mean the code does nothing.";
+/// Goes after the list of what no rule recognised. People shouldn't take it for an all-clear.
+pub const LOOK: &str = "The rules only know the usual ways to do these, so look for them yourself as you read the code.";
+/// Why there's no such list for a file. It would only be true of the code that can be read.
+const HIDDEN: &str = "There\u{2019}s no list for this file, because the code hides some of what it does. It could do anything that isn\u{2019}t listed above.";
+const STRANGE: &str = "There\u{2019}s no list for this file, because the code uses something that the rules don\u{2019}t know. It could do anything that isn\u{2019}t listed above.";
 /// What no rule here can know.
 pub const UNSEEN: [&str; 5] = [
     "Code that\u{2019}s put together while it runs",
@@ -44,8 +51,10 @@ pub struct Summary {
     pub hides: Vec<Said>,
     pub can: Vec<Said>,
     pub unsure: Vec<Said>,
-    /// What the rules look for and didn't see any sign of.
+    /// What the rules look for and didn't recognise. The code could still do it. Empty if that can't be said.
     pub absent: Vec<&'static str>,
+    /// Why there's no such list, if there isn't.
+    pub left_out: Option<&'static str>,
 }
 
 /// What the rules look for, in the order that people read it.
@@ -78,7 +87,7 @@ impl Ability {
             Open => "opening or reading other files",
             Change => "creating, saving or copying files",
             Delete => "deleting files",
-            Settings => "changing Windows or Office settings",
+            Settings => "changing settings in Windows, or turning Office\u{2019}s warnings off",
             Office => "using another Office program",
             Data => "getting data from a database or from outside the file",
             Code => "changing macro code",
@@ -292,7 +301,7 @@ const SIGNS: &[Sign] = &[
         &[Email],
         How::Method,
         "Send email",
-        &["sendmail", "sendforreview"],
+        &["sendmail", "sendforreview", "replywithchanges"],
     ),
     sign(
         Goes::Can,
@@ -348,8 +357,8 @@ const SIGNS: &[Sign] = &[
         Goes::Can,
         &[Open],
         How::Function,
-        "Look for files in folders",
-        &["dir"],
+        "Look for files, or at their details",
+        &["dir", "getattr", "filelen", "filedatetime"],
     ),
     sign(
         Goes::Can,
@@ -525,7 +534,7 @@ const SIGNS: &[Sign] = &[
     ),
     sign(
         Goes::Can,
-        &[Data],
+        &[Data, Open],
         How::Method,
         "Connect to a database",
         &["opendatabase"],
@@ -551,14 +560,14 @@ const SIGNS: &[Sign] = &[
         &[Code],
         How::Word,
         "Read or change macro code",
-        &["vbproject", "vbcomponents", "codemodule"],
+        &["vbproject", "vbprojects", "activevbproject", "vbcomponents", "vbcomponent", "codemodule", "vbe"],
     ),
     sign(
         Goes::Can,
         &[Code],
         How::Method,
         "Read or change macro code",
-        &["addfromstring", "addfromfile", "organizercopy"],
+        &["addfromstring", "organizercopy", "createeventproc"],
     ),
     sign(
         Goes::Can,
@@ -581,20 +590,56 @@ const SIGNS: &[Sign] = &[
         "Run by itself when something happens in Office",
         &["withevents"],
     ),
+    sign(Goes::Can, &[Programs, Office], How::Method, "Start another Microsoft program", &["activatemicrosoftapp"]),
+    sign(Goes::Can, &[Programs], How::Method, "Start or control another program", &["ddeinitiate", "ddeexecute", "ddepoke", "dderequest", "sendwindowmessage", "appactivate"]),
+    sign(Goes::Can, &[Programs], How::Word, STARTS, &["ppactionrunprogram", "wdfielddde", "wdfieldddeauto"]),
+    sign(Goes::Can, &[Programs, Open], How::Method, "Open something that\u{2019}s kept inside the file, with the program it belongs to", &["doverb", "verb"]),
+    sign(Goes::Can, &[Programs, Data], How::Method, "Get live data from another program", &["rtd"]),
+    sign(Goes::Unsure, &[Programs], How::Assigned, "Sets something to run, and the rules can\u{2019}t tell what", &["run"]),
+    sign(Goes::Can, &[Itself], How::Method, "Run by itself when somebody presses a key, or when linked data changes", &["onkey", "keybindings.add", "setlinkondata"]),
+    sign(Goes::Can, &[Itself], How::Assigned, "Run by itself when something happens in Office", &["oncalculate", "ondata", "onentry", "onsheetactivate", "onsheetdeactivate", "ondoubleclick", "onwindow", "entrymacro", "exitmacro"]),
+    sign(Goes::Can, &[Internet, Open], How::Method, "Open a link, which can be a web page or a file", &["follow"]),
+    sign(Goes::Can, &[Internet], How::Method, WEB, &["navigate", "navigate2", "addwebvideo", "addmediaobjectfromembedtag", "broadcast.start"]),
+    sign(Goes::Can, &[Internet, Change], How::Method, "Publish something, or put it in a shared library", &["publish", "publishpost", "republishpost", "publishslides", "publishpicture", "publishtodocs", "checkin", "checkinwithversion", "checkout"]),
+    sign(Goes::Can, &[Email], How::Method, "Send email or a fax", &["sendmailer", "forwardmailer", "sendfax", "sendfaxoverinternet", "route", "maillogon"]),
+    sign(Goes::Can, &[Email], How::Word, "Send email", &["wdsendtoemail", "xldialogmaillogon"]),
+    sign(Goes::Can, &[Email, Change], How::Method, "Merge letters, which can print them, save them or send them by email", &["mailmerge.execute"]),
+    sign(Goes::Can, &[Open], How::Function, READS, &["loadpicture"]),
+    sign(Goes::Can, &[Open], How::Method, READS, &["addfromfile", "openlinks", "open2007", "openasdocument", "protectedviewwindows.open", "mergeworkbook", "mergewithbaseline", "compare", "comparedocuments", "openthemefile", "applytheme", "applydocumenttheme", "applytemplate", "applytemplate2", "copystylesfromtemplate", "loadbuildingblocks", "loadfile", "linkformat.update", "updatefromfile"]),
+    sign(Goes::Can, &[Open, Internet], How::Method, "Bring in data, pictures or code from a file or a web address", &["import", "importfromfile", "addpicture2", "addmediaobject", "addpicturebullet", "userpicture", "usertextured", "setdisplaypicturefromfile", "setbackgroundpicture", "loadsettings", "xmlmaps.add"]),
+    sign(Goes::Can, &[Open, Internet], How::Word, "Bring in pictures or text from another file", &["wdfieldincludepicture", "wdfieldincludetext", "wdfieldimport"]),
+    sign(Goes::Can, &[Open], How::Method, "Ask somebody to choose a file", &["getopenfilename", "getsaveasfilename", "filedialog"]),
+    sign(Goes::Can, &[Open], How::Assigned, "Use another file as the template, or as the source of a link", &["attachedtemplate", "sourcefullname"]),
+    sign(Goes::Unsure, &[Open], How::Method, "Combines data, which can come from other files", &["consolidate"]),
+    sign(Goes::Unsure, &[Open, Change], How::Word, "Uses one of Office\u{2019}s own boxes, which can open or save files", &["dialogs"]),
+    sign(Goes::Can, &[Change], How::Method, SAVES, &["saveasxmldata", "saveasodc", "savecopyas2", "exportfragment", "exporttovisio", "savecharttemplate", "createnewdocument", "createdatasource", "createheadersource"]),
+    sign(Goes::Can, &[Settings], How::Assigned, "Change settings in Windows, or in a settings file", &["privateprofilestring", "profilestring"]),
+    sign(Goes::Can, &[Settings], How::Assigned, "Stop people from interrupting it", &["enablecancelkey"]),
+    sign(Goes::Can, &[Data, Internet, Open], How::Method, OUTSIDE, &["opendatasource", "openheadersource", "insertdatabase", "querytable.refresh", "querytables.refresh", "oledbconnection.refresh", "odbcconnection.refresh", "workbookconnection.refresh", "connections.refresh", "connections.addfromfile", "addconnection", "createmodelworkbookconnection", "changeconnection", "makeconnection", "reconnect", "converttolinkeddatatype", "opencurrentdatabase", "openrecordset", "sqlopen", "sqlrequest", "sqlexecquery", "sqlretrieve"]),
+    sign(Goes::Can, &[Data, Internet, Open], How::Word, OUTSIDE, &["xlsrcexternal", "xlsrcquery", "xlexternal", "wdfielddatabase"]),
+    sign(Goes::Unsure, &[Data, Internet, Open], How::Method, "Refreshes something, which can get data from outside this file", &["refresh", "refreshtable", "refreshdata"]),
+    sign(Goes::Unsure, &[Data], How::Method, "Carries out a search, a query or a command, and the rules can\u{2019}t tell which", &["execute"]),
+    sign(Goes::Can, &[Internet], How::Method, WEB, &["system.connect"]),
+    sign(Goes::Can, &[Open], How::Method, READS, &["opennorepairdialog", "applypolicy"]),
+    sign(Goes::Can, &[Open, Internet], How::Method, "Bring in data, pictures or code from a file or a web address", &["load", "add3dmodel", "add3dmodel2"]),
+    sign(Goes::Can, &[Change], How::Method, SAVES, &["savepicture", "createcubefile"]),
+    sign(Goes::Can, &[Open], How::Assigned, "Use another file as the template, or as the source of a link", &["xmlsavethroughxslt"]),
+    sign(Goes::Unsure, &[Open, Change], How::Assigned, "Names a file to use, and the rules can\u{2019}t tell how", &["filename"]),
+    sign(Goes::Can, &[Data, Internet, Open], How::Assigned, OUTSIDE, &["connection", "commandtext", "sourceconnectionfile", "sourcedatafile", "editwebpage"]),
     // The rest make the whole list less certain.
     sign(
         Goes::Hides,
         &[],
         How::Word,
         "Can change macro code, so other code may run than what\u{2019}s here",
-        &["vbproject", "vbcomponents", "codemodule"],
+        &["vbproject", "vbprojects", "activevbproject", "vbcomponents", "vbcomponent", "codemodule", "vbe"],
     ),
     sign(
         Goes::Hides,
         &[],
         How::Method,
         "Can change macro code, so other code may run than what\u{2019}s here",
-        &["addfromstring", "addfromfile", "organizercopy"],
+        &["addfromstring", "organizercopy", "createeventproc"],
     ),
     sign(
         Goes::Hides,
@@ -645,6 +690,12 @@ const SIGNS: &[Sign] = &[
         "Runs code that\u{2019}s kept as text",
         &["msscriptcontrol.scriptcontrol", "scriptcontrol"],
     ),
+    sign(Goes::Hides, &[], How::Word, "Uses an old kind of Excel macro", &["excel4macrosheets", "excel4intlmacrosheets", "xlexcel4macrosheet", "xlexcel4intlmacrosheet"]),
+    sign(Goes::Hides, &[], How::Method, "Runs the macros of another file", &["runautomacros", "runautomacro"]),
+    sign(Goes::Hides, &[], How::Method, "Picks one of Office\u{2019}s own commands by its name", &["executemso"]),
+    sign(Goes::Hides, &[], How::Assigned, "Loads an add-in, which has code of its own", &["installed"]),
+    sign(Goes::Hides, &[], How::Assigned, "Uses a template, which can have macros of its own", &["attachedtemplate"]),
+    sign(Goes::Hides, &[], How::Assigned, "Changes which files open when Excel starts, and those can have code", &["altstartuppath"]),
 ];
 /// Objects that only hold things in memory. Nothing is said about these, just as the findings say nothing.
 const HOLDERS: [&str; 12] = [
@@ -736,6 +787,36 @@ const LIKE_EVENTS: [&str; 6] = [
     "onslideshow",
 ];
 
+/// Events that a box or a button on a sheet fires while somebody uses it, or when its value changes.
+const CONTROLS: [&str; 6] = [
+    "_change",
+    "_lostfocus",
+    "_mouseenter",
+    "_mouseleave",
+    "_mousemove",
+    "_painting",
+];
+/// Word's own commands. It runs a macro with one of these names instead.
+const COMMANDS: [&str; 17] = [
+    "editcopy",
+    "editcut",
+    "editpaste",
+    "fileclose",
+    "filecloseall",
+    "fileexit",
+    "filenew",
+    "filenewdefault",
+    "fileopen",
+    "fileprint",
+    "fileprintdefault",
+    "filesave",
+    "filesaveall",
+    "filesaveas",
+    "filetemplates",
+    "toolsmacro",
+    "viewvbcode",
+];
+
 type Found = (&'static Sign, Option<&'static str>);
 /// Signs by the last part of their name, so that reading a word never means going through them all.
 static CALLS: LazyLock<HashMap<&'static str, Vec<Found>>> = LazyLock::new(|| {
@@ -752,10 +833,47 @@ static CALLS: LazyLock<HashMap<&'static str, Vec<Found>>> = LazyLock::new(|| {
     }
     out
 });
-fn named(how: How, name: &str) -> impl Iterator<Item = &'static Sign> + use<'_> {
-    SIGNS
+/// The same for programs and libraries, and for functions in Windows, by their whole name.
+type Names = HashMap<&'static str, Vec<&'static Sign>>;
+fn by_name(how: How) -> Names {
+    let mut out: Names = HashMap::new();
+    for sign in SIGNS.iter().filter(|s| s.how == how) {
+        for name in sign.names {
+            out.entry(name).or_default().push(sign);
+        }
+    }
+    out
+}
+static OBJECTS: LazyLock<Names> = LazyLock::new(|| by_name(How::Object));
+static WINDOWS: LazyLock<Names> = LazyLock::new(|| by_name(How::Windows));
+/// Formulas and fields that can do something, for text that the code may put in the file. `text` is lowercase.
+fn in_text(text: &str) -> Option<(&'static [Ability], &'static str)> {
+    let has = |names: &[&str]| names.iter().any(|n| text.contains(n));
+    let formula = text.trim_start().starts_with(['=', '+', '-', '@']);
+    Some(if starts_by_formula(text) || has(&["ddeauto "]) {
+        (&[Programs], "Has a formula that can start another program")
+    } else if formula && has(&["rtd(", "call(", "register.id(", "exec("]) {
+        (&[Programs], "Has a formula that can use another program")
+    } else if formula && has(&["webservice(", "image("]) {
+        (
+            &[Internet],
+            "Has a formula that gets something from a web address",
+        )
+    } else if formula && has(&[".xls"]) {
+        (&[Open], "Has a formula that reads another workbook")
+    } else if ["url;", "text;", "odbc;", "oledb;", "finder;"]
         .iter()
-        .filter(move |s| s.how == how && s.names.contains(&name))
+        .any(|w| text.trim_start().starts_with(w))
+    {
+        (
+            &[Data, Internet, Open],
+            "Has text that says where to get data from",
+        )
+    } else if has(&["includepicture ", "includetext "]) {
+        (&[Open, Internet], "Has a field that brings in another file")
+    } else {
+        return None;
+    })
 }
 
 /// Words before a name that only give it, or end something. What follows isn't used there.
@@ -796,30 +914,31 @@ const VALUE_AFTER: [&str; 14] = [
 struct Given {
     name: Option<String>,
     text: String,
+    /// The first word in it.
+    word: Option<String>,
     whole: bool,
     empty: bool,
+}
+impl Given {
+    /// A value of Office's own, such as xlWBATWorksheet.
+    fn constant(&self) -> bool {
+        let word = self.word.as_deref().filter(|_| self.text.is_empty());
+        word.is_some_and(|w| w.starts_with("xl") || w.starts_with("wd") || w.starts_with("mso"))
+    }
 }
 /// One line of code, without anything in it that's a comment.
 struct Code {
     line: Line,
 }
 impl Code {
-    /// The name as its author wrote it. Looks only near the start of a line that's far longer than VBA allows, because one
-    /// with thousands of names in it would take minutes otherwise.
     fn written(&self, name: &str) -> String {
-        let start: String = self.line.text.chars().take(LONGEST * 4).collect();
-        let at = start.to_ascii_lowercase().find(name);
-        let found = at.and_then(|at| start.get(at..at + name.len()));
-        found.unwrap_or(name).to_owned()
+        short(&self.line.written(name))
     }
     fn at(&self, i: usize) -> Option<&Token> {
         self.line.tokens.get(i)
     }
     fn word(&self, i: usize) -> Option<&str> {
-        match self.at(i) {
-            Some(Token::Word(w)) => Some(w),
-            _ => None,
-        }
+        self.line.word(i)
     }
     fn mark(&self, i: usize, c: char) -> bool {
         self.at(i) == Some(&Token::Mark(c))
@@ -841,9 +960,39 @@ impl Code {
         let all = self.line.tokens.len().min(from + LONGEST);
         (from..all).find(|i| self.ends(*i)).unwrap_or(all)
     }
-    /// The word before the dot before this one.
+    /// The word before the dot before this one. It's "workbooks" for `Workbooks(1).Close` too.
     fn owner(&self, i: usize) -> Option<&str> {
-        (i >= 2 && self.mark(i - 1, '.')).then(|| self.word(i - 2))?
+        let dot = i.checked_sub(1).filter(|d| self.mark(*d, '.'))?;
+        if self.line.gaps[dot] == Gap::Blank {
+            return None;
+        }
+        let before = dot.checked_sub(1)?;
+        match self.mark(before, ')') {
+            true => self.word(self.opens(before)?.checked_sub(1)?),
+            false => self.word(before),
+        }
+    }
+    /// The bracket that goes with the ")" at `end`.
+    fn opens(&self, end: usize) -> Option<usize> {
+        let mut depth = 0_usize;
+        (end.saturating_sub(LONGEST)..=end).rev().find(|n| {
+            depth += usize::from(self.mark(*n, ')'));
+            depth -= usize::from(self.mark(*n, '('));
+            depth == 0
+        })
+    }
+    /// The "=" after `x.y` or `x.y(1, 2)` at `i`, if that's what comes next.
+    fn equals(&self, i: usize) -> bool {
+        if !self.mark(i + 1, '(') {
+            return self.mark(i + 1, '=');
+        }
+        let (mut depth, all) = (0_usize, self.line.tokens.len());
+        let end = (i + 1..all.min(i + LONGEST)).find(|n| {
+            depth += usize::from(self.mark(*n, '('));
+            depth -= usize::from(self.mark(*n, ')'));
+            depth == 0
+        });
+        end.is_some_and(|n| self.mark(n + 1, '='))
     }
     fn dotted(&self, i: usize) -> bool {
         i >= 1 && self.mark(i - 1, '.')
@@ -861,6 +1010,7 @@ impl Code {
     fn given(&self, i: usize) -> bool {
         match self.at(i + 1) {
             None => false,
+            Some(Token::Mark('.' | '!')) => self.line.begins_value(i + 1),
             Some(Token::Mark(c)) => !"=.,):;<>*/\\^!&+-".contains(*c),
             Some(Token::Word(w)) => !VALUE_AFTER.contains(&w.as_str()),
             Some(Token::Text(_)) => true,
@@ -879,7 +1029,7 @@ impl Code {
                 let dotted = self.dotted(i) && !self.mark(i + 1, '=');
                 dotted || statement || bare || (alone && self.mark(i + 1, '('))
             }
-            How::Assigned => self.mark(i + 1, '=') && self.assigns(i),
+            How::Assigned => self.equals(i) && self.assigns(i),
             How::Word => true,
             How::Object | How::Windows => false,
         }
@@ -889,8 +1039,15 @@ impl Code {
         let mut at = i;
         while !self.starts(at) {
             at -= 1;
-            let word = matches!(self.at(at), Some(Token::Word(w)) if !["if", "elseif", "while", "until", "case", "print"].contains(&w.as_str()));
-            if !(word || self.mark(at, '.')) || i - at > 20 {
+            if self.mark(at, ')') {
+                let Some(open) = self.opens(at) else {
+                    return false;
+                };
+                at = open;
+                continue;
+            }
+            let word = matches!(self.word(at), Some(w) if !["if", "elseif", "while", "until", "case", "print"].contains(&w));
+            if !(word || self.mark(at, '.')) || i - at > LONGEST {
                 return false;
             }
         }
@@ -921,11 +1078,20 @@ impl Code {
                 }
                 Token::Text(text) => {
                     given.empty = false;
+                    if given.text.len() + text.len() > 4096 {
+                        // No name is this long.
+                        given.whole = false;
+                    }
                     if given.whole {
                         given.text.push_str(text);
                     }
                 }
-                _ => (given.whole, given.empty) = (false, false),
+                other => {
+                    (given.whole, given.empty) = (false, false);
+                    if let (Token::Word(w), None) = (other, &given.word) {
+                        given.word = Some(w.clone());
+                    }
+                }
             }
             at += 1;
         }
@@ -946,7 +1112,7 @@ fn code(source: &str) -> (Vec<Code>, String) {
         if inside {
             inside = more;
         } else {
-            inside = more && tokens(&trimmed[..trimmed.len() - 1]).1.is_some();
+            inside = more && tokens(&trimmed[..trimmed.len() - 1]).comment.is_some();
             clean.push_str(text);
         }
         clean.push('\n');
@@ -955,10 +1121,12 @@ fn code(source: &str) -> (Vec<Code>, String) {
         let mut code = Code { line };
         let rem =
             (0..code.line.tokens.len()).find(|i| code.word(*i) == Some("rem") && code.starts(*i));
-        code.line.tokens.truncate(rem.unwrap_or(usize::MAX));
+        let (tokens, gaps) = (&mut code.line.tokens, &mut code.line.gaps);
         // [Kill] is the same name as Kill.
+        let kept = std::mem::take(tokens).into_iter().zip(std::mem::take(gaps));
+        let kept = kept.take(rem.unwrap_or(usize::MAX));
         let bracket = |t: &Token| matches!(t, Token::Mark('[' | ']'));
-        code.line.tokens.retain(|t| !bracket(t));
+        (*tokens, *gaps) = kept.filter(|(t, _)| !bracket(t)).unzip();
         code
     });
     (all.collect(), clean)
@@ -1075,6 +1243,8 @@ struct Reader {
     certain: BTreeSet<Ability>,
     /// Anything with a sign of it, certain or not.
     seen: BTreeSet<Ability>,
+    /// It uses something that no rule knows, which could do anything.
+    strange: bool,
 }
 impl Reader {
     fn add(&mut self, goes: Goes, about: &'static [Ability], says: impl Into<String>, line: u32) {
@@ -1107,6 +1277,13 @@ impl Reader {
         }) {
             self.hides("Has characters in the code that can\u{2019}t be seen", at);
         }
+        for token in &c.line.tokens {
+            if let Token::Text(text) = token {
+                if let Some((about, says)) = in_text(&text.to_lowercase()) {
+                    self.unknown(about, says.into(), at);
+                }
+            }
+        }
         let mut i = 0;
         while i < c.line.tokens.len() {
             if c.word(i) == Some("declare") {
@@ -1132,8 +1309,8 @@ impl Reader {
         if let Some(real) = real {
             // Most have two versions, such as ShellExecuteA and ShellExecuteW.
             let short = real.strip_suffix(['a', 'w']).unwrap_or(&real);
-            let both = named(How::Windows, &real).chain(named(How::Windows, short));
-            if let Some(sign) = both.into_iter().next() {
+            let signs = WINDOWS.get(real.as_str()).or_else(|| WINDOWS.get(short));
+            if let Some(sign) = signs.and_then(|s| s.first()) {
                 self.add(sign.goes, sign.about, sign.says, at);
             }
         }
@@ -1191,6 +1368,48 @@ impl Reader {
                     self.add(Goes::Can, &[Change], SAVES, at);
                 }
             }
+            "close" if c.dotted(i) && c.given(i) => {
+                // x.Close True saves it. So does one that only the running code knows.
+                let n = i + 1 + usize::from(c.mark(i + 1, '('));
+                let doesnt = ["false", "0", "wddonotsavechanges", "savechanges"];
+                if !c.mark(n, ')') && !c.word(n).is_some_and(|w| doesnt.contains(&w)) {
+                    if self.own.macros.contains(word) {
+                        self.theirs(c, word, &[Change]);
+                    } else {
+                        self.add(Goes::Can, &[Change], SAVES, at);
+                    }
+                }
+            }
+            "add" => {
+                let (name, place) = match c.owner(i) {
+                    Some("workbooks" | "documents") => ("template", 0),
+                    Some("sheets" | "worksheets") => ("type", 3),
+                    _ => ("filename", usize::MAX),
+                };
+                let all = c.arguments(i);
+                let given = all.iter().find(|g| g.name.as_deref() == Some(name));
+                let given = given.or(all.get(place).filter(|g| g.name.is_none()));
+                if given.is_some_and(|g| !g.empty && !g.constant()) {
+                    self.add(
+                        Goes::Can,
+                        &[Open],
+                        "Make something new from another file",
+                        at,
+                    );
+                }
+            }
+            // Cells are merged too, with nothing or only True.
+            "merge" if c.dotted(i) && c.given(i) => {
+                let n = i + 1 + usize::from(c.mark(i + 1, '('));
+                let cells = ["true", "false", "across", "mergeto"];
+                if !c.mark(n, ')') && !c.word(n).is_some_and(|w| cells.contains(&w)) {
+                    let says = "Merges something, which can be another file";
+                    self.add(Goes::Unsure, &[Open], says, at);
+                }
+            }
+            "execute" if c.owner(i) == Some("find") => return,
+            // "Load Form1" only gets one of the file's own forms ready.
+            "load" if !c.dotted(i) => return,
             "evaluate" if c.used(i, How::Function) || (c.dotted(i) && c.mark(i + 1, '(')) => {
                 if c.arguments(i).first().is_some_and(|g| !g.whole) {
                     self.hides("Works out a formula that it puts together as it runs", at);
@@ -1249,7 +1468,7 @@ impl Reader {
     fn event(&mut self, c: &Code, name: &str) {
         let written = c.written(name);
         let like = LIKE_EVENTS.iter().any(|p| name.starts_with(p))
-            || DRAWN.iter().any(|d| name.ends_with(d));
+            || DRAWN.iter().chain(&CONTROLS).any(|d| name.ends_with(d));
         let (goes, says) = if ON_OPENING.contains(&name) {
             (
                 Goes::Can,
@@ -1261,6 +1480,9 @@ impl Reader {
             let says = format!(
                 "Has a macro with a name like those that Office runs by itself ({written})"
             );
+            return self.unknown(&[Itself], says, c.line.number);
+        } else if COMMANDS.contains(&name) {
+            let says = format!("Has a macro that Word runs instead of its own command ({written})");
             return self.unknown(&[Itself], says, c.line.number);
         } else {
             return;
@@ -1311,6 +1533,7 @@ impl Reader {
         {
             self.hides("Uses another program, named by its ID or by an address", at);
         } else if text.contains("://") {
+            self.strange = true;
             self.unknown(
                 &[Internet],
                 format!("Uses something at an address ({})", short(&path.text)),
@@ -1324,17 +1547,9 @@ impl Reader {
     }
     /// New Outlook.Application, and "As New" in a Dim.
     fn make(&mut self, c: &Code, i: usize) {
-        let Some(first) = c.word(i + 1) else {
+        let Some(name) = c.line.made(i) else {
             return;
         };
-        let (mut name, mut n) = (first.to_owned(), i + 1);
-        while c.mark(n + 1, '.') && n < i + 7 {
-            let Some(next) = c.word(n + 2) else {
-                break;
-            };
-            name = format!("{name}.{next}");
-            n += 2;
-        }
         let last = name.rsplit('.').next().unwrap_or(&name);
         if !self.modules.contains(last) {
             self.object(&name, &c.written(&name), c.line.number);
@@ -1348,7 +1563,7 @@ impl Reader {
         while let Some((front, _)) = name.rsplit_once('.').filter(|(_, v)| digits(v)) {
             name = front;
         }
-        let known = |n: &str| HOLDERS.contains(&n) || named(How::Object, n).next().is_some();
+        let known = |n: &str| HOLDERS.contains(&n) || OBJECTS.contains_key(n);
         if !known(name) {
             name = name.trim_end_matches(|c: char| c.is_ascii_digit());
         }
@@ -1356,13 +1571,14 @@ impl Reader {
             return;
         }
         if !known(name) {
+            self.strange = true;
             let says = format!(
                 "Uses something that the rules don\u{2019}t know ({})",
                 short(written)
             );
             return self.unknown(&[], says, at);
         }
-        for sign in named(How::Object, name) {
+        for sign in OBJECTS.get(name).into_iter().flatten() {
             if sign.says == OFFICE {
                 let program = written.trim().split('.').next().unwrap_or_default();
                 let says = format!("{OFFICE} ({})", short(program));
@@ -1375,14 +1591,16 @@ impl Reader {
     /// Whatever the findings point at is at least not known. `clean` has no comments that go on in the next line, so what
     /// hides the code really is code. False if the findings had too much to list.
     fn findings(&mut self, source: &str, clean: &str) -> bool {
-        for f in review(clean) {
+        let found = review(source);
+        let same = source.lines().eq(clean.lines());
+        for f in &if same { found.clone() } else { review(clean) } {
             let odd = self.hides.all.is_empty() && f.rule == "macro-dynamic-code";
             if f.rule == "macro-hidden-text" || odd {
                 self.hides(&f.detail, f.line.unwrap_or(0));
             }
         }
         let mut all = true;
-        for f in review(source) {
+        for f in found {
             let at = f.line.unwrap_or(0);
             match f.rule.as_str() {
                 "more-findings" => all = false,
@@ -1437,14 +1655,22 @@ pub fn of<'a>(source: &str, modules: impl Iterator<Item = &'a str>) -> Summary {
         );
     }
     let (certain, seen) = (reader.certain, reader.seen);
-    let absent = ALL.iter().filter(|a| all && !seen.contains(a));
     let mut hides = reader.hides.done(&certain);
+    let left_out = match (hides.is_empty(), reader.strange) {
+        (false, _) => Some(HIDDEN),
+        (true, true) => Some(STRANGE),
+        (true, false) => None,
+    };
+    let absent = ALL
+        .iter()
+        .filter(|a| left_out.is_none() && !seen.contains(a));
     hides.iter_mut().for_each(|s| s.lines.retain(|l| *l > 0));
     Summary {
         hides,
         can: reader.can.done(&certain),
         unsure: reader.unsure.done(&certain),
         absent: absent.map(|a| a.phrase()).collect(),
+        left_out,
     }
 }
 #[cfg(test)]

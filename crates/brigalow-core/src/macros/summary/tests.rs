@@ -1,4 +1,5 @@
 //! AT-MAC-06: what the summary says about code with known answers, and what it never says.
+use super::super::{scan, Brackets};
 use super::*;
 use crate::intake::Severity;
 
@@ -73,7 +74,7 @@ const DOES: &[(&str, &[Ability])] = &[
     ("ActiveWorkbook.SaveAs path", &[Change]),
     ("With ActiveWorkbook: .Save: End With", &[Change]),
     ("SaveCopyAs path", &[Change]),
-    ("Set d = OpenDatabase(path)", &[Data]),
+    ("Set d = OpenDatabase(path)", &[Open, Data]),
     ("book.Close SaveChanges:=True", &[Change]),
     ("Name old As fresh", &[Change]),
     (
@@ -88,7 +89,68 @@ const DOES: &[(&str, &[Ability])] = &[
     ("Set w = CreateObject(\"Word.Application\")", &[Office]),
     ("Set c = CreateObject(\"ADODB.Connection\")", &[Data]),
     ("s.QueryTables.Add where, place", &[Data, Internet, Open]),
-    ("ThisWorkbook.VBProject.VBComponents.Import path", &[Code]),
+    (
+        "ThisWorkbook.VBProject.VBComponents.Import path",
+        &[Code, Open, Internet],
+    ),
+    // In a With, a value can start with a dot or a "!".
+    ("With b: Open .Path For Input As #1", &[Open]),
+    ("With b: Name .Path As .Other", &[Change]),
+    ("With b: SetAttr .Path, 0", &[Change]),
+    ("With b: Shell .Path", &[Programs]),
+    ("With b\n    Shell _\n        .Path\nEnd With", &[Programs]),
+    ("With b: Kill .Path", &[Delete]),
+    ("With records: Kill !Path", &[Delete]),
+    ("With b: FileCopy .Path, .Other", &[Change]),
+    // An apostrophe in square brackets is part of a name.
+    ("x = ['Data Sheet'!A1]: Shell path", &[Programs]),
+    (
+        "x = ['Data Sheet'!A1]: Kill path ' and a comment",
+        &[Delete],
+    ),
+    ("Kill ['Data Sheet'!A1]", &[Delete]),
+    ("ActiveWorkbook.Close True", &[Change]),
+    ("ActiveWorkbook.Close(keep)", &[Change]),
+    ("Workbooks(1).Close wdSaveChanges", &[Change]),
+    ("ActiveSheet.Hyperlinks(1).Follow", &[Internet, Open]),
+    ("WebBrowser1.Navigate address", &[Internet]),
+    (
+        "ActiveSheet.QueryTables(1).Refresh",
+        &[Internet, Open, Data],
+    ),
+    ("Range(\"A1\").QueryTable.Refresh", &[Internet, Open, Data]),
+    (
+        "ActiveDocument.MailMerge.OpenDataSource Name:=path",
+        &[Internet, Open, Data],
+    ),
+    ("ActiveDocument.MailMerge.Execute", &[Email, Change]),
+    ("Set b = Workbooks.Add(path)", &[Open]),
+    ("Documents.Add Template:=path", &[Open]),
+    ("Sheets.Add Type:=path", &[Open]),
+    ("Set i.Picture = LoadPicture(path)", &[Open]),
+    ("ActiveWorkbook.XmlMaps(1).Import path", &[Internet, Open]),
+    ("Documents.OpenNoRepairDialog path", &[Open]),
+    ("part.Load path", &[Internet, Open]),
+    ("channel = DDEInitiate(\"cmd\", \"/c calc\")", &[Programs]),
+    (
+        "Application.ActivateMicrosoftApp xlMicrosoftWord",
+        &[Programs, Office],
+    ),
+    (
+        "System.PrivateProfileString(\"\", \"HKEY_CURRENT_USER\\Software\", \"x\") = 1",
+        &[Settings],
+    ),
+    ("Worksheets(1).OnCalculate = \"Go\"", &[Itself]),
+    ("ActiveSheet.OnEntry = \"Go\"", &[Itself]),
+    ("System.Connect path", &[Internet]),
+    ("stdole.SavePicture p, path", &[Change]),
+    ("Selection.InlineShapes.AddPicture path", &[Internet, Open]),
+    ("ActiveWorkbook.CheckIn", &[Internet, Change]),
+    (
+        "d.ActionSettings(1).Action = ppActionRunProgram",
+        &[Programs],
+    ),
+    ("q.Connection = source", &[Internet, Open, Data]),
     ("Application.SendKeys \"{F5}\"", &[Keys]),
     (
         "Private Declare PtrSafe Function Go Lib \"shell32\" Alias \"ShellExecuteA\" () As Long",
@@ -105,7 +167,11 @@ fn it_says_what_code_does_and_nothing_more() {
         let said = say(source);
         let missing: Vec<_> = ALL.iter().filter(|a| !about.contains(a)).collect();
         let absent: Vec<_> = missing.iter().map(|a| a.phrase()).collect();
-        assert_eq!(said.absent, absent, "{source}: {said:?}");
+        if said.left_out.is_some() {
+            assert_eq!(said.absent, [""; 0], "{source}");
+        } else {
+            assert_eq!(said.absent, absent, "{source}: {said:?}");
+        }
         assert_eq!(said.can.is_empty(), about.is_empty(), "{source}: {said:?}");
         assert_eq!(said.unsure, [], "{source}");
         assert!(said.can.iter().all(|s| !s.lines.is_empty()), "{source}");
@@ -143,6 +209,20 @@ fn comments_text_and_names_never_count_as_doing_something() {
         "GoTo kill",
         "kill:",
         "book.Close SaveChanges:=False",
+        "book.Close False",
+        "book.Close",
+        "records.Close",
+        "Set b = Workbooks.Add",
+        "Set b = Workbooks.Add(xlWBATWorksheet)",
+        "Sheets.Add After:=Sheets(1)",
+        "Range(\"A1:B2\").Merge",
+        "Range(\"A1:B2\").Merge True",
+        "Load UserForm1",
+        "shell.Path = 1",
+        "x = System.PrivateProfileString(\"a\", \"b\", \"c\")",
+        "If sheet.OnCalculate = \"Go\" Then x = 1",
+        "x = ['Data Sheet'!A1] ' Shell path",
+        "x = [A1] ' it's [not] code: Kill path",
     ] {
         let said = say(source);
         assert_eq!(said.can, [], "{source}");
@@ -169,6 +249,43 @@ fn what_the_rules_cant_tell_is_said_and_never_called_not_found() {
         ),
         ("x.Run what", "Runs something", Programs),
         ("x.Open what", "Opens something", Open),
+        ("x.Refresh", "Refreshes something", Data),
+        ("x.Merge path", "Merges something", Open),
+        (
+            "cell.Formula = \"=cmd|'/c calc'!A0\"",
+            "formula that can start another program",
+            Programs,
+        ),
+        (
+            "cell.Formula = \"=1+cmd|'/c calc'!A0\"",
+            "formula that can start another program",
+            Programs,
+        ),
+        (
+            "cell.Formula = \"=WEBSERVICE(A1)\"",
+            "gets something from a web address",
+            Internet,
+        ),
+        (
+            "c = \"URL;https://example.org\"",
+            "where to get data from",
+            Data,
+        ),
+        (
+            "Sub WebBrowser1_DocumentComplete()\nEnd Sub",
+            "like those that Office runs by itself (WebBrowser1_DocumentComplete)",
+            Itself,
+        ),
+        (
+            "Sub TextBox1_Change()\nEnd Sub",
+            "like those that Office runs by itself",
+            Itself,
+        ),
+        (
+            "Sub FileSave()\nEnd Sub",
+            "instead of its own command (FileSave)",
+            Itself,
+        ),
         ("x.Send", "Sends something", Email),
         (
             "Sub Kill(x)\nEnd Sub\nSub A()\nKill 1\nEnd Sub",
@@ -297,6 +414,33 @@ fn nothing_a_finding_points_at_is_called_not_found() {
         }
     }
 }
+/// With something in the file that no rule can see into, nobody can say what it doesn't do.
+#[test]
+fn theres_no_list_when_it_couldnt_be_right() {
+    for (source, why) in [
+        ("Set o = CreateObject(\"MMC20.Application\")", STRANGE),
+        ("Set o = New Acme.Thing", STRANGE),
+        ("Set o = GetObject(\"LDAP://rootDSE\")", STRANGE),
+        ("Set o = CreateObject(what)", HIDDEN),
+        (
+            "Declare Sub Sleep Lib \"kernel32\" (ByVal ms As Long)",
+            HIDDEN,
+        ),
+        ("d.AttachedTemplate = path", HIDDEN),
+        ("AddIns(1).Installed = True", HIDDEN),
+        ("Application.AltStartupPath = path", HIDDEN),
+        (
+            "Set o = CreateObject(\"Acme.Thing\")\nApplication.Run what",
+            HIDDEN,
+        ),
+    ] {
+        let said = say(source);
+        assert_eq!(said.absent, [""; 0], "{source}");
+        assert_eq!(said.left_out, Some(why), "{source}: {said:?}");
+    }
+    assert_eq!(say("x = 1").left_out, None);
+    assert_eq!(say("Shell path").left_out, None);
+}
 /// What the page says it looked for comes from the rules themselves.
 #[test]
 fn it_only_says_not_found_for_what_it_looks_for() {
@@ -322,7 +466,7 @@ fn it_never_judges() {
     let mut words: Vec<&str> = SIGNS.iter().map(|s| s.says).collect();
     words.extend(ALL.iter().map(|a| a.phrase()));
     words.extend(UNSEEN);
-    words.extend([ABOUT, NOTHING, WHICH]);
+    words.extend([ABOUT, NOTHING, WHICH, LOOK, HIDDEN, STRANGE]);
     for text in words {
         let text = text.to_lowercase();
         for judging in [
@@ -366,39 +510,173 @@ const CODE: &[(&str, &str)] = &[
 #[test]
 fn the_findings_are_what_they_were() {
     for (source, expected) in CODE {
-        let level = |s| match s {
-            Severity::High => "high",
-            Severity::Medium => "medium",
-            _ => "low",
-        };
-        let found: Vec<_> = review(source)
-            .iter()
-            .map(|f| format!("{} {} {}", level(f.severity), f.rule, f.line.unwrap_or(0)))
-            .collect();
-        assert_eq!(found.join(", "), *expected, "{source}");
+        let before = listed(source);
         say(source);
-        assert_eq!(found.len(), review(source).len());
+        assert_eq!(
+            (before.as_str(), listed(source).as_str()),
+            (*expected, *expected),
+            "{source}"
+        );
+    }
+}
+fn listed(source: &str) -> String {
+    let level = |s| match s {
+        Severity::High => "high",
+        Severity::Medium => "medium",
+        _ => "low",
+    };
+    let one = |f: &crate::intake::Finding| {
+        format!("{} {} {}", level(f.severity), f.rule, f.line.unwrap_or(0))
+    };
+    review(source)
+        .iter()
+        .map(one)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+/// What the findings say since they read more of the code. Each of these had none, or fewer.
+const MORE: &[(&str, &str)] = &[
+    ("With b: Shell .Path", "medium macro-runs-program 1"),
+    (
+        "x = ['Data Sheet'!A1]: Shell \"calc\"",
+        "medium macro-runs-program 1",
+    ),
+    (
+        "x = ['Data Sheet'!A1]: Shell \"powershell -enc SQBF\"",
+        "high encoded-command 1, medium macro-runs-program 1",
+    ),
+    ("x = [a\"b]: Shell \"calc\"", "medium macro-runs-program 1"),
+    ("x = [\"a]: Shell \"calc\"", "medium macro-runs-program 1"),
+    ("Dim o As New Outlook.Application", "medium macro-email 1"),
+    ("Set h = New MSXML2.XMLHTTP60", "medium network-command 1"),
+    ("Set s = New WshShell", "medium macro-runs-program 1"),
+    (
+        "Set f = New Scripting.FileSystemObject",
+        "medium macro-files 1",
+    ),
+    (
+        "c = DDEInitiate(\"cmd\", \"x\")",
+        "medium macro-runs-program 1",
+    ),
+    (
+        "c.Formula = \"=cmd|'/c calc'!A0\"",
+        "medium macro-runs-program 1",
+    ),
+    ("WebBrowser1.Navigate x", "medium network-command 1"),
+    (
+        "System.PrivateProfileString(a, b, c) = 1",
+        "medium macro-registry 1",
+    ),
+    (
+        "Worksheets(1).OnCalculate = \"Go\"",
+        "medium macro-autorun 1",
+    ),
+    (
+        "Sub WebBrowser1_DocumentComplete()",
+        "medium macro-autorun 1",
+    ),
+    // Only explained. A library made with New doesn't count towards what's blocked.
+    (
+        "Set h = New MSXML2.XMLHTTP60\ns.SaveToFile p\nShell p",
+        "medium network-command 1, medium macro-files 2, medium macro-runs-program 3",
+    ),
+    // Still nothing.
+    ("x = ['Data Sheet'!A1] ' Shell \"calc\"", ""),
+    ("Dim shell: shell.Path = 1", ""),
+    ("MsgBox \"a | b!\"", ""),
+    ("Set c = New Collection", ""),
+];
+#[test]
+fn the_findings_see_code_that_was_hidden_from_them() {
+    for (source, expected) in MORE {
+        assert_eq!(listed(source), *expected, "{source}");
+    }
+}
+/// Every way to put these together: what the reader saw before square brackets meant anything is still there, in one piece.
+#[test]
+fn brackets_never_hide_what_was_read_without_them() {
+    let parts = ["[", "]", "'", "\"", "Shell x", ": ", "a", "\"b c\"", " _"];
+    let mut all = vec![String::new()];
+    for _ in 0..5 {
+        let longer = all
+            .iter()
+            .flat_map(|a| parts.iter().map(move |p| a.clone() + p));
+        all = longer.collect();
+        for line in &all {
+            let (plain, read) = (scan(line, Brackets::Nothing).tokens, tokens(line));
+            assert_eq!(read.tokens.len(), read.gaps.len(), "{line}");
+            let kept = plain.is_empty() || read.tokens.windows(plain.len()).any(|w| w == plain);
+            assert!(kept, "{line}: {plain:?} {:?}", read.tokens);
+        }
     }
 }
 #[test]
 fn code_made_to_be_slow_is_read_quickly() {
-    let all = [
-        "CreateObject(".repeat(60_000),
-        "Open a ".repeat(60_000),
-        "x.y.".repeat(100_000) + "DisplayAlerts = 1",
-        "Kill a: ".repeat(60_000),
-        "New a.b.c.d.e.f ".repeat(20_000),
-        "Sub Workbook_x(): ".repeat(20_000),
-        (0..30_000).map(|n| format!("Sub Chart_{n}()\n")).collect(),
-        "a _\n".repeat(100_000),
-    ];
-    for source in all {
+    // Reading one of these took minutes at the biggest size, when a line with many names was read again for each of them.
+    const SIZE: usize = 400_000;
+    let same = |one: &str| one.repeat(SIZE / one.len());
+    let each = |one: fn(usize) -> String| {
+        let mut out = String::new();
+        for n in 0.. {
+            if out.len() >= SIZE {
+                break;
+            }
+            out += &one(n);
+        }
+        out
+    };
+    let mut all: Vec<String> = [
+        "Sub AutoOpen(): ",
+        "Sub Workbook_x(): ",
+        "Sub F_Layout()\n",
+        "CreateObject(",
+        "GetObject a, ",
+        "Evaluate(",
+        "System.PrivateProfileString(",
+        "(",
+        ")",
+        "((\"a\") ) & ",
+        "[",
+        "]",
+        "['",
+        "[\"",
+        "['a'!A1]: ",
+        "\"",
+        "\"a\" & (",
+        "a _\n",
+        "Shell _\n",
+        "' a _\n",
+        "\"a\" & _\n",
+        "x.y.",
+        "x(1).",
+        "Kill .x: ",
+        "Open a For ",
+        "New a.b.c.d ",
+        "Then Rem ",
+        "\n",
+    ]
+    .map(same)
+    .into();
+    all.push(each(|n| format!("Sub F{n}_Layout(): ")));
+    all.push(each(|n| format!("Sub F{n}_Layout()\n")));
+    all.push(each(|n| format!("Sub Chart_{n}(): ")));
+    all.push(each(|n| format!("New a{n}.b: ")));
+    // Bigger, because this one was only slow at a few times the size.
+    let programs = (0..50_000).map(|n| format!("CreateObject(\"a{n}\"): \"b{n}\": "));
+    all.push(programs.collect());
+    all.push(each(|n| format!("Declare Function f{n} Lib \"l{n}\" ()\n")));
+    all.push("GetObject ".repeat(290) + "a, \"" + &same("b") + "\"");
+    all.push(format!("Sub Chart_{}()", same("b")));
+    for source in &all {
         let started = crate::used();
-        let said = say(&source);
+        super::super::spoken(source);
+        let said = say(source);
         let took = crate::used() - started;
-        assert!(took.as_secs() < 5, "{} took {took:?}", &source[..20]);
+        let start: String = source.chars().take(30).collect();
+        assert!(took.as_secs() < 8, "{start} took {took:?}");
         for list in [&said.hides, &said.can, &said.unsure] {
             assert!(list.len() <= MOST + 2);
+            assert!(list.iter().all(|s| s.says.len() < 1000), "{start}");
         }
     }
 }
