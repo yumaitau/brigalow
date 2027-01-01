@@ -118,6 +118,7 @@ pub(crate) struct LogoutTemplate {
 pub(crate) struct Shell {
     /// How many seconds somebody can leave a page before it locks.
     pub lock: Option<i64>,
+    pub marking: Option<crate::marking::Marking>,
     pub at: &'static str,
     pub org: Uuid,
     pub org_name: String,
@@ -231,6 +232,7 @@ impl Shell {
             Self {
                 at,
                 lock: state.portal.lock,
+                marking: state.portal.marking,
                 org,
                 org_name: tenant.organisation_name().await?.unwrap_or_default(),
                 name: tenant

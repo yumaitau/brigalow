@@ -847,9 +847,17 @@ pub async fn export(
         Format::Csv => "Entry,Time (UTC),Who,Login or ID,What,File,Details,Network address\r\n",
         Format::Jsonl => "",
     };
-    let first = futures_util::stream::once(async move {
-        Ok::<_, std::io::Error>(Bytes::from_static(start.as_bytes()))
-    });
+    // Each line of the other kind is an entry exactly as it was written, and a change would break its proof.
+    let marking = state
+        .portal
+        .marking
+        .filter(|_| matches!(query.format, Format::Csv));
+    let start = match query.format {
+        Format::Csv => crate::marking::headings(start, marking).into_owned(),
+        Format::Jsonl => String::new(),
+    };
+    let first =
+        futures_util::stream::once(async move { Ok::<_, std::io::Error>(Bytes::from(start)) });
     let made_by = state.clone();
     let rest = futures_util::stream::try_unfold(0_i64, move |after| {
         let state = state.clone();
@@ -902,6 +910,7 @@ pub async fn export(
                     }
                 }
             }
+            let out = crate::marking::rows(out, marking, false);
             Ok(Some((Bytes::from(out), end)))
         }
     });

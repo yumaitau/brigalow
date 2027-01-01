@@ -241,6 +241,21 @@ def second_person_rule(state):
     return "\n[changes]\nsecond_person = true\n" if state.get("second_person") else ""
 
 
+MARKINGS = {"unofficial": "UNOFFICIAL", "official": "OFFICIAL", "official-sensitive": "OFFICIAL: Sensitive", "protected": "PROTECTED"}
+
+
+def choose_marking(state, asked):
+    """None keeps what the site has. Nobody but the organisation can say what its information is, so it starts with nothing."""
+    if asked is None:
+        return state
+    return {k: v for k, v in state.items() if k != "marking"} | ({"marking": asked} if asked != "off" else {})
+
+
+def marking_rule(state):
+    """Left out when there isn't one. Versions before 1.113 don't start with a setting they don't know."""
+    return f'\n[information]\nmarking = "{state["marking"]}"\n' if state.get("marking") else ""
+
+
 def sign_out(state, login):
     return {"logout_url": login + "/oauth2/v2.0/logout"} if state.get("lock_after") else {}
 
@@ -360,6 +375,7 @@ def main():
     p.add_argument("--without-review", choices=["nothing", "plain", "reports"], help="which scripts can be signed with no person reading them: nothing, plain ones that only read or calculate, or also reports that use commands such as Get-Service. It stays as it was until you choose again. A new site starts with plain")
     p.add_argument("--lock-after", type=lock_after, metavar="1-60|off", help="lock a session that nobody has used for this many minutes. The ISM asks for 15 at most. It also signs people out of Entra ID when they sign out of Brigalow, and writes the network address of each request in the audit log. It stays as it was until you choose again. A new site starts with 15; one from before version 1.109 has none of this until you choose. off turns all of it off again, which you need before you go back to an older version")
     p.add_argument("--second-person", choices=["on", "off"], help="a new signing policy waits until a second administrator confirms it, and whoever loads a key's certificate can't activate that key. It needs two administrators and two key custodians. It stays as it was until you choose again, and a new site starts with it off")
+    p.add_argument("--marking", choices=[*MARKINGS, "off"], help="the protective marking to show on every signed-in page and in every spreadsheet. Your organisation decides which. It doesn't change what Brigalow allows, and doesn't mean it's approved for that level. It stays as it was until you choose again, and a new site starts without one")
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
     p.add_argument("--windows-sandbox", action="store_true", help="also try scripts on Windows, when they use commands the Linux sandbox doesn't have. Build its image first. Scripts that only read Windows details can then be signed with no person reading them, unless --without-review is nothing")
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
@@ -795,6 +811,7 @@ time_zone = {q(a.time_zone)}
         state = choose_without_review(state, a.without_review)
         state = choose_lock(state, a.lock_after)
         state = choose_second_person(state, a.second_person)
+        state = choose_marking(state, a.marking)
         state_file.write_text(json.dumps(state))
         config = f"""mode = "production"
 bind = "0.0.0.0:8080"
@@ -842,7 +859,7 @@ review_policy = {q(review)}
 macros = {str(a.macros).lower()}
 programs = {str(a.programs).lower()}
 without_review = {q(state["without_review"])}
-""" + extra + session_rules(state) + second_person_rule(state)
+""" + extra + session_rules(state) + second_person_rule(state) + marking_rule(state)
         url = f"https://brigalow.{out['domain']}"
         login = f"https://login.microsoftonline.com/{tenant}"
         # Optional: people already signed in to the Azure CLI can use it instead of a browser.
@@ -857,6 +874,7 @@ without_review = {q(state["without_review"])}
         # Only once it's worked, so a run that failed is compared with the last one that didn't.
         state_file.write_text(json.dumps({**state, "features": features}))
         print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
+        print("Protective marking:", MARKINGS.get(state.get("marking"), "none. --marking adds one"))
         print("Policies and keys:", "a second person has to confirm each one" if state.get("second_person") else "one administrator or key custodian can make each one alone. --second-person on changes that")
         print("Sessions lock after:", f"{state['lock_after']} minutes without use" if state.get("lock_after") else "never. They end after an hour. Choose --lock-after 15 to change that")
         print("Signed with no person reading them:", WITHOUT_REVIEW[state["without_review"]])

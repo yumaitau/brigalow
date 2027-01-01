@@ -345,6 +345,13 @@ class DeployHelpersTest(unittest.TestCase):
         self.assertEqual((both["changes"], both["session"]), ({"second_person": True}, {"lock_after_minutes": 15}))
         self.assertEqual(deploy.choose_second_person(on, "off"), {"org": "o"})
 
+    def test_nothing_is_marked_until_somebody_chooses_a_marking(self):
+        self.assertEqual((deploy.choose_marking({"org": "o"}, None), deploy.marking_rule({})), ({"org": "o"}, ""))
+        on = deploy.choose_marking({"org": "o"}, "official-sensitive")
+        self.assertEqual(deploy.choose_marking(on, None), on)
+        self.assertEqual(tomllib.loads(deploy.second_person_rule({"second_person": True}) + deploy.marking_rule(on))["information"], {"marking": "official-sensitive"})
+        self.assertEqual(deploy.choose_marking(on, "off"), {"org": "o"})
+
     def test_the_session_rules_can_be_turned_off_again(self):
         self.assertEqual(deploy.choose_lock({"org": "o"}, None), {"org": "o"})
         on = deploy.choose_lock({"org": "o"}, deploy.lock_after("15"))

@@ -579,6 +579,7 @@ pub async fn export(
     let takes = crate::intake::takes(&state, org);
     let tokens = tenant.tokens().await?;
     let text = sheet(&users, &tokens, &people, &provider, takes, auth::now());
+    let text = crate::marking::rows(text, state.portal.marking, true);
     let actor = &session.principal.actor;
     tenant
         .record(actor, "access.exported", &org.to_string(), Value::Null)

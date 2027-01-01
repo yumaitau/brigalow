@@ -327,6 +327,7 @@ pub struct Config {
     pub session: crate::sessions::Config,
     pub client_address: Option<crate::sessions::ClientAddress>,
     pub changes: crate::second::Config,
+    pub information: crate::marking::Config,
     hsm_pin: Option<Secret>,
 }
 impl fmt::Debug for Config {
@@ -377,6 +378,7 @@ struct FileConfig {
     session: Option<crate::sessions::Config>,
     client_address: Option<crate::sessions::ClientAddress>,
     changes: Option<crate::second::Config>,
+    information: Option<crate::marking::Config>,
 }
 
 pub(crate) fn secret_file(path: &Path) -> Result<String, ConfigError> {
@@ -593,6 +595,7 @@ impl Config {
             session: file.session.unwrap_or_default(),
             client_address: file.client_address,
             changes: file.changes.unwrap_or_default(),
+            information: file.information.unwrap_or_default(),
             mode,
             bind,
             db_host,

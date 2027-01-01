@@ -104,6 +104,7 @@ pub struct Portal {
     pub address: Option<crate::sessions::ClientAddress>,
     /// Whether a new policy and a key that can sign need a second person.
     pub second_person: bool,
+    pub marking: Option<crate::marking::Marking>,
 }
 impl Portal {
     pub fn new(
@@ -161,6 +162,7 @@ impl Portal {
             lock: None,
             address: None,
             second_person: false,
+            marking: None,
         })
     }
 }

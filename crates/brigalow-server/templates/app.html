@@ -2,7 +2,8 @@
 {% block body %}
 <script src="/static/times.js" defer></script><script src="/static/frame.js" defer></script><script src="/static/drafts.js" defer></script>
 <a class="skip" href="#main">Skip to content</a>
-<div class="app"{% if let Some(seconds) = shell.lock %} data-lock="{{ seconds }}" data-active="/orgs/{{ shell.org }}/active"{% endif %}>
+{% if let Some(m) = shell.marking %}<aside class="marking" aria-label="Protective marking">{{ m.words() }}</aside>{% endif %}
+<div class="app"{% if let Some(m) = shell.marking %} data-marking="{{ m.name() }}"{% endif %}{% if let Some(seconds) = shell.lock %} data-lock="{{ seconds }}" data-active="/orgs/{{ shell.org }}/active"{% endif %}>
 <div class="sidebar">
 <a class="brand" href="/orgs/{{ shell.org }}">{% include "_logo.html" %}</a>
 <nav class="nav" aria-label="Primary">
@@ -34,4 +35,5 @@
 </main>
 </div>
 </div>
+{% if let Some(m) = shell.marking %}<footer class="marking">{{ m.words() }}</footer>{% endif %}
 {% endblock %}

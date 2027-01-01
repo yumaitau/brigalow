@@ -733,9 +733,10 @@ pub async fn export(
             Value::Null,
         )
         .await?;
-    let first = futures_util::stream::once(async {
-        Ok::<_, std::io::Error>(Bytes::from_static(HEADINGS.as_bytes()))
-    });
+    let marking = state.portal.marking;
+    let headings = crate::marking::headings(HEADINGS, marking).into_owned();
+    let first =
+        futures_util::stream::once(async { Ok::<_, std::io::Error>(Bytes::from(headings)) });
     let copies = state.store.tenant(org).signed_copies().await?;
     let rules = state.store.tenant(org).rules().await?;
     // Whoever only sees their own files doesn't see who has them.
@@ -791,6 +792,7 @@ pub async fn export(
                 row(f, versions, copies, &people, staff, org, &site)
             };
             let text: String = files.iter().map(row).collect();
+            let text = crate::marking::rows(text, marking, false);
             Ok(Some((
                 Bytes::from(text),
                 (Some(last), state, p, find, site, copies, known),

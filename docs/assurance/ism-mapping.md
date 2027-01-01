@@ -11,7 +11,7 @@ How Brigalow relates to the controls in the Australian Government's [Information
 | **Agency's task** | Brigalow does nothing for this one |
 | **Not applicable** | The control is about something Brigalow doesn't have |
 
-Evidence was checked against the source on 1 January 2027, for version 1.112. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+Evidence was checked against the source on 1 January 2027, for version 1.113. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
 
 ## Application control
 
@@ -130,4 +130,4 @@ These are about Brigalow's own software.
 
 | Control | Brigalow | What it does | What you do | Evidence |
 | --- | --- | --- | --- | --- |
-| ism-0270: protective markings on emails | Agency's task | **Its emails have no marking.** They contain file names, ticket numbers and reasons, and never the file | Decide whether to turn email on. ism-0271 says that marking tools don't add markings by themselves, so ask your assessor about automatic messages | [Email](../guides/email.md) |
+| ism-0270: protective markings on emails | Agency's task | **Its emails have no marking, and it never adds one by itself** (ism-0271). They contain file names, ticket numbers and reasons, and never the file | Decide whether to turn email on. ism-0271 says that marking tools don't add markings by themselves, so ask your assessor about automatic messages | [Email](../guides/email.md) |

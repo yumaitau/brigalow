@@ -2443,6 +2443,42 @@ body:has(.gate) {
   color: var(--ui-foreground);
 }
 
+/* A protective marking, in words, at the top and bottom of a page. */
+.marking {
+  padding: var(--s4) var(--s16);
+  border-block: 1px solid var(--ui-border);
+  background: var(--ui-background);
+  font-weight: var(--weight-semibold);
+  text-align: center;
+}
+
+/* On paper it's at the top and bottom of every sheet instead. Browsers from before 2024 don't know how, and print only the
+   two on the page. */
+@page unofficial {
+  @top-center { content: "UNOFFICIAL"; font: 600 11pt sans-serif; }
+  @bottom-center { content: "UNOFFICIAL"; font: 600 11pt sans-serif; }
+}
+
+@page official {
+  @top-center { content: "OFFICIAL"; font: 600 11pt sans-serif; }
+  @bottom-center { content: "OFFICIAL"; font: 600 11pt sans-serif; }
+}
+
+@page official-sensitive {
+  @top-center { content: "OFFICIAL: Sensitive"; font: 600 11pt sans-serif; }
+  @bottom-center { content: "OFFICIAL: Sensitive"; font: 600 11pt sans-serif; }
+}
+
+@page protected {
+  @top-center { content: "PROTECTED"; font: 600 11pt sans-serif; }
+  @bottom-center { content: "PROTECTED"; font: 600 11pt sans-serif; }
+}
+
+body:has([data-marking="unofficial"]) { page: unofficial; }
+body:has([data-marking="official"]) { page: official; }
+body:has([data-marking="official-sensitive"]) { page: official-sensitive; }
+body:has([data-marking="protected"]) { page: protected; }
+
 /* On paper, browsers leave out the fills. */
 @media print {
   .lock-warning {

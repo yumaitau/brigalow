@@ -119,6 +119,42 @@ To turn it on, on Azure:
 second_person = true
 ```
 
+## A protective marking
+
+An Australian Government organisation can show its marking on everything people see in Brigalow. There's none unless you choose one.
+
+| Choose | People see |
+|---|---|
+| `unofficial` | UNOFFICIAL |
+| `official` | OFFICIAL |
+| `official-sensitive` | OFFICIAL: Sensitive |
+| `protected` | PROTECTED |
+
+![The marking at the top and bottom of a page](images/marked.png)
+
+**Where it is:**
+
+- at the top and bottom of every page that people see after they've signed in
+- at the top and bottom of every sheet when somebody prints a page from Chrome or Edge, in a version from 2025 or later. Other browsers print it once at the top and once at the end
+- in a last column, **Protective marking**, in every spreadsheet: signed files, people, the audit log, and a folder's report.
+
+**Where it isn't:**
+
+- **Emails.** The Australian Government has its own exact format for those, the Email Protective Marking Standard, and the ISM says that tools mustn't add a marking to an email by themselves (ism-0271). Brigalow's emails have file names, ticket numbers and reasons in them. If that needs a marking, leave email off, or ask whoever runs your mail gateway
+- the sign-in and error pages, which have nothing of yours on them
+- signed files and their reports, the audit log as `.jsonl`, what goes to your SIEM, and the API's answers. Those have to stay exactly as they are.
+
+**You decide which marking is right.** It's the same one everywhere, so choose the highest that applies to anything in Brigalow. It doesn't change who can see what. **It doesn't mean that Brigalow or your site is approved for information at that level:** your organisation's authorising officer decides that.
+
+To add one on Azure, put `--marking official-sensitive` in `$W/app-command`, then run `source "$W/app-command"`. To take it away, use `--marking off`. The audit log records both, as `settings.changed`.
+
+**With Docker or Helm,** put this in `config.toml`:
+
+```toml
+[information]
+marking = "official-sensitive"
+```
+
 ## When a file needs two approvals
 
 A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can't ask your sign-in about someone who isn't there. So when the last approval comes, it checks what it knows about everyone who approved earlier.

@@ -66,6 +66,7 @@ const REASON: &str = "This removes the profiles of service accounts too.\nSkip a
 fn shell(at: &'static str) -> Shell {
     Shell {
         lock: Some(crate::sessions::LONGEST),
+        marking: None,
         at,
         org: Uuid::from_u128(1),
         org_name: "Department of Examples".into(),
@@ -3264,6 +3265,11 @@ fn pages() -> Vec<(&'static str, String)> {
         ("policies", policies_page(false)),
         ("policies-key-off", policies_page(true)),
         ("policies-missing", policies_named(false, "Uploads")),
+        ("marked", {
+            let mut page = list("sam", Show::All, rows("sam"));
+            page.shell.marking = Some(crate::marking::Marking::OfficialSensitive);
+            render(page.render())
+        }),
         ("policies-waiting", {
             let mut page = policies_template(false, "uploads");
             let waiting = |id: u128, row: usize, yours: bool| crate::manage::Waiting {

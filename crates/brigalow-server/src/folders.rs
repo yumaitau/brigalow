@@ -1215,6 +1215,7 @@ async fn report(
     let people = people_in(&state, p, &folder, &files).await?;
     let site = web::site(&state)?;
     let text = csv(files, p, crate::auth::now(), &people, site, &key_off);
+    let text = crate::marking::rows(text, state.portal.marking, true);
     let name = format!("{} - report.csv", folder.name);
     crate::log::made(&state, org, &p.actor, &name, text.as_bytes()).await?;
     let mut response = intake::attachment((name, text.into_bytes()));
