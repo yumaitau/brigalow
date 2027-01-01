@@ -44,11 +44,13 @@ impl Words {
     }
 }
 fn one_sentence(all: &[&str]) -> String {
-    match all {
-        [] => String::new(),
+    let text = match all {
+        [] => return String::new(),
         [one] => (*one).into(),
         [front @ .., last] => format!("{} or {last}", front.join(", ")),
-    }
+    };
+    let (first, rest) = text.split_at(1);
+    first.to_uppercase() + rest
 }
 
 /// How many answers to keep. A build asks every few seconds while it waits for a person, and reading the file each time

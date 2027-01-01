@@ -177,12 +177,12 @@ fn what_the_rules_cant_tell_is_said_and_never_called_not_found() {
         ),
         (
             "Set l = GetObject(\"LDAP://rootDSE\")",
-            "Uses something at an address: LDAP://rootDSE",
+            "Uses something at an address (LDAP://rootDSE)",
             Internet,
         ),
         (
             "Sub Frame1_Layout()\nEnd Sub",
-            "like those that Office runs by itself: Frame1_Layout",
+            "like those that Office runs by itself (Frame1_Layout)",
             Itself,
         ),
     ] {
@@ -193,8 +193,8 @@ fn what_the_rules_cant_tell_is_said_and_never_called_not_found() {
     }
     let said =
         say("Set a = CreateObject(\"Acme.Thing\")\nSet b = New Other.Thing\nSet c = New Helper");
-    assert!(has(&said.unsure, "don\u{2019}t know: Acme.Thing"));
-    assert!(has(&said.unsure, "don\u{2019}t know: Other.Thing"));
+    assert!(has(&said.unsure, "don\u{2019}t know (Acme.Thing)"));
+    assert!(has(&said.unsure, "don\u{2019}t know (Other.Thing)"));
     assert_eq!(
         said.unsure.len(),
         2,
@@ -361,8 +361,8 @@ const CODE: &[(&str, &str)] = &[
     ("SendKeys \"x\"", "medium macro-sendkeys 1"),
     ("Application.DisplayAlerts = False\nSet b = Workbooks.Open(p)", ""),
 ];
-/// What's blocked, and what's said about it, is the same as before there was a summary. These were written down from the
-/// version before it.
+/// What's blocked, and what's said about it, stays the same. The summary only reads what the findings say, and the rules
+/// for those didn't change when it was added.
 #[test]
 fn the_findings_are_what_they_were() {
     for (source, expected) in CODE {

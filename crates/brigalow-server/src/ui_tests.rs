@@ -5018,13 +5018,13 @@ fn a_reviewer_reads_what_macros_can_do_before_the_code() {
     let review = page("macro-review");
     let words = words_on(&review);
     for text in [
-        "Run by itself when the file opens, going by its name: Workbook_Open: <a",
+        "Run by itself when the file opens, going by the name Workbook_Open: <a",
         "Use Outlook, which can send email: <a",
-        "Use another Office program, or another copy of this one: Outlook: <a",
+        "Use another Office program, or another copy of this one (Outlook): <a",
         "Create, save or copy files: <a",
         ">Reports, line 7</a>, <a",
         "Looked for, and saw no sign of",
-        "starting programs, ",
+        "Starting programs, ",
         "You still need to read the code.",
         "What this can\u{2019}t see",
     ] {

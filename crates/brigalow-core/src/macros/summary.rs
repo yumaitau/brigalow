@@ -849,7 +849,7 @@ impl Code {
         i >= 1 && self.mark(i - 1, '.')
     }
     /// VBA.Shell and VBA.Interaction.Shell are Shell, whatever else has that name.
-    fn from_vba(&self, i: usize) -> bool {
+    fn vbas_own(&self, i: usize) -> bool {
         matches!(
             self.owner(i),
             Some("vba" | "interaction" | "filesystem" | "strings")
@@ -873,8 +873,8 @@ impl Code {
         // "Save" on a line of its own, in the workbook's own module.
         let bare = self.starts(i) && self.at(i + 1).is_none();
         match how {
-            How::Statement => statement || (self.from_vba(i) && self.given(i)),
-            How::Function => alone || (self.from_vba(i) && self.given(i)),
+            How::Statement => statement || (self.vbas_own(i) && self.given(i)),
+            How::Function => alone || (self.vbas_own(i) && self.given(i)),
             How::Method => {
                 let dotted = self.dotted(i) && !self.mark(i + 1, '=');
                 dotted || statement || bare || (alone && self.mark(i + 1, '('))
@@ -978,9 +978,8 @@ impl Own {
             let (mut heading, mut list) = (false, false);
             for i in 0..c.line.tokens.len() {
                 if c.starts(i) {
-                    let first =
-                        |w: &[&str]| (i..i + 4).map_while(|n| c.word(n)).any(|x| w.contains(&x));
-                    heading = first(&["sub", "function", "property"]);
+                    let mut first = (i..i + 4).map_while(|n| c.word(n));
+                    heading = first.any(|w| matches!(w, "sub" | "function" | "property"));
                     let gives = ["dim", "private", "public", "static", "global", "const"];
                     list = c.word(i).is_some_and(|w| gives.contains(&w));
                 }
@@ -1230,7 +1229,7 @@ impl Reader {
                 continue;
             }
             let theirs = match c.dotted(i) {
-                true => owner.is_none() && !c.from_vba(i) && self.own.macros.contains(word),
+                true => owner.is_none() && !c.vbas_own(i) && self.own.macros.contains(word),
                 false => self.own.all.contains(word),
             };
             if theirs {
@@ -1254,18 +1253,19 @@ impl Reader {
         let (goes, says) = if ON_OPENING.contains(&name) {
             (
                 Goes::Can,
-                "Run by itself when the file opens, going by its name",
+                "Run by itself when the file opens, going by the name",
             )
         } else if AUTORUN.contains(&name) || EVENTS.contains(&name) {
-            (Goes::Can, "Run by itself at other times, going by its name")
+            (Goes::Can, "Run by itself at other times, going by the name")
         } else if like {
-            let says =
-                format!("Has a macro with a name like those that Office runs by itself: {written}");
+            let says = format!(
+                "Has a macro with a name like those that Office runs by itself ({written})"
+            );
             return self.unknown(&[Itself], says, c.line.number);
         } else {
             return;
         };
-        self.add(goes, &[Itself], format!("{says}: {written}"), c.line.number);
+        self.add(goes, &[Itself], format!("{says} {written}"), c.line.number);
     }
     fn create(&mut self, given: &[Given], at: u32) {
         let class = given
@@ -1313,7 +1313,7 @@ impl Reader {
         } else if text.contains("://") {
             self.unknown(
                 &[Internet],
-                format!("Uses something at an address: {}", short(&path.text)),
+                format!("Uses something at an address ({})", short(&path.text)),
                 at,
             );
         } else if !path.whole {
@@ -1357,7 +1357,7 @@ impl Reader {
         }
         if !known(name) {
             let says = format!(
-                "Uses something that the rules don\u{2019}t know: {}",
+                "Uses something that the rules don\u{2019}t know ({})",
                 short(written)
             );
             return self.unknown(&[], says, at);
@@ -1365,7 +1365,7 @@ impl Reader {
         for sign in named(How::Object, name) {
             if sign.says == OFFICE {
                 let program = written.trim().split('.').next().unwrap_or_default();
-                let says = format!("{OFFICE}: {}", short(program));
+                let says = format!("{OFFICE} ({})", short(program));
                 self.add(sign.goes, sign.about, says, at);
             } else {
                 self.add(sign.goes, sign.about, sign.says, at);
