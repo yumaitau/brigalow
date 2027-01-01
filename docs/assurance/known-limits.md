@@ -1,6 +1,6 @@
 # Known limits
 
-What Brigalow 1.113 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.114 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 
@@ -14,12 +14,13 @@ What Brigalow 1.113 doesn't do, and what that means for you. None of these has a
 
 ## Audit log
 
+- Somebody with the website's own database password could add an approval that nobody gave. The *Security* document has the details.
 - It doesn't record pages that people open. Refused actions and failed sign-ins have a limit of 50 an hour each, and one entry says when there were more.
 - Somebody who controls the database could rewrite all of it. Only a copy somewhere else shows that.
 
 ## Running it
 
-- **One server.** If it stops, nobody can use the site until it's back.
+- **One server.** If it stops, nobody can use the site until it's back. There's [a design](../decisions/0019-high-availability.md) for a second one, and none of it is built.
 - **No installation without internet access.**
 - **No figures for a monitoring system,** apart from whether it's healthy.
 - The template doesn't limit outgoing connections, and the database's backups stay in one region.
@@ -27,7 +28,7 @@ What Brigalow 1.113 doesn't do, and what that means for you. None of these has a
 
 ## Cryptography and releases
 
-- **No post-quantum algorithms, and no SHA-384 or SHA-512 signatures.**
+- **No post-quantum algorithms, and no SHA-384 or SHA-512 signatures.** There's [a plan](../decisions/0020-post-quantum.md) that depends on Microsoft, the HSM makers and certificate authorities.
 - TLS 1.2 is still accepted.
 - **It doesn't check whether a certificate was revoked.** Windows can, if your computers are set to. If your authority revokes the signing certificate, turn the key off (SOP 9).
 - **Releases aren't signed.** You build from source, compare Git's code and one of ours by another route, and check every file against a list.
@@ -40,7 +41,7 @@ What Brigalow 1.113 doesn't do, and what that means for you. None of these has a
 
 ## Testing
 
-- **No outside company has tested Brigalow's security.** The tests and reviews so far are our own, and some were done with AI.
+- **No outside company has tested Brigalow's security.** If you arrange a test, start with the [scope](test-scope.md). The tests and reviews so far are our own, and some were done with AI.
 - **No real staff have tried it,** and nobody who relies on a screen reader has. The [accessibility report](accessibility.md) lists what's only partly supported.
 - Splunk, syslog, HTTPS feeds and real HSMs were tried with stand-ins.
 

@@ -1,6 +1,6 @@
 # Independent security review checklist
 
-This checklist requests review; it is not evidence that an external review has occurred. Record reviewer, exact commit/configuration, commands, findings and remediation evidence. No certification is asserted.
+This checklist requests review; it is not evidence that an external review has occurred. Record reviewer, exact commit/configuration, commands, findings and remediation evidence. No certification is asserted. The [scope for an outside test](assurance/test-scope.md) says what to agree before anybody starts.
 
 - Verify tenant routing, explicit predicates, forced RLS, composite references and restricted DB roles with hostile cross-tenant IDs on every registered route.
 - Exercise OIDC issuer/audience/nonce/PKCE/session binding, workload claim rules, credential scope/expiry/revocation, CSRF/Origin and escaped HTML. Attempt credential/header/log disclosure.

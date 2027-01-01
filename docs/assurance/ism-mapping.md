@@ -11,7 +11,7 @@ How Brigalow relates to the controls in the Australian Government's [Information
 | **Agency's task** | Brigalow does nothing for this one |
 | **Not applicable** | The control is about something Brigalow doesn't have |
 
-Evidence was checked against the source on 1 January 2027, for version 1.113. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+Evidence was checked against the source on 1 January 2027, for version 1.114. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
 
 ## Application control
 
@@ -102,7 +102,7 @@ The [cryptographic inventory](cryptography.md) has every use.
 | ism-1369: AES-GCM for TLS | Partly supports | Offers it first. It also accepts ChaCha20-Poly1305 | | [Inventory](cryptography.md) |
 | ism-1552: HTTPS only | Supports | Browsers are told to use nothing else for a year | | AT-WEB-01 |
 | ism-1424: security headers | Supports | `Content-Security-Policy`, `Strict-Transport-Security` and `X-Frame-Options` on every page | | AT-WEB-01 |
-| ism-1917 and 2073: post-quantum algorithms | Agency's task | **Not ready, and there's no date.** Windows, the HSMs and the certificate authorities have to support them for code signing first | Put Brigalow in your transition plan | |
+| ism-1917 and 2073: post-quantum algorithms | Agency's task | **Not ready.** Azure Key Vault doesn't offer these keys for use yet. There's [a plan](../decisions/0020-post-quantum.md), and it depends on other companies | Put Brigalow in your transition plan | |
 | ism-2083: cryptographic bill of materials | Supports | Here it is | | [Inventory](cryptography.md) |
 
 ## Software and supply chain

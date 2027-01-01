@@ -1,6 +1,6 @@
 # Cryptographic inventory
 
-How Brigalow 1.113 uses cryptography. It answers ism-2083. Brigalow has no cryptography of its own: it uses the libraries named here, and the key service you choose.
+How Brigalow 1.114 uses cryptography. It answers ism-2083. Brigalow has no cryptography of its own: it uses the libraries named here, and the key service you choose.
 
 ## What it uses
 
@@ -33,7 +33,7 @@ How Brigalow 1.113 uses cryptography. It answers ism-2083. Brigalow has no crypt
 
 ## Ready for post-quantum algorithms?
 
-**No, and there's no date.** A file's signature only helps if Windows can check it. Windows, the HSMs and the certificate authorities have to support ML-DSA for code signing first. Brigalow's list of algorithms is fixed in its source, so adding one is a new version and not a setting.
+**No.** A file's signature only helps if Windows can check it, and Brigalow only signs with keys in an HSM. Azure Key Vault doesn't offer ML-DSA keys for use yet, though Microsoft has published a preview of the interface. Recent Windows is reported to sign with ML-DSA, and we haven't tried it. Brigalow's list of algorithms is fixed in its source, so adding one is a new version and not a setting. [The plan](../decisions/0020-post-quantum.md) has the order, and what each step waits for.
 
 ism-1917 asks for ML-DSA-87, ML-KEM-1024, SHA-384, SHA-512 and AES-256 by 2030. Brigalow can't use SHA-384 or SHA-512 for its signatures yet either. Put it in your transition plan (ism-2073), and keep timestamps on, because they show that a signature was made before an algorithm became weak.
 
