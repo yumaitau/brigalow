@@ -393,10 +393,10 @@ class DeployHelpersTest(unittest.TestCase):
         nothing = {name.replace("-", "_"): None for name in deploy.FEATURES if name != "support"} | {"turn_off": None}
         def run(state, **options):
             return deploy.check_nothing_is_lost(state, types.SimpleNamespace(**{**nothing, **options}))
-        on = run({}, tsa="tsa", sentinel=True, macros=True, allow=["203.0.113.0/28"], support_phone="02 5550 1234")
+        on = run({}, tsa=["tsa"], sentinel=True, macros=True, allow=["203.0.113.0/28"], support_phone="02 5550 1234")
         self.assertEqual(on, ["allow", "macros", "sentinel", "support", "tsa"])
         state = {"features": on}
-        same = {"tsa": "other", "sentinel": True, "allow": ["198.51.100.0/24"], "support_name": "Service Desk"}
+        same = {"tsa": ["other"], "sentinel": True, "allow": ["198.51.100.0/24"], "support_name": "Service Desk"}
         # Adding something, or changing how it's set, is fine. An older private folder has nothing to compare with.
         self.assertIn("programs", run(state, macros=True, programs=True, **same))
         self.assertEqual(run({"org": "o"}), [])
@@ -406,6 +406,14 @@ class DeployHelpersTest(unittest.TestCase):
         for text in ("Nothing has changed", "--sentinel: ", "--support-name and the others: ", "--tsa: timestamps", "--turn-off sentinel,support,tsa "):
             self.assertIn(text, said)
         self.assertNotIn("--macros", said)
+        # A second timestamp service can be forgotten as well. The option is there, only once instead of twice.
+        two = {"features": run({}, tsa=["a", "b"])}
+        self.assertEqual(two["features"], ["second-tsa", "tsa"])
+        with self.assertRaises(SystemExit) as stopped:
+            run(two, tsa=["a"])
+        self.assertIn("--tsa a second time: your other timestamp services", str(stopped.exception))
+        self.assertEqual(run(two, tsa=["a"], turn_off="second-tsa"), ["tsa"])
+        self.assertEqual(run({"features": ["tsa"]}, tsa=["a", "b"]), ["second-tsa", "tsa"])
         # Someone can mean it, but only by naming each one.
         self.assertNotIn("macros", run(state, turn_off="macros", **same))
         for wrong in ({"turn_off": "macro", **same}, {"turn_off": "macros", "macros": True, **same}, {"turn_off": "sentinel", **same}):
@@ -770,6 +778,38 @@ class DeployHelpersTest(unittest.TestCase):
                                                              "-n brigalow-sentinel ": {"endpoint": {"value": "https://dce.example"}, "ruleId": {"value": "dcr-1"}}} | (azure or {}))
         return printed, ended, sent, asked
 
+    def test_several_timestamp_services_keep_their_order_and_their_own_certificates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            places = []
+            for name in ("one", "two", "three", "four", "five"):
+                place = pathlib.Path(folder) / name
+                place.mkdir()
+                (place / "url").write_text(f"https://{name}.example/ts\n")
+                for part in ("signer", "root"):
+                    (place / f"{part}.pem").write_text(f"{name} {part}")
+                places.append(str(place))
+            def sent(*chosen):
+                printed, ended, sent, _ = self.app_stage(*(word for place in chosen for word in ("--tsa", place)))
+                self.assertIsNone(ended, printed)
+                app = sent["brigalow-app"]
+                return tomllib.loads(app["config"]).get("tsa"), {f"/run/brigalow/{c['name']}.pem": c["value"] for c in app["certificates"]}
+            self.assertIsNone(sent()[0])
+            # One is written as it always was, so an earlier version can read it.
+            one, files = sent(places[0])
+            self.assertEqual(one, {"url": "https://one.example/ts", "signer_file": "/run/brigalow/tsa-signer.pem", "anchors": ["/run/brigalow/tsa-root.pem"]})
+            self.assertEqual((files[one["signer_file"]], files[one["anchors"][0]]), ("one signer", "one root"))
+            several, files = sent(*places[:4])
+            self.assertEqual([t["url"] for t in several], [f"https://{name}.example/ts" for name in ("one", "two", "three", "four")])
+            for name, service in zip(("one", "two", "three", "four"), several):
+                self.assertEqual((files[service["signer_file"]], [files[a] for a in service["anchors"]]), (f"{name} signer", [f"{name} root"]))
+            # Each mistake stops it before Azure is asked to change anything.
+            (pathlib.Path(places[4]) / "root.pem").unlink()
+            for wrong, said in ((places, "four times"), ((places[0], places[0]), "somebody else's"), ((places[0], places[4]), "root.pem")):
+                _, ended, sent_to, asked = self.app_stage(*(word for place in wrong for word in ("--tsa", place)))
+                self.assertIn(said, str(ended))
+                self.assertEqual(sent_to, {})
+                self.assertFalse([one for one in asked if " create " in one or " update " in one or " import " in one], asked)
+
     def test_the_site_fetches_from_the_private_registry_and_sandboxes_dont(self):
         printed, ended, sent, asked = self.app_stage(extra=self.PRIVATE)
         self.assertIsNone(ended, printed)
@@ -855,7 +895,7 @@ class DeployHelpersTest(unittest.TestCase):
     def test_every_option_that_turns_something_on_is_remembered(self):
         source = pathlib.Path(deploy.__file__).read_text()
         for name in deploy.FEATURES:
-            self.assertIn(f'"--{name}"' if name != "support" else '"--support-"', source, name)
+            self.assertIn({"support": '"--support-"', "second-tsa": '"--tsa"'}.get(name, f'"--{name}"'), source, name)
         for name in deploy.AZURE_FEATURES:
             self.assertIn(f'"--{name}"', source, name)
 

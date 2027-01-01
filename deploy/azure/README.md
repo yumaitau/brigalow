@@ -61,6 +61,8 @@ To set it up, follow the [step-by-step guide](../../docs/guides/azure-setup.md).
 
 `--tsa` takes a folder with three files: `url`, `signer.pem` and `root.pem`. Each `.pem` holds one certificate and nothing else, or the new version won't start and the old one keeps running. The service must use HTTPS and always sign with the same certificate. Sectigo's works. Microsoft's rotates between several certificates, so Brigalow refuses it.
 
+**If that service is away, nothing that needs a timestamp can be signed.** Repeat `--tsa` with another folder to name another service, up to four. Brigalow asks them in that order. Choose another provider, because two addresses of one are often away together. [How to choose one, and what you'll see](../../docs/guides/timestamps.md).
+
 ### Check for a revoked certificate
 
 Add `--revocation-list` with the web address of your certificate authority's list of revoked certificates, once for each list. Brigalow then signs nothing with a certificate that's on it, and files wait if it can't get a current list. The app has to be able to reach that address. The *Administrator Guide*, guide 4, says what people see.

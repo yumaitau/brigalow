@@ -492,6 +492,7 @@ FEATURES = {
     "policies": "the signing policies you chose",
     "programs": "programs and installers",
     "revocation-list": "checking whether your authority has revoked the signing certificate",
+    "second-tsa": "your other timestamp services, so files would wait, and builds would fail, whenever the first one is away",
     "sentinel": "sending the audit log to Microsoft Sentinel",
     "sentinel-workspace": "using your security team's workspace for it, so new entries would go to Brigalow's own",
     "support": "your help desk's details",
@@ -505,8 +506,9 @@ FEATURES = {
 
 def turned_on(options):
     """Which of those this run asks for."""
-    asked = {name: getattr(options, name.replace("-", "_"), None) for name in FEATURES if name != "support"}
+    asked = {name: getattr(options, name.replace("-", "_"), None) for name in FEATURES if name not in ("support", "second-tsa")}
     asked["support"] = any(getattr(options, f"support_{part}", None) for part in ("name", "email", "phone", "url"))
+    asked["second-tsa"] = len(options.tsa or []) > 1
     return sorted(name for name, value in asked.items() if value)
 
 
@@ -521,7 +523,8 @@ def check_nothing_is_lost(state, options):
         raise SystemExit(f"This both uses and turns off {', '.join(both)}. Take one of them out")
     lost = [name for name in state.get("features", []) if name not in now and name not in meant]
     if lost:
-        listed = "".join(f"\n  --{name}{'-name and the others' if name == 'support' else ''}: {FEATURES[name]}" for name in lost)
+        typed = {"support": "support-name and the others", "second-tsa": "tsa a second time"}
+        listed = "".join(f"\n  --{typed.get(name, name)}: {FEATURES[name]}" for name in lost)
         raise SystemExit(f"Nothing has changed. The last run had these, and this one would turn them off:{listed}\n"
                          f"Put them back in the command. If you mean to turn them off, add --turn-off {','.join(lost)} this once.")
     return now
@@ -541,6 +544,32 @@ def revocation_rule(addresses):
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.fragment:
             raise SystemExit(f"--revocation-list needs an address that starts with http:// or https://, and {address!r} isn't one. An ldap address doesn't work")
     return f"\n[revocation]\nlists = {json.dumps(addresses)}\n" if addresses else ""
+
+
+def timestamp_services(folders):
+    """The settings for the timestamp services, in the order they're asked, and their certificates. One looks the way it always
+    has, because SOP 14 goes back to an earlier version with this tool, and that only knows how to read one."""
+    if len(folders) > 4:
+        raise SystemExit("--tsa can be used four times at most")
+    settings, certificates, addresses = "", [], []
+    for n, folder in enumerate(map(pathlib.Path, folders), 1):
+        try:
+            url = (folder / "url").read_text().strip()
+            files = {part: (folder / f"{part}.pem").read_text() for part in ("signer", "root")}
+        except (OSError, UnicodeDecodeError) as problem:
+            raise SystemExit(f"Nothing has changed. --tsa {folder} needs three files: url, signer.pem and root.pem. {problem}") from None
+        if url in addresses:
+            raise SystemExit(f"Nothing has changed. Two --tsa folders have the address {url}. A second service only helps if it's somebody else's")
+        addresses.append(url)
+        name = "tsa" if n == 1 else f"tsa-{n}"
+        certificates += [{"name": f"{name}-{part}", "value": text} for part, text in files.items()]
+        settings += f"""
+{"[tsa]" if len(folders) == 1 else "[[tsa]]"}
+url = {json.dumps(url)}
+signer_file = "/run/brigalow/{name}-signer.pem"
+anchors = ["/run/brigalow/{name}-root.pem"]
+"""
+    return settings, certificates
 
 
 def limits(options):
@@ -611,7 +640,7 @@ def main():
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
     p.add_argument("--gb-a-day", type=int, choices=range(1, 1001), metavar="1-1000", help="how many GB one person or build can send in 24 hours; 5 unless you choose. Make sure the database has room before you raise it: the template gives it 32 GB")
     p.add_argument("--revocation-list", action="append", default=[], help="http or https address of your certificate authority's list of revoked certificates; repeatable. Nothing is signed with a certificate that's on it, and files wait if there's no current list")
-    p.add_argument("--tsa", help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service")
+    p.add_argument("--tsa", action="append", default=[], help="folder with url, signer.pem and root.pem for an HTTPS RFC 3161 service. Repeatable, up to four: the next one is asked when the one before it doesn't answer. Choose another provider for it. See docs/guides/timestamps.md")
     p.add_argument("--artifact-signing", help="JSON: url, root (PEM file) and profiles [{id, purpose, account, profile}]")
     p.add_argument("--sentinel", action="store_true", help="send the audit log to a Log Analytics table that Microsoft Sentinel can use")
     p.add_argument("--sentinel-workspace", metavar="ID", help="with --sentinel: put that table in another Log Analytics workspace, such as your security team's. It can be in another resource group or subscription, and has to be in the same region and Entra ID tenant. You need the Log Analytics Contributor role on it each time the app stage runs. We haven't tried this in Azure yet")
@@ -1065,6 +1094,7 @@ def main():
         entra = sign_in_settings(pathlib.Path(a.entra).read_text())
         networks_allowed(a.allow)
         features = check_nothing_is_lost(state, a)
+        stamping, stamps = timestamp_services(a.tsa)
         if a.sentinel_workspace:
             workspace_fits(az("rest", "--method", "get", "--url", f"https://management.azure.com{a.sentinel_workspace}?api-version=2023-09-01", quiet=True), location)
         # Before anything changes, so a mistake in the file leaves the site as it was.
@@ -1108,15 +1138,8 @@ purpose = {q(b["purpose"])}
 account = {q(b["account"])}
 profile = {q(b["profile"])}
 """ for b in signing["profiles"])
-        if a.tsa:
-            tsa = pathlib.Path(a.tsa)
-            certificates += [{"name": f"tsa-{n}", "value": (tsa / f"{n}.pem").read_text()} for n in ("signer", "root")]
-            extra += f"""
-[tsa]
-url = {q((tsa / "url").read_text().strip())}
-signer_file = "/run/brigalow/tsa-signer.pem"
-anchors = ["/run/brigalow/tsa-root.pem"]
-"""
+        extra += stamping
+        certificates += stamps
         support = {k: getattr(a, "support_" + k) for k in ("name", "email", "phone", "url") if getattr(a, "support_" + k)}
         if support:
             extra += "\n[support]\n" + "".join(f"{k} = {q(v)}\n" for k, v in support.items())
