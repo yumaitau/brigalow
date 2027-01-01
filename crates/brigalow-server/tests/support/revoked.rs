@@ -332,14 +332,17 @@ async fn at_cert_05_a_long_log_doesnt_slow_down_the_keys() {
         "SET LOCAL ROLE brigalow_app".into(),
         format!("SELECT set_config('brigalow.org_id', '{org}', true)"),
     ] {
-        sqlx::query(&setup).execute(&mut *tx).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(setup))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
     }
     for query in [
         KEY_EVENTS.replace("$2", "'1020005'"),
         REVOKED_CERTIFICATES.into(),
     ] {
         let explain = format!("EXPLAIN {}", query.replace("$1", &format!("'{org}'")));
-        let plan: Vec<String> = sqlx::query_scalar(&explain)
+        let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(explain))
             .fetch_all(&mut *tx)
             .await
             .unwrap();

@@ -86,11 +86,16 @@ try {
         [IO.File]::WriteAllBytes($file, $plain.GetBytes($text.Remove($text.IndexOf('Hello') + 1, 1).Insert($text.IndexOf('Hello') + 1, 'u')))
         Check "and sees that a .$type file was changed" ((Get-AuthenticodeSignature $file).Status -eq 'HashMismatch')
     }
-    foreach ($type in 'bat', 'cmd', 'hta', 'wsh', 'reg', 'py') {
-        $file = Join-Path $work "refused.$type"
-        & $write $file
-        try { [void] (Set-AuthenticodeSignature $file $ours -HashAlgorithm SHA256) } catch { $null = $_ }
-        Check "Windows can't sign a .$type file" ((Get-AuthenticodeSignature $file).Status -ne 'Valid')
+    # After a refusal, PowerShell keeps the file open until it ends. So other ones do this: one that signs, and one that looks.
+    $powershell = (Get-Process -Id $PID).Path
+    $types = 'bat', 'cmd', 'hta', 'wsh', 'reg', 'py'
+    foreach ($type in $types) { & $write (Join-Path $work "refused.$type") }
+    $each = "`$ErrorActionPreference = 'SilentlyContinue'; foreach (`$file in Get-ChildItem -LiteralPath '$work' -Filter 'refused.*')"
+    [void] (& $powershell -NoProfile -Command "$each { try { Set-AuthenticodeSignature `$file.FullName (Get-Item 'Cert:\CurrentUser\My\$($ours.Thumbprint)') -HashAlgorithm SHA256 } catch { } }")
+    $found = @(& $powershell -NoProfile -Command "$each { `$file.Extension + ' ' + (Get-AuthenticodeSignature `$file.FullName).Status }")
+    foreach ($type in $types) {
+        $said = @($found -like ".$type *")
+        Check "Windows can't sign a .$type file" ($said.Count -eq 1 -and $said[0] -in ".$type UnknownError", ".$type NotSigned")
     }
     $text = [IO.File]::ReadAllText("$share\changed.ps1")
     [IO.File]::WriteAllText("$share\changed.ps1", $text.Replace('Get-Date', 'Get-Host'), (New-Object Text.UTF8Encoding($true)))
