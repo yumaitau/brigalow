@@ -156,6 +156,8 @@ pub(crate) struct Shell {
     /// Threat lists that can't be updated, plus signed scripts they've named since.
     pub threat_problems: usize,
     pub email_failing: bool,
+    /// Messages for the organisation's other system that haven't arrived: how many wait, and why. Only on the Overview.
+    pub webhooks_late: Option<(i64, String)>,
     /// What the menu calls the SIEM page.
     pub siem: &'static str,
     pub support: Option<Arc<Support>>,
@@ -274,6 +276,13 @@ impl Shell {
                 email_failing: can_audit
                     && crate::mail::of(state, org).is_some()
                     && tenant.mail_status().await?.failing_since.is_some(),
+                webhooks_late: match can_audit && at == "overview" && state.notifications.has(org) {
+                    true => tenant.late_webhooks().await?.map(|late| {
+                        let why = crate::log::notification_reason(&late.problem);
+                        (late.waiting, why.to_string())
+                    }),
+                    false => None,
+                },
                 siem: crate::siem::label(state, org),
                 support: state.portal.support.clone(),
                 logo: state.portal.logo.is_some(),

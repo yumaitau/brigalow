@@ -587,7 +587,7 @@ fn tell(state: &AppState, tenant: &brigalow_store::Tenant, request: &SignRequest
     }
 }
 /// If the answer to saving a request was lost, this looks for it when things have settled, and tells other systems then,
-/// unless the audit log says they've heard. They don't hear if this server stops first, or the database stays away for
+/// unless they've heard or are about to. They don't hear if this server stops first, or the database stays away for
 /// several minutes.
 fn tell_later(state: AppState, by: Principal, id: Uuid) {
     // By then the database has usually either saved it or given up on it.

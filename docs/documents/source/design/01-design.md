@@ -319,6 +319,7 @@ This is also how to sign a program bigger than 50 MB, using `signtool`, `osslsig
 | `audit_entries` | What was done, and by whom. The *Administrator Guide*, guide 5, says what's left out | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
 | `outbox`, `mail_status` | Emails waiting to go, and whether sending works | Yes, by the scheduler |
+| `webhook_outbox` | Messages that another system hasn't got yet: IDs, the event, and how often each was tried | Yes, by the sender. A row goes once its message has arrived or been given up |
 | `threat_feeds`, `indicators`, `techniques` | Each list, and how far it has got | Yes, as each list says |
 | `script_observables` | The fingerprints of each file, and the addresses it mentions | Add only |
 | `fingerprints` | The hash Windows works out for each file, for the block list. It's kept after the file is erased | Add only |

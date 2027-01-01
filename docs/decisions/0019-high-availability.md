@@ -26,7 +26,6 @@ Two servers run side by side for a moment in every upgrade, so some of this is d
 | Threat lists and the daily look at signed files | Both would do some of the same work. The times are in the database, but neither server claims a list or a file first |
 | How many files are checked at once | Each server counts only its own, so two would ask Azure for twice as many sandboxes |
 | The list of files somebody is reading | Each server knows only its own readers |
-| Messages to webhooks | They wait in one server's memory. If it stops, they're lost, as they are today |
 | Release windows for offline keys | Counted in the database, so this should hold. It hasn't been tried with two servers |
 
 The database, the key vault and the identity provider can each stop Brigalow too. A second server helps with none of them.
@@ -54,7 +53,6 @@ Line numbers are from commit `449056fd`, 1 January 2027.
 | The daily look at signed files. The same file can be read twice, and only one result is saved, unless the second finds something harmful | [`again.rs:89`](../../crates/brigalow-server/src/again.rs#L89) |
 | Limits on checks, uploads, downloads and signing | [`intake.rs:122`](../../crates/brigalow-server/src/intake.rs#L122) to 137, and [`signing.rs:186`](../../crates/brigalow-server/src/signing.rs#L186) |
 | Files that a reviewer asked to have read again, and who has a file open | [`intake.rs:142`](../../crates/brigalow-server/src/intake.rs#L142) and 145 |
-| Webhook messages that wait, up to 500 | [`notifications.rs:86`](../../crates/brigalow-server/src/notifications.rs#L86) |
 | The lists of revoked certificates. Each server has its own copy, so one could refuse a certificate a little before the other | [`revocation.rs:106`](../../crates/brigalow-server/src/revocation.rs#L106) |
 | Settings are files on each server. If the two differ, each start writes the change in the audit log | [`main.rs:200`](../../crates/brigalow-server/src/main.rs#L200), [`access.rs:383`](../../crates/brigalow-store/src/access.rs#L383) |
 
@@ -107,7 +105,7 @@ Only one server works at a time, so most of the table above goes away.
 
 - a sign-in that was under way has to start again
 - files that were being checked wait two minutes today before another server takes them, and requests that were being signed wait ten. An upload then gets another try. **Any other request fails.** A server that takes the lease should take these over at once
-- messages that were waiting for a webhook are gone.
+- a webhook message that was being sent can come twice, up to five minutes later.
 
 **Not solved yet: sending people to the right server.** On Azure, a server that always says "not ready" blocks every upgrade. Azure only retires the old version when the new one is ready, and the new one can't be ready until the old one gives up its lease. The design needs a way to hand the lease over during an upgrade, and something other than readiness to choose where people go. Azure's front door for the site can't do that for us as it's set up now. This has to be tried before anything else is built.
 

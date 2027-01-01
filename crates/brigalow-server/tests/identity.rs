@@ -2536,6 +2536,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
         events: vec![],
     };
     let notifications = brigalow_server::notifications::Notifications::new(&[config]).unwrap();
+    tokio::spawn(notifications.clone().run(f.store.clone(), f.orgs[0]));
     f.router = application(AppState {
         intake: None,
         portal: Default::default(),
@@ -5119,6 +5120,7 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     };
     let notifications =
         brigalow_server::notifications::Notifications::with(vec![(&config, vault)]).unwrap();
+    tokio::spawn(notifications.clone().run(f.store.clone(), f.orgs[0]));
     f.router = application(AppState {
         intake: None,
         portal: Default::default(),
@@ -5244,8 +5246,9 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     // Both requests' events are in before the receiver starts to fail.
     let events_file = notification_dir.path().join("events.jsonl");
     webhook_events(&events_file, 6).await;
-    // 3. Receiver returns 500 -> signing STILL succeeds and audit logs notification.failed.
-    std::fs::write(&status_file, "500").unwrap();
+    // 3. Receiver returns 400 -> signing STILL succeeds and audit logs notification.failed. What doesn't arrive at all is
+    //    sent again, which has tests of its own in webhooks.rs.
+    std::fs::write(&status_file, "400").unwrap();
     let req3_id = Uuid::new_v4();
     assert_eq!(
         json_as(
@@ -5304,14 +5307,14 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     audited(&f, org, "notification.delivered", "request.signed").await;
     audited(&f, org, "notification.delivered", "request.rejected").await;
     audited(&f, org, "notification.failed", "request.signed").await;
-    let audit_500 = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
-    assert!(audit_500.iter().any(|e| {
+    let audit_400 = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    assert!(audit_400.iter().any(|e| {
         e.action == "notification.failed"
             && e.subject == req3_id.to_string()
             && e.details["event"] == "request.signed"
-            && e.details["reason"] == "http_5xx"
+            && e.details["reason"] == "http_error"
     }));
-    assert!(!audit_500.iter().any(|e| {
+    assert!(!audit_400.iter().any(|e| {
         e.action.starts_with("notification.") && e.details.to_string().contains(&webhook_secret)
     }));
 
@@ -5328,21 +5331,23 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
         let id = Uuid::new_v4();
         let request = json!({"request_id": id, "policy": policy.id, "digest_alg": "sha256", "digest": vec![20 + n; 32], "artifact_name": "app-no-key.bin", "format": "raw"});
         assert_eq!(json_as(&f, &submit_path, &requester, request).await.0, 202);
-        let mut failed = None;
+        let mut problem = None;
         for _ in 0..100 {
-            let log = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
-            failed = log
-                .into_iter()
-                .find(|e| e.action == "notification.failed" && e.subject == id.to_string());
-            if failed.is_some() {
+            problem = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT problem FROM brigalow.webhook_outbox WHERE org_id=$1 AND request_id=$2",
+            )
+            .bind(org)
+            .bind(id)
+            .fetch_optional(&f.admin)
+            .await
+            .unwrap()
+            .flatten();
+            if problem.is_some() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        let entry = failed.expect(answer);
-        assert_eq!(entry.details["event"], "approval.requested", "{answer}");
-        assert_eq!(entry.details["reason"], expected_reason, "{answer}");
-        assert!(!entry.details.to_string().contains(&webhook_secret));
+        assert_eq!(problem.as_deref(), Some(expected_reason), "{answer}");
     }
     assert_eq!(
         std::fs::read_to_string(&events_file)
@@ -5405,14 +5410,26 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     assert!(audit_page.contains("Told your systems about a request"));
     assert!(audit_page.contains("Couldn\u{2019}t tell your systems about a request"));
     assert!(audit_page.contains("Event: request.signed"));
-    assert!(audit_page.contains("The receiver answered with a server error (HTTP 5xx)"));
+    assert!(audit_page.contains("The receiver answered with an HTTP error"));
     assert!(
         audit_page.contains("The receiver tried to redirect Brigalow, which isn\u{2019}t allowed")
     );
-    assert!(audit_page.contains("Brigalow couldn\u{2019}t read the webhook secret"));
-    assert!(audit_page.contains("The webhook secret is shorter than 32 bytes"));
     assert!(!audit_page.contains(&webhook_secret));
     assert!(!audit_page.contains("/redirected"));
+
+    // The two that had no good key wait, so the Overview has them and the log doesn't.
+    let home = format!("/orgs/{org}");
+    let home = request(&f, "GET", &home, Some(&admin.0), None, None, Value::Null).await;
+    assert!(home
+        .2
+        .contains("2 messages to your other system haven\u{2019}t arrived"));
+    assert!(!home.2.contains(&webhook_secret));
+    // They'd arrive in a minute, in the middle of what comes next.
+    sqlx::query("DELETE FROM brigalow.webhook_outbox WHERE org_id=$1")
+        .bind(org)
+        .execute(&f.admin)
+        .await
+        .unwrap();
 
     // 6. If the database's answer about saving a request is lost, they still hear about it, and only once.
     std::fs::write(&status_file, "204").unwrap();
@@ -5514,3 +5531,5 @@ mod second;
 mod timestamps;
 #[path = "support/versions.rs"]
 mod versions;
+#[path = "support/webhooks.rs"]
+mod webhooks;

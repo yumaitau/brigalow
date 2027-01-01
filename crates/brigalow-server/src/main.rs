@@ -205,6 +205,16 @@ async fn run() -> Result<(), &'static str> {
             orgs,
         )));
     }
+    let signed_in = identity.iter().flat_map(|i| &i.config.authorities);
+    let told: std::collections::BTreeSet<_> = app
+        .notifications
+        .orgs()
+        .chain(signed_in.map(|a| a.org_id))
+        .collect();
+    background.extend(
+        told.into_iter()
+            .map(|org| tokio::spawn(app.notifications.clone().run(store.clone(), org))),
+    );
     let maintenance_task = identity.as_ref().map(|identity| {
         let mut orgs: Vec<_> = identity
             .config

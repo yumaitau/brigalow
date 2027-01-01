@@ -92,6 +92,7 @@ fn shell(at: &'static str) -> Shell {
         failing_feeds: vec![],
         threat_problems: 0,
         email_failing: false,
+        webhooks_late: None,
         siem: "SIEM",
         support: Some(std::sync::Arc::new(Support {
             name: "IT Service Desk".into(),
@@ -1174,6 +1175,10 @@ fn a_reviewer_sees_text_that_was_hidden_from_them() {
     assert!(page.contains("files\u{27e8}U+200B\u{27e9}\u{27e8}U+3000\u{27e9}\\share"));
     assert!(!page.contains('\u{200b}') && !page.contains('\u{3000}'));
 }
+/// Why messages to another system wait, as the Overview says it.
+fn late() -> String {
+    crate::log::notification_reason("timeout").into()
+}
 /// A pipeline sent it, so whoever wrote it could be the one deciding.
 fn from_a_build() -> PageTemplate {
     let (mut listed, content) = sample(Sample::Waiting);
@@ -2150,6 +2155,7 @@ fn pages() -> Vec<(&'static str, String)> {
                         to_admit: 0,
                         expiring_keys: 2,
                         email_failing: true,
+                        webhooks_late: Some((12, late())),
                         threat_problems: 1,
                         ..administrator("overview")
                     },
@@ -6303,6 +6309,7 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
         failing_feeds: vec![],
         expiring_keys: 0,
         email_failing: false,
+        webhooks_late: None,
         threat_problems: 0,
         ..administrator("overview")
     };
@@ -6351,6 +6358,10 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
             threat_problems: 2,
             ..base()
         },
+        Shell {
+            webhooks_late: Some((1, late())),
+            ..base()
+        },
     ];
     let rendered: Vec<String> = cases.into_iter().map(render_with).collect();
     for (i, html) in rendered.iter().enumerate() {
@@ -6361,6 +6372,9 @@ fn overview_shows_key_email_and_threat_alerts_and_hides_empty_state() {
     }
     assert!(rendered[5].contains("1 signing certificate is ending soon or expired"));
     assert!(rendered[7].contains("2 threat list problems need attention"));
+    assert!(rendered[8].contains("1 message to your other system hasn’t arrived"));
+    assert!(rendered[8]
+        .contains("The receiver didn’t answer within 3 seconds. Files are still signed."));
 }
 
 #[test]

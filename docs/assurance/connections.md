@@ -19,7 +19,8 @@ What Brigalow 1.120 connects to, whether you can turn it off, and what stops if 
 | Microsoft Graph | Email | Off at first | Nobody gets emails or reminders |
 | Threat lists you choose | Compares files and addresses. Nothing about your files is sent | Off at first | Files aren't compared with them |
 | Your SIEM: Sentinel, Splunk, syslog or HTTPS | A copy of the audit log | Off at first | **You lose the independent copy** |
-| Webhooks and your own checks | Tell another system, or ask it | Off at first | Nothing else |
+| Webhooks | Tell another system that something happened. IDs and a time, and no names or file contents ([what's sent](../guides/webhooks.md#what-gets-sent)) | Off at first | Nothing else. If you only block it, messages wait in the database, and Brigalow goes on trying each one for a day |
+| Your own checks | Ask another system before signing | Off at first | Nothing else |
 | GitHub, GitLab or Azure DevOps | The public keys that prove a build's identity | Off at first | Builds need an API token |
 
 All of these use HTTPS or TLS with certificate checking, apart from your authority's list and the ones in the next table. Brigalow ignores proxy settings. **If your firewall opens TLS to look inside,** the connections to Key Vault, Azure's management address, Artifact Signing and Sentinel need an exception, because there's no setting to trust your firewall's certificate for those.

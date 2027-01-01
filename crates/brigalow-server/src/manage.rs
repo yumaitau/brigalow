@@ -3349,6 +3349,7 @@ pub(crate) mod tests {
             failing_feeds: vec![],
             threat_problems: 0,
             email_failing: false,
+            webhooks_late: None,
             siem: "SIEM",
             support: None,
             logo: false,

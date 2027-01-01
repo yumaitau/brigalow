@@ -744,6 +744,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 | Files waiting for a reviewer | Still waiting, and can be decided on either version | As they were when you upgraded |
 | Files waiting for a service that's away | Going back to 1.92 or earlier, they fail. Their author uploads them again, and somebody approves them again | The same |
 | PowerPoint slide shows (`.ppsm`) | 1.119 and earlier don't know this kind. Decide on any that are waiting before you go back. Ones that are signed already still work on computers, but don't count on downloading or checking them again there | The same |
+| Messages for a webhook that haven't arrived | Every version from 1.121 on sends them. 1.120 and earlier can't run on this database | The ones since the upgrade are lost. 1.120 and earlier try each message once, so the other system has to look up what it missed |
 | A rejection that was taken back as a mistake | Before 1.97, it says **Couldn't finish**. It can still be sent again | Lost |
 | What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The same |
 
@@ -853,7 +854,8 @@ This is for a real disaster, such as a damaged database. If someone deleted the 
 
    The last line needs version 2.87.0 or later of the Azure CLI. We haven't tried this step in Azure.
 8. Store the private folder again. It now says which database this site has, and later upgrades need that.
-9. Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
+9. **If you use a webhook,** messages that were waiting at the time you restored to, and are less than a day old, are sent again. They have the same `event_id`, so a system that looks for repeats ignores them. Messages from after that time are gone from Brigalow.
+10. Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
 
 **Tell your auditors.** The log goes on from the last entry in the copy, so your SIEM now has two entries for some numbers: one from before the restore, and one from after. An entry called `database.moved` marks where the second lot starts, and says which was the last entry in the copy. In the SIEM, `TimeGenerated` tells them apart. The first ones are now the only record of what was lost, so keep them.
 

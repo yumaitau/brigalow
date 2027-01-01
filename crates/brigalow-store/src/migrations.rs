@@ -280,6 +280,13 @@ pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
             include_str!("../migrations/0039_key_events.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            42,
+            "webhooks again".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0042_webhooks_again.sql").into_sql_str(),
+            false,
+        ),
     ])
 });
 

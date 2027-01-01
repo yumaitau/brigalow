@@ -306,7 +306,7 @@ These need Entra ID P1. Temporary access and access reviews need P2 or Entra ID 
 | `--turn-off <options>` | Says that you mean to leave out options you had last time. Use it once, then take it out |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--logo <file>` | Shows your organisation's logo on every page. A PNG or SVG file, 256 KB or less |
-| `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. `docs/guides/webhooks.md` has the steps |
+| `--webhook <address>` | Tells another system of yours when something happens. Store its key first, with `--stage webhook-key`. A message that doesn't arrive is tried again for a day, so that system has to ignore repeats. `docs/guides/webhooks.md` has the steps |
 | `--webhook-events <list>` | Which events it gets. The default is all of them |
 | `--artifact-signing <file>` | Adds Azure Artifact Signing |
 

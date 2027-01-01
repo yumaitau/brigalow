@@ -196,7 +196,7 @@ fn refused(d: &Value) -> String {
     }
 }
 /// Why a webhook notification failed, in plain words.
-fn notification_reason(reason: &str) -> &str {
+pub(crate) fn notification_reason(reason: &str) -> &str {
     match reason {
         "timeout" => "The receiver didn\u{2019}t answer within 3 seconds",
         "connect_failed" => {
@@ -206,10 +206,12 @@ fn notification_reason(reason: &str) -> &str {
         "http_401" => "The receiver refused Brigalow\u{2019}s credentials (HTTP 401)",
         "http_403" => "The receiver rejected the signature or refused access (HTTP 403)",
         "http_404" => "The receiver\u{2019}s address wasn\u{2019}t found (HTTP 404)",
+        "http_408" => "The receiver gave up waiting for the message (HTTP 408)",
         "http_429" => "The receiver is rate-limiting Brigalow (HTTP 429)",
         "http_5xx" => "The receiver answered with a server error (HTTP 5xx)",
         "http_error" => "The receiver answered with an HTTP error",
-        "queue_full" => "Too many events were already waiting for the receiver",
+        "queue_full" => "Too many messages were already waiting for the receiver",
+        "too_old" => "Brigalow couldn\u{2019}t send it within a day",
         "secret_unavailable" => "Brigalow couldn\u{2019}t read the webhook secret",
         "secret_too_short" => "The webhook secret is shorter than 32 bytes",
         other => other,
@@ -224,6 +226,10 @@ fn notification_details(d: &Value, include_reason: bool) -> String {
         if let Some(reason) = d["reason"].as_str().filter(|s| !s.is_empty()) {
             parts.push(notification_reason(reason).to_string());
         }
+    }
+    // Entries from before version 1.121 don't say.
+    if let Some(tries) = d["tries"].as_i64().filter(|n| *n > 1) {
+        parts.push(format!("Tried {tries} times"));
     }
     parts.join(". ")
 }
@@ -1117,6 +1123,13 @@ mod tests {
         assert_eq!(
             failed.1,
             "Event: request.signed. The receiver answered with a server error (HTTP 5xx)"
+        );
+
+        let given_up =
+            serde_json::json!({"event": "request.signed", "reason": "timeout", "tries": 29});
+        assert_eq!(
+            describe(&entry("notification.failed", given_up), &people).1,
+            "Event: request.signed. The receiver didn\u{2019}t answer within 3 seconds. Tried 29 times"
         );
 
         let files = HashMap::from([(req_id, ("Deploy.ps1".into(), true))]);

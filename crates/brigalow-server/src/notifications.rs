@@ -1,7 +1,11 @@
 //! Informational lifecycle webhooks. Delivery never confers approval or signing authority.
-use crate::secret::Secret;
+//!
+//! A message is saved before it's sent, and tried again for a day if it doesn't arrive. One task for each organisation
+//! sends them one at a time, so a receiver that's away or slow never holds up signing or another organisation.
+use crate::{secret::Secret, signing};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use brigalow_core::policy::{RequestState, SignRequest};
+use brigalow_store::{webhooks::Webhook, within, Store, Tenant, PATIENCE};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
@@ -82,12 +86,23 @@ pub struct Config {
     #[serde(default)]
     pub events: Vec<String>,
 }
-/// How many events for one organisation can wait while its receiver is slow. After that they're recorded as failed.
-const WAITING: usize = 500;
+/// How many messages for one organisation can wait. After that, new ones are recorded as failed. It's far more than a busy
+/// day, and about a megabyte in the database.
+const MOST_WAITING: i64 = 5000;
+/// Nothing is sent once it's this old. Receivers have to remember what they've had for a little longer than this.
+const GIVE_UP: i64 = 24 * 3600;
+/// How long to wait after a message has failed this many times before: a minute, then longer, up to an hour.
+fn wait_after(tries: i32) -> i64 {
+    (60 << tries.clamp(0, 6)).min(3600)
+}
+/// How long to leave a receiver alone after this many tries in a row didn't arrive, whichever message it was. Without it,
+/// a long queue would mean trying a receiver that's away every three seconds, all day.
+fn pause(misses: u32) -> Duration {
+    Duration::from_secs((1 << misses.min(6)).min(60))
+}
 struct Endpoint {
-    /// One at a time, so a slow receiver holds up only its own organisation's events.
-    sending: tokio::sync::Semaphore,
-    room: Arc<tokio::sync::Semaphore>,
+    /// Says that there's something new, so it goes straight away.
+    wake: tokio::sync::Notify,
     url: url::Url,
     client: reqwest::Client,
     secret: Secret,
@@ -96,17 +111,19 @@ struct Endpoint {
 /// Shorter keys could be guessed.
 const SHORTEST_KEY: usize = 32;
 #[cfg(test)]
-pub(crate) const FAILURE_REASONS: [&str; 12] = [
+pub(crate) const FAILURE_REASONS: [&str; 14] = [
     "timeout",
     "connect_failed",
     "redirect_refused",
     "http_401",
     "http_403",
     "http_404",
+    "http_408",
     "http_429",
     "http_5xx",
     "http_error",
     "queue_full",
+    "too_old",
     "secret_unavailable",
     "secret_too_short",
 ];
@@ -118,6 +135,7 @@ fn classify_status(status: reqwest::StatusCode) -> Result<(), &'static str> {
         401 => Err("http_401"),
         403 => Err("http_403"),
         404 => Err("http_404"),
+        408 => Err("http_408"),
         429 => Err("http_429"),
         500..=599 => Err("http_5xx"),
         _ => Err("http_error"),
@@ -134,20 +152,47 @@ fn classify_error(err: &reqwest::Error) -> &'static str {
     }
 }
 
+/// Whether a message didn't arrive, and so is worth sending again. Any other answer means that the receiver got it and said
+/// no, or that the address is wrong. It would say the same about the same message an hour later.
+fn didnt_arrive(reason: &str) -> bool {
+    matches!(
+        reason,
+        "timeout"
+            | "connect_failed"
+            | "http_408"
+            | "http_429"
+            | "http_5xx"
+            | "secret_unavailable"
+            | "secret_too_short"
+    )
+}
+
+/// What the audit log keeps. There's one entry for each message, once it's known how it ended, and never one for each try.
 fn audit_outcome(
-    event: Event,
-    outcome: Result<(), &'static str>,
+    id: Uuid,
+    event: &str,
+    tries: i32,
+    outcome: Result<(), &str>,
 ) -> (&'static str, serde_json::Value) {
+    let mut details = serde_json::json!({"event": event, "event_id": id, "tries": tries});
     match outcome {
-        Ok(()) => (
-            "notification.delivered",
-            serde_json::json!({"event": event.as_str()}),
-        ),
-        Err(reason) => (
-            "notification.failed",
-            serde_json::json!({"event": event.as_str(), "reason": reason}),
-        ),
+        Ok(()) => ("notification.delivered", details),
+        Err(reason) => {
+            details["reason"] = reason.into();
+            ("notification.failed", details)
+        }
     }
+}
+/// What came of looking for something to send.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Turn {
+    Nothing,
+    /// The receiver took it, or said no to it. Either way, it's out of the queue.
+    Answered,
+    /// It goes again later, unless that was the last try.
+    Missed,
+    /// It had waited for a day, so it wasn't sent.
+    TooOld,
 }
 #[derive(Clone, Default)]
 pub struct Notifications(Arc<BTreeMap<Uuid, Endpoint>>);
@@ -204,8 +249,7 @@ impl Notifications {
                 .insert(
                     config.org,
                     Endpoint {
-                        sending: tokio::sync::Semaphore::new(1),
-                        room: Arc::new(tokio::sync::Semaphore::new(WAITING)),
+                        wake: Default::default(),
                         url,
                         client,
                         secret,
@@ -220,8 +264,16 @@ impl Notifications {
         Ok(Self(Arc::new(endpoints)))
     }
 
-    /// Sends in the background: whoever is signing never waits for a receiver.
-    fn emit(&self, tenant: &brigalow_store::Tenant, request: &SignRequest, event: Event) {
+    /// Which organisations have somewhere to send messages.
+    pub fn orgs(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.0.keys().copied()
+    }
+    pub fn has(&self, org: Uuid) -> bool {
+        self.0.contains_key(&org)
+    }
+
+    /// Saves the message in the background: whoever is signing never waits for that, or for a receiver.
+    fn emit(&self, tenant: &Tenant, request: &SignRequest, event: Event) {
         let Some(org) = request.principal.as_ref().map(|p| p.org_id) else {
             return;
         };
@@ -229,33 +281,115 @@ impl Notifications {
             return;
         }
         let (endpoints, tenant) = (self.0.clone(), tenant.clone());
-        let (id, project) = (request.submission.request_id, request.project);
+        let message = Webhook {
+            id: Uuid::new_v4(),
+            event: event.as_str().into(),
+            project: request.project,
+            request: request.submission.request_id,
+            tries: 0,
+            age: 0,
+            problem: None,
+        };
         tokio::spawn(async move {
             let Some(endpoint) = endpoints.get(&org) else {
                 return;
             };
-            let outcome = endpoint.deliver(org, id, project, event).await;
-            let (action, details) = audit_outcome(event, outcome);
-            let subject = id.to_string();
+            let m = &message;
+            let save = || tenant.queue_webhook(m.id, &m.event, m.project, m.request, MOST_WAITING);
+            let (tries, outcome) = match signing::persist(save, &signing::SAVE_AGAIN).await.0 {
+                Ok(true) => {
+                    endpoint.wake.notify_one();
+                    return;
+                }
+                Ok(false) => (0, Err("queue_full")),
+                // Nobody would hear at all otherwise. It may have been saved after all, and then it goes twice.
+                Err(why) => {
+                    tracing::warn!(%org, request = %m.request, %why, "couldn't save a webhook message, so it's only tried once");
+                    (1, endpoint.send(org, m).await)
+                }
+            };
+            let (action, details) = audit_outcome(m.id, &m.event, tries, outcome);
+            let subject = m.request.to_string();
             let noted = tenant.record("system", action, &subject, details);
-            if brigalow_store::within(brigalow_store::PATIENCE, noted)
-                .await
-                .is_err()
-            {
-                tracing::warn!(%org, %id, "couldn't record whether a webhook event was delivered");
+            if within(PATIENCE, noted).await.is_err() {
+                tracing::warn!(%org, request = %m.request, "couldn't record whether a webhook message arrived");
             }
         });
     }
 
-    pub fn requested(&self, tenant: &brigalow_store::Tenant, request: &SignRequest) {
+    /// Sends what's waiting for one organisation, until the server stops. An organisation with no receiver has one of these
+    /// too, because its webhook may have been turned off while messages were waiting.
+    pub async fn run(self, store: Store, org: Uuid) {
+        const LOOK_AGAIN: Duration = Duration::from_secs(20);
+        const NO_RECEIVER: Duration = Duration::from_secs(3600);
+        let tenant = store.tenant(org);
+        let mut misses = 0;
+        loop {
+            match within(PATIENCE, self.send_next(&tenant)).await {
+                Ok(Turn::Answered) => misses = 0,
+                Ok(Turn::TooOld) => {}
+                Ok(Turn::Missed) => {
+                    misses += 1;
+                    tokio::time::sleep(pause(misses)).await;
+                }
+                Ok(Turn::Nothing) => match self.0.get(&org) {
+                    Some(endpoint) => {
+                        let _ = tokio::time::timeout(LOOK_AGAIN, endpoint.wake.notified()).await;
+                    }
+                    None => tokio::time::sleep(NO_RECEIVER).await,
+                },
+                Err(why) => {
+                    tracing::warn!(%org, %why, "couldn't look for webhook messages to send; will retry");
+                    tokio::time::sleep(LOOK_AGAIN).await;
+                }
+            }
+        }
+    }
+
+    /// Sends one message, if one is due.
+    pub async fn send_next(&self, tenant: &Tenant) -> Result<Turn, brigalow_store::Error> {
+        let org = tenant.org();
+        let endpoint = self.0.get(&org);
+        let Some(message) = tenant.due_webhook(GIVE_UP, endpoint.is_none()).await? else {
+            return Ok(Turn::Nothing);
+        };
+        let m = &message;
+        let (turn, tries, outcome) = match endpoint.filter(|_| m.age < GIVE_UP) {
+            None => {
+                let why = m.problem.as_deref().unwrap_or("too_old");
+                (Turn::TooOld, m.tries, Err(why))
+            }
+            Some(endpoint) => match endpoint.send(org, m).await {
+                Err(why) if didnt_arrive(why) => {
+                    let wait = wait_after(m.tries);
+                    if m.age + wait < GIVE_UP {
+                        tenant.webhook_later(m.id, wait, why).await?;
+                        return Ok(Turn::Missed);
+                    }
+                    (Turn::Missed, m.tries + 1, Err(why))
+                }
+                outcome => (Turn::Answered, m.tries + 1, outcome),
+            },
+        };
+        if let Err(reason) = outcome {
+            tracing::warn!(%org, request = %m.request, event = %m.event, reason, tries, "a webhook message won't be sent again");
+        }
+        let (action, details) = audit_outcome(m.id, &m.event, tries, outcome);
+        // If this can't be saved, the message goes again in five minutes. That's why receivers have to look for repeats.
+        let save = || tenant.webhook_done(m, action, details.clone());
+        signing::persist(save, &signing::SAVE_AGAIN[..3]).await.0?;
+        Ok(turn)
+    }
+
+    pub fn requested(&self, tenant: &Tenant, request: &SignRequest) {
         self.emit(tenant, request, Event::ApprovalRequested);
     }
 
-    pub fn decided(&self, tenant: &brigalow_store::Tenant, request: &SignRequest) {
+    pub fn decided(&self, tenant: &Tenant, request: &SignRequest) {
         self.emit(tenant, request, Event::ApprovalDecided);
     }
 
-    pub fn finished(&self, tenant: &brigalow_store::Tenant, request: &SignRequest) {
+    pub fn finished(&self, tenant: &Tenant, request: &SignRequest) {
         let event = match request.state {
             RequestState::Signed => Event::RequestSigned,
             RequestState::Rejected => Event::RequestRejected,
@@ -267,34 +401,13 @@ impl Notifications {
     }
 }
 impl Endpoint {
-    async fn deliver(
-        &self,
-        org: Uuid,
-        id: Uuid,
-        project: Uuid,
-        event: Event,
-    ) -> Result<(), &'static str> {
-        let Ok(_room) = self.room.clone().try_acquire_owned() else {
-            return Err("queue_full");
-        };
-        self.send(org, id, project, event).await
-    }
-
-    /// One attempt. The event says which request to look at and nothing about its contents.
-    async fn send(
-        &self,
-        org: Uuid,
-        id: Uuid,
-        project: Uuid,
-        event: Event,
-    ) -> Result<(), &'static str> {
-        let Ok(_turn) = self.sending.acquire().await else {
-            return Err("queue_full");
-        };
+    /// One try. The message says which request to look at and nothing about its contents.
+    async fn send(&self, org: Uuid, message: &Webhook) -> Result<(), &'static str> {
         let body = serde_json::json!({
-            "version":1,"event":event.as_str(),"org":org,"request":id,"project":project,
-            // When it was sent, not when it happened: receivers refuse old messages, and this may have waited.
-            "event_id":Uuid::new_v4(),"at":crate::auth::now()
+            "version":1,"event":message.event,"org":org,"request":message.request,"project":message.project,
+            // The ID is the same for every try, so that the receiver knows it's had this one. The time is when this try was
+            // sent, not when it happened: receivers refuse old messages, and this may have waited for hours.
+            "event_id":message.id,"at":crate::auth::now()
         })
         .to_string();
         let key = match self.secret.read().await {
@@ -394,6 +507,7 @@ events = ["request.signed", "all"]
             (401, "http_401"),
             (403, "http_403"),
             (404, "http_404"),
+            (408, "http_408"),
             (429, "http_429"),
             (500, "http_5xx"),
             (502, "http_5xx"),
@@ -414,15 +528,53 @@ events = ["request.signed", "all"]
 
     #[test]
     fn audit_outcome_records_event_and_static_reason_only() {
-        let (action, details) = audit_outcome(Event::RequestSigned, Ok(()));
+        let id = Uuid::from_u128(7);
+        let (action, details) = audit_outcome(id, "request.signed", 3, Ok(()));
         assert_eq!(action, "notification.delivered");
-        assert_eq!(details, serde_json::json!({"event": "request.signed"}));
+        assert_eq!(
+            details,
+            serde_json::json!({"event": "request.signed", "event_id": id, "tries": 3})
+        );
 
-        let (action, details) = audit_outcome(Event::ApprovalRequested, Err("http_5xx"));
+        let (action, details) = audit_outcome(id, "approval.requested", 1, Err("http_5xx"));
         assert_eq!(action, "notification.failed");
         assert_eq!(
             details,
-            serde_json::json!({"event": "approval.requested", "reason": "http_5xx"})
+            serde_json::json!({"event": "approval.requested", "event_id": id, "tries": 1, "reason": "http_5xx"})
+        );
+    }
+
+    /// Only a message that nobody can have read goes again. A refusal would be the same the next time.
+    #[test]
+    fn what_didnt_arrive_goes_again_for_about_a_day() {
+        let again: Vec<_> = FAILURE_REASONS
+            .into_iter()
+            .filter(|r| didnt_arrive(r))
+            .collect();
+        assert_eq!(
+            again,
+            [
+                "timeout",
+                "connect_failed",
+                "http_408",
+                "http_429",
+                "http_5xx",
+                "secret_unavailable",
+                "secret_too_short"
+            ]
+        );
+        let (mut at, mut waits) = (0, vec![]);
+        while at + wait_after(waits.len() as i32) < GIVE_UP {
+            waits.push(wait_after(waits.len() as i32));
+            at += waits[waits.len() - 1];
+        }
+        assert_eq!(waits[..8], [60, 120, 240, 480, 960, 1920, 3600, 3600]);
+        assert!(at > 23 * 3600 && at < GIVE_UP);
+        assert_eq!(waits.len() + 1, 29, "the guide says how many tries");
+        assert_eq!(wait_after(i32::MAX), 3600);
+        assert_eq!(
+            [1, 2, 5, 6, 60].map(|n| pause(n).as_secs()),
+            [2, 4, 32, 60, 60]
         );
     }
 
@@ -458,10 +610,21 @@ events = ["request.signed", "all"]
         String::from_utf8(buf).unwrap()
     }
 
+    fn about(event: Event) -> Webhook {
+        Webhook {
+            id: Uuid::from_u128(4),
+            event: event.as_str().into(),
+            project: Uuid::from_u128(3),
+            request: Uuid::from_u128(2),
+            tries: 0,
+            age: 0,
+            problem: None,
+        }
+    }
+
     fn test_endpoint(url: &str, secret: Secret, timeout: Duration) -> Endpoint {
         Endpoint {
-            sending: tokio::sync::Semaphore::new(1),
-            room: Arc::new(tokio::sync::Semaphore::new(WAITING)),
+            wake: Default::default(),
             url: url::Url::parse(url).unwrap(),
             client: reqwest::Client::builder()
                 .no_proxy()
@@ -537,9 +700,7 @@ events = ["request.signed", "all"]
                 Secret::File(zeroize::Zeroizing::new(key.into())),
                 Duration::from_secs(2),
             );
-            let outcome = endpoint
-                .send(org, req_id, project, Event::RequestSigned)
-                .await;
+            let outcome = endpoint.send(org, &about(Event::RequestSigned)).await;
             assert_eq!(outcome, expected, "{response}");
             if let Err(reason) = outcome {
                 assert!(FAILURE_REASONS.contains(&reason));
@@ -559,7 +720,7 @@ events = ["request.signed", "all"]
                 assert_eq!(parsed["org"], serde_json::json!(org));
                 assert_eq!(parsed["request"], serde_json::json!(req_id));
                 assert_eq!(parsed["project"], serde_json::json!(project));
-                assert!(parsed["event_id"].as_str().is_some());
+                assert_eq!(parsed["event_id"], serde_json::json!(Uuid::from_u128(4)));
                 assert!(parsed["at"].as_i64().is_some());
 
                 let sig = head
@@ -579,10 +740,8 @@ events = ["request.signed", "all"]
     }
 
     #[tokio::test]
-    async fn delivery_classifies_timeout_connect_queue_and_secret_failures() {
+    async fn delivery_classifies_timeout_connect_and_secret_failures() {
         let org = Uuid::from_u128(1);
-        let req_id = Uuid::from_u128(2);
-        let project = Uuid::from_u128(3);
         let key = &"0123456789abcdef".repeat(3);
 
         // 1. Timeout when receiver stalls past client timeout.
@@ -598,8 +757,7 @@ events = ["request.signed", "all"]
             Duration::from_millis(120),
         );
         assert_eq!(
-            slow.send(org, req_id, project, Event::ApprovalRequested)
-                .await,
+            slow.send(org, &about(Event::ApprovalRequested)).await,
             Err("timeout")
         );
         slow_server.abort();
@@ -626,7 +784,7 @@ events = ["request.signed", "all"]
         let https_endpoint = https_notifications.0.get(&org).unwrap();
         assert_eq!(
             https_endpoint
-                .send(org, req_id, project, Event::ApprovalRequested)
+                .send(org, &about(Event::ApprovalRequested))
                 .await,
             Err("connect_failed")
         );
@@ -652,40 +810,24 @@ events = ["request.signed", "all"]
                 .0
                 .get(&org)
                 .unwrap()
-                .send(org, req_id, project, Event::ApprovalRequested)
+                .send(org, &about(Event::ApprovalRequested))
                 .await,
             Err("connect_failed")
         );
         let _ = bad_tls_server.await;
 
-        // 3. Queue full when all 500 permits are held.
-        let _held = https_endpoint
-            .room
-            .clone()
-            .acquire_many_owned(WAITING as u32)
-            .await
-            .unwrap();
-        assert_eq!(
-            https_endpoint
-                .deliver(org, req_id, project, Event::ApprovalRequested)
-                .await,
-            Err("queue_full")
-        );
-
-        // 4. Short secret refuses to send anything at all.
+        // 3. Short secret refuses to send anything at all.
         let short = test_endpoint(
             &format!("http://127.0.0.1:{closed_port}/notify"),
             Secret::File(zeroize::Zeroizing::new("too-short".into())),
             Duration::from_secs(1),
         );
         assert_eq!(
-            short
-                .send(org, req_id, project, Event::ApprovalRequested)
-                .await,
+            short.send(org, &about(Event::ApprovalRequested)).await,
             Err("secret_too_short")
         );
 
-        // 5. Unavailable Key Vault secret returns secret_unavailable.
+        // 4. Unavailable Key Vault secret returns secret_unavailable.
         // ManagedIdentity owns a blocking reqwest client, so build and drop it off the async worker.
         let vault = tokio::task::spawn_blocking(move || {
             let identity = brigalow_crypto::azure::ManagedIdentity::new(
@@ -711,7 +853,7 @@ events = ["request.signed", "all"]
         );
         assert_eq!(
             missing_secret
-                .send(org, req_id, project, Event::ApprovalRequested)
+                .send(org, &about(Event::ApprovalRequested))
                 .await,
             Err("secret_unavailable")
         );

@@ -29,14 +29,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(403)
             return
         event = json.loads(body)
-        if abs(time.time() - event["at"]) > 60 or event["event_id"] in seen:
-            self.send_error(409)
+        if abs(time.time() - event["at"]) > 60:
+            self.send_error(403)
             return
-        seen.add(event["event_id"])
+        with (root / "arrivals").open("a") as out:
+            out.write(event["event_id"] + "\n")
+        # Handled before, and the answer was lost. It's answered as if it were new, or it would be sent again.
+        if event["event_id"] in seen:
+            self.send_response(204)
+            self.end_headers()
+            return
         # Before the event is written down, because the test changes the answer as soon as it sees it.
-        status = int((root / "status").read_text())
+        status = (root / "status").read_text()
+        if status == "lost" or status.startswith("2"):
+            seen.add(event["event_id"])
         with (root / "events.jsonl").open("a") as out:
             out.write(json.dumps(event) + "\n")
+        if status in ("lost", "slow"):
+            # Brigalow waits three seconds for an answer.
+            time.sleep(4 if status == "slow" else 0)
+            self.close_connection = True
+            return
+        status = int(status)
         self.send_response(status)
         if status == 302:
             self.send_header("Location", "/redirected")
