@@ -313,6 +313,45 @@ async fn at_pol_07_a_wrong_policy_for_programs_stops_only_programs() {
     s.close().await;
 }
 
+/// Once it's signed, whoever its own policy names can stop it, and the reviewers of other files can't.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_pol_07_a_signed_file_is_stopped_by_its_own_reviewers() {
+    let mut s = Site::new().await;
+    let only = |who: &str| json!({"approvers":[who],"required":1,"ttl_seconds":600});
+    s.policy("kind-jo", s.key, only("kind-jo")).await;
+    s.policy("kind-kim", s.key, only("kind-kim")).await;
+    let binding = Binding {
+        review_policy: "kind-jo".into(),
+        ..s.service.bindings[0].clone()
+    };
+    s.service.bindings = std::sync::Arc::new(vec![binding]);
+    s.starts_with(None, Some("kind-kim"));
+    let exe = s.sends("Tool.exe", &program(1)).await;
+    let script = s.sends("Change.ps1", b"RISKY").await;
+    for id in [exe, script] {
+        assert_eq!(s.status(id).await, "awaiting_approval");
+    }
+    assert_eq!(s.approves(&s.kim, exe).await, "signed");
+    assert_eq!(s.approves(&s.jo, script).await, "signed");
+    for (id, can, cannot) in [(exe, &s.kim, &s.jo), (script, &s.jo, &s.kim)] {
+        let page = format!("scripts/{id}");
+        assert!(!s.html(cannot, &page).await.contains("Stop this file"));
+        assert!(s.html(can, &page).await.contains("Stop this file"));
+        let org = s.f.orgs[0];
+        let path = format!("/orgs/{org}/scripts/{id}/stop");
+        for (who, status) in [(cannot, 403), (can, 303)] {
+            let body = format!("csrf={}&reason=It+is+harmful", who.1);
+            let kind = "application/x-www-form-urlencoded";
+            let origin = "https://brigalow.test";
+            let done = folders::post(&s.f, who, &path, origin, kind, body.into()).await;
+            assert_eq!(done.0, status);
+        }
+        let now = settle(&s.f, &s.author, id).await;
+        assert_eq!(now["blocked_since_signed"], true);
+    }
+    s.close().await;
+}
+
 /// A build's credential is for one policy, and the checks still choose which one its file needs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn at_pol_07_a_build_cant_choose_an_easier_rule() {

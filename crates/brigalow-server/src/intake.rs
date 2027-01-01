@@ -396,8 +396,8 @@ impl Service {
         let mine = self.bindings.iter().filter(|b| b.org == org);
         mine.map(|b| b.project).collect()
     }
-    pub(crate) fn review_policy(&self, org: Uuid, project: Uuid) -> Option<&str> {
-        self.binding(org, project).map(|b| b.review_policy.as_str())
+    pub(crate) fn review_policy(&self, org: Uuid, project: Uuid, kind: Kind) -> Option<&str> {
+        self.binding(org, project).map(|b| b.reviewed_under(kind))
     }
     pub(crate) fn bindings(&self) -> impl Iterator<Item = &Binding> {
         self.bindings.iter()
@@ -2840,9 +2840,12 @@ fn stop_and_care<'a>(
         if (shown_signed(listed) || page.waits) && !asked {
             let owner = state.store.tenant(p.org_id).owners(&[id]).await?;
             let owner = owner.get(&id).and_then(|(owner, _)| owner.as_deref());
-            let (project, maker) = (listed.intake.project, from.credential_owner.as_deref());
+            let (what, maker) = (
+                (listed.intake.project, page.kind),
+                from.credential_owner.as_deref(),
+            );
             page.can_stop =
-                crate::again::may_stop(state, p, project, &from.actor, maker, owner).await?;
+                crate::again::may_stop(state, p, what, &from.actor, maker, owner).await?;
         }
         if outcome::state(listed) == "signed" {
             let care = crate::owners::view(state, p, id, &from.actor, current).await?;
@@ -3042,7 +3045,7 @@ async fn page(
         let by = file.read.iter().map(|(who, _)| who.as_str());
         let people = People::load(&tenant, &session.principal.actor, by).await?;
         let reviews = page.deleted.is_none()
-            && crate::again::reviews(&state, &session.principal, file.project).await?;
+            && crate::again::reviews(&state, &session.principal, file.project, page.kind).await?;
         page.tell(crate::again::news(
             &file,
             &session.principal,

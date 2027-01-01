@@ -15,7 +15,7 @@ use axum::{
 };
 use brigalow_core::{
     block_list::{covers, Refused},
-    intake::Starts,
+    intake::{kind, Kind, Starts},
     rbac::{Action, Principal},
 };
 use brigalow_crypto::{artifact, office, program};
@@ -144,7 +144,8 @@ impl Older {
         files: Vec<(Uuid, String, bool)>,
         link: String,
     ) -> std::result::Result<Self, Error> {
-        let can_ask = reviews(state, p, project).await?;
+        // Only a script starts other files, so only scripts are ever asked about.
+        let can_ask = reviews(state, p, project, Kind::Script).await?;
         let asked = state.intake.as_ref().map(|s| s.asked().clone());
         let asked = asked.unwrap_or_default();
         let how = files.iter().map(|(id, ..)| asked.get(&(p.org_id, *id)));
@@ -181,7 +182,7 @@ pub(crate) async fn ask(
     subject: Uuid,
     files: Vec<Uuid>,
 ) -> Result<()> {
-    if !reviews(state, p, project).await? {
+    if !reviews(state, p, project, Kind::Script).await? {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let service = state.intake.as_ref();
@@ -465,18 +466,19 @@ pub(crate) fn news(file: &LaterFile, p: &Principal, reviews: bool, people: &Peop
         found_at: file.found_at,
     }
 }
-/// Whether this person can review files in a project: an approver, and one its policy names if it names any. One is
-/// enough, even where a new upload would need two, because the file is already signed.
+/// Whether this person can review files of this kind in a project: an approver, and one the policy for them names if it
+/// names any. One is enough, even where a new upload would need two, because the file is already signed.
 pub(crate) async fn reviews(
     state: &AppState,
     p: &Principal,
     project: Uuid,
+    kind: Kind,
 ) -> std::result::Result<bool, Error> {
     if !p.human || !p.allows(Action::Approve) {
         return Ok(false);
     }
     let service = state.intake.as_ref();
-    let Some(policy) = service.and_then(|s| s.review_policy(p.org_id, project)) else {
+    let Some(policy) = service.and_then(|s| s.review_policy(p.org_id, project, kind)) else {
         return Ok(false);
     };
     let policy = state
@@ -487,15 +489,17 @@ pub(crate) async fn reviews(
     let rule = policy.and_then(|policy| policy.approval);
     Ok(rule.is_some_and(|rule| rule.names(&p.actor)))
 }
-/// Whether this person reviews files in any of these projects.
+/// Whether this person reviews files of any kind in any of these projects.
 pub(crate) async fn reviews_any(
     state: &AppState,
     p: &Principal,
     projects: impl IntoIterator<Item = Uuid>,
 ) -> std::result::Result<bool, Error> {
     for project in projects.into_iter().collect::<BTreeSet<_>>() {
-        if reviews(state, p, project).await? {
-            return Ok(true);
+        for kind in [Kind::Script, Kind::Macros, Kind::Program] {
+            if reviews(state, p, project, kind).await? {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -557,7 +561,7 @@ pub(crate) async fn counts(
 pub(crate) async fn may_stop(
     state: &AppState,
     p: &Principal,
-    project: Uuid,
+    (project, kind): (Uuid, Kind),
     uploader: &str,
     maker: Option<&str>,
     owner: Option<&str>,
@@ -567,16 +571,22 @@ pub(crate) async fn may_stop(
             || uploader == p.actor
             || maker == Some(&p.actor)
             || owner == Some(&p.actor)
-            || reviews(state, p, project).await?))
+            || reviews(state, p, project, kind).await?))
 }
 /// Stops a signed file, and every signed copy of it, for someone who can stop them all. That includes ones still waiting
 /// for a reviewer, so nobody can use this to hold up someone else's.
-async fn halt(state: &AppState, p: &Principal, id: Uuid, reason: &str) -> Result<Response> {
+async fn halt(
+    state: &AppState,
+    p: &Principal,
+    (id, kind): (Uuid, Kind),
+    reason: &str,
+) -> Result<Response> {
     let page = format!("/orgs/{}/scripts/{id}", p.org_id);
     let tenant = state.store.tenant(p.org_id);
     for (project, uploader, maker, owner) in tenant.copies(id).await? {
         let (maker, owner) = (maker.as_deref(), owner.as_deref());
-        if !may_stop(state, p, project, &uploader, maker, owner).await? {
+        // A copy has the same content, so it's the same kind.
+        if !may_stop(state, p, (project, kind), &uploader, maker, owner).await? {
             return refuse(
                 page,
                 "Ask an administrator to stop it",
@@ -616,8 +626,8 @@ pub async fn stop(
     let maker = from.credential_owner.as_deref();
     let owner = state.store.tenant(org).owners(&[id]).await?.remove(&id);
     let owner = owner.and_then(|(owner, _)| owner);
-    let project = listed.intake.project;
-    if !may_stop(&state, p, project, &from.actor, maker, owner.as_deref()).await? {
+    let what = (listed.intake.project, kind(&listed.intake.name));
+    if !may_stop(&state, p, what, &from.actor, maker, owner.as_deref()).await? {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     let page = format!("/orgs/{org}/scripts/{id}");
@@ -636,7 +646,7 @@ pub async fn stop(
         Err(Error::Conflict | Error::NotFound) => {}
         Err(other) => return Err(other.into()),
     }
-    halt(&state, p, id, &reason).await
+    halt(&state, p, (id, what.1), &reason).await
 }
 const SAY_WHY: &str = "Nothing was changed. Whoever uploaded it needs to know what\u{2019}s wrong, and the reason goes in the audit log.";
 fn refuse(page: String, heading: &'static str, advice: &'static str) -> Result<Response> {
@@ -733,11 +743,12 @@ pub async fn read(
     let file = tenant.found_later(Which::One(id)).await?.pop();
     let file = file.ok_or(WebError(StatusCode::NOT_FOUND))?;
     // As for any other decision: never someone's own upload, and only the project's reviewers.
-    if !reviews(&state, p, file.project).await? || !file.independent_of(&p.actor) {
+    let kind = kind(&file.name);
+    if !reviews(&state, p, file.project, kind).await? || !file.independent_of(&p.actor) {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
     if let Some(reason) = reason {
-        return halt(&state, p, id, &reason).await;
+        return halt(&state, p, (id, kind), &reason).await;
     }
     match tenant.read_later(&p.actor, id, form.found).await {
         Ok(()) => Ok(Redirect::to(&page).into_response()),

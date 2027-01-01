@@ -215,7 +215,7 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     assert!(page.contains(none));
     // No build is trusted without one here, so there's nothing to warn about.
     assert!(page.contains("Builds that need no token") && page.contains("None are trusted"));
-    assert!(!page.contains("see whether a branch is protected"));
+    assert!(!page.contains("see how a branch is protected"));
     let mut made = vec![];
     for _ in 0..2 {
         let ends = auth::now() + 3600;

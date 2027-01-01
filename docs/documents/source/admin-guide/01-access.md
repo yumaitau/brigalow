@@ -411,6 +411,7 @@ You may want one reviewer for a script and two for a program. People can still u
 - **Another name doesn't get a file an easier rule.** Brigalow looks inside each file, and refuses one that isn't what its name says.
 - **In a folder, each file has its own rule.** A script may be signed while a workbook beside it waits for a second person. Programs can't be sent in a folder, as before.
 - **A mistake only stops that kind.** If the policy isn't there, has no approvers, is for something else or has a key that's off, programs can't be signed, and scripts still can. **Policies** says which. Files sent meanwhile end as **Couldn't finish**, or wait and can't be signed, so they have to be sent again once it's fixed. They never fall back to the easier rule.
+- **Afterwards too:** the people that a program's policy names can stop it once it's signed. Reviewers of other files can't, unless they uploaded it or are administrators.
 - **When you replace the signing key,** make new ones of these too. SOP 8 has the steps.
 - **It's one rule for each kind.** There isn't one for each team, or for what the checks found.
 
