@@ -39,7 +39,8 @@ LOOKS = (
     ({"name": "1280", "width": 1280, "rules": True},),
     ({"name": "320", "width": 320, "rules": True},),
     ({"name": "1280 in dark colours", "width": 1280, "rules": True, "dark": True},),
-    ({"name": "800", "width": 800}, {"name": "640", "width": 640}, {"name": "320 with more space in the text", "width": 320, "spaced": True}),
+    ({"name": "800", "width": 800}, {"name": "640", "width": 640}),
+    tuple({"name": f"{width} with more space in the text", "width": width, "spaced": True} for width in (320, 800, 1280)),
 )
 KINDS = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2"}
 # Opens each page in a frame of the right width, runs axe-core inside it, and sends back what it says.
@@ -59,9 +60,15 @@ function cutOff(e, view, width) {
 // Text that doesn't fit the box it's in, where the box hides the rest.
 function hidden(e, view) {
   const style = view.getComputedStyle(e);
-  if (!['hidden', 'clip'].includes(style.overflowY) || e.clientHeight <= 2 || e.clientWidth <= 2 || !e.textContent.trim()) return false;
-  return e.scrollHeight > e.clientHeight + 2;
+  if (e.clientHeight <= 2 || e.clientWidth <= 2 || !e.textContent.trim()) return false;
+  const hides = way => ['hidden', 'clip'].includes(way);
+  return (hides(style.overflowY) && e.scrollHeight > e.clientHeight + 2) || (hides(style.overflowX) && e.scrollWidth > e.clientWidth + 2);
 }
+// axe-core can't tell what's behind some text: a soft change of colour, a bar that floats over the page, the arrow in a list
+// to choose from, a popover that it doesn't know is on top, a line of code that's wider than the page, or a line that's drawn beside it. Without those it can. Anything it still can't decide is a problem, apart
+// from a single character, which is never on its own here.
+const PLAIN = '.app{background:none!important}.sidebar{background:var(--side)!important}.decide{position:static!important}.lock-warning{z-index:9!important}select{background-image:none!important}code{display:block!important;white-space:pre-wrap!important}';
+const SINGLE = ['nonBmp', 'shortTextContent'];
 const SPACING = '*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}p{margin-bottom:2em!important}';
 (async () => {
   const pages = %s, looks = %s, group = %s, found = [];
@@ -75,12 +82,35 @@ const SPACING = '*{line-height:1.5!important;letter-spacing:.12em!important;word
       await soon('Opening it', new Promise(done => { frame.onload = done; document.body.append(frame); }));
       const inside = frame.contentDocument;
       if ([...inside.querySelectorAll('link[rel=stylesheet]')].some(l => !l.sheet)) throw 'Its styles did not load';
-      if (dark) inside.documentElement.style.colorScheme = 'dark';
+      inside.documentElement.style.colorScheme = dark ? 'dark' : 'light';
       if (spaced) { const more = inside.createElement('style'); more.textContent = SPACING; inside.head.append(more); }
       if (rules) await soon('Loading axe-core', new Promise((done, fail) => { const s = inside.createElement('script'); s.src = '/axe.js'; s.onload = done; s.onerror = fail; inside.head.append(s); }));
       const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
       const look = async part => {
-        const result = !rules ? { violations: [] } : await soon('Checking it', frame.contentWindow.axe.run(part, { runOnly: { type: 'tag', values: tags } }));
+        const axe = frame.contentWindow.axe, result = { violations: [] };
+        if (rules) {
+          const most = await soon('Checking it', axe.run(part, { runOnly: { type: 'tag', values: tags }, rules: { 'color-contrast': { enabled: false } } }));
+          const plain = inside.createElement('style');
+          plain.textContent = PLAIN;
+          inside.head.append(plain);
+          const colours = what => soon('Checking its colours', axe.run(what, { runOnly: ['color-contrast'], checks: { 'color-contrast': { options: { ignorePseudo: true } } } }));
+          const unsure = found => found.incomplete.flatMap(v => v.nodes).filter(n => !SINGLE.includes(n.any[0]?.data?.messageKey));
+          const first = await colours(part);
+          result.violations = [...most.violations, ...first.violations];
+          // Something partly out of sight, in a row that scrolls sideways, can be decided once it's in view and no open list of
+          // filters is in front of it.
+          for (const node of unsure(first)) {
+            const e = inside.querySelector(node.target[0]);
+            e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+            const lists = [...inside.querySelectorAll('.filter[open]')].filter(list => !list.contains(e));
+            for (const list of lists) list.open = false;
+            const again = await colours(e);
+            for (const list of lists) list.open = true;
+            result.violations.push(...again.violations);
+            if (unsure(again).length) result.violations.push({ id: 'contrast-not-decided', help: 'axe-core could not tell whether this can be read', nodes: unsure(again) });
+          }
+          plain.remove();
+        }
         for (const v of result.violations) for (const n of v.nodes) found.push({ page, look: name, rule: v.id, help: v.help, html: n.html.slice(0, 160) });
         for (const e of part.querySelectorAll('*')) if (cutOff(e, frame.contentWindow, width)) found.push({ page, look: name, rule: 'reflow', help: 'Part of this is off the side of the screen', html: e.outerHTML.slice(0, 160) });
         if (spaced) for (const e of part.querySelectorAll('*')) if (hidden(e, frame.contentWindow)) found.push({ page, look: name, rule: 'text-spacing', help: 'Some of this text is hidden when it has more space', html: e.outerHTML.slice(0, 160) });
@@ -88,9 +118,10 @@ const SPACING = '*{line-height:1.5!important;letter-spacing:.12em!important;word
       // axe-core skips what nobody can see, so open everything that starts closed.
       for (const e of inside.querySelectorAll('details')) e.open = true;
       await look(inside);
-      for (const box of inside.querySelectorAll('[popover]')) { box.showPopover(); await look(box); box.hidePopover(); }
+      for (const box of inside.querySelectorAll('[popover]:not([data-lock-warning])')) { box.showPopover(); await look(box); box.hidePopover(); }
       const warning = inside.querySelector('[data-lock-warning]');
-      if (warning) { warning.replaceChildren(inside.querySelector('[data-lock-words]').content.cloneNode(true)); await look(warning); }
+      if (inside.querySelector('[data-lock]') && !warning) throw 'It locks without a warning';
+      if (warning) { warning.replaceChildren(inside.querySelector('[data-lock-words]').content.cloneNode(true)); warning.showPopover(); await look(warning); }
       checked += 1;
     } catch (error) { found.push({ page, look: name, rule: 'could-not-check', help: String(error), html: '' }); }
     frame.remove();
@@ -164,7 +195,7 @@ def main():
             pass
 
     class Server(http.server.ThreadingHTTPServer):
-        # Four browsers ask at once. One that's turned away would show a page without its styles.
+        # Five browsers ask at once. One that's turned away would show a page without its styles.
         request_queue_size = 512
         daemon_threads = True
 

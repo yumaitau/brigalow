@@ -21,7 +21,7 @@
 {% if let Some(support) = &shell.support %}<aside aria-label="Help desk">{% include "_support.html" %}</aside>{% endif %}
 </div>
 <div class="workspace">
-{% if shell.lock.is_some() %}<div class="lock-warning" role="alert" data-lock-warning></div><template data-lock-words><p><strong>This page is about to lock,</strong> because nobody has used it for a while.</p><button data-slot="button" type="button">Keep it open</button></template>{% endif %}
+{% if shell.lock.is_some() %}<div class="lock-warning" role="alert" popover="manual" data-lock-warning></div><p class="unseen" role="status" data-lock-aloud></p><template data-lock-words><p><strong>This page is about to lock,</strong> because nobody has used it for a while.</p><button data-slot="button" type="button">Keep it open</button></template>{% endif %}
 <header class="topbar">
 <p class="topbar-org">{% if shell.logo %}<img class="topbar-logo" src="/static/organisation-logo" alt="">{% endif %}{{ shell.org_name }}</p>
 <p class="topbar-person">{% if let Some(name) = &shell.name %}<strong>{{ name }}</strong>{% endif %}{{ shell.role }}</p>

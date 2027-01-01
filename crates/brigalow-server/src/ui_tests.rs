@@ -4,7 +4,7 @@ use crate::{
     approvals::{group, Entry, Pending, QueueTemplate, RequestTemplate, Settled},
     folders, help,
     intake::{
-        choices, filter, view, ListTemplate, ListedSince, PageTemplate, Reading, Row, Show,
+        choices, filter, view, ListTemplate, ListedSince, PageTemplate, Reading, Row, Said, Show,
         Summary, Takes,
     },
     log::{self, Group, LogTemplate},
@@ -1608,6 +1608,7 @@ fn list(viewer: &str, show: Show, rows: Vec<Row>) -> ListTemplate {
         busy,
         rows,
         errors: vec![],
+        said: Said::default(),
         accepted: 0,
         endings: vec![],
         max_files: 20,
@@ -1992,6 +1993,7 @@ fn pages() -> Vec<(&'static str, String)> {
                             "Save the script as UTF-8 with BOM.".into(),
                         ),
                     ],
+                    said: Said::new(Some("CHG0031337"), None),
                     accepted: 1,
                     ..list("sam", Show::All, rows("sam"))
                 }

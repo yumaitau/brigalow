@@ -538,6 +538,10 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(!read(made_up, &author).await.contains(ENDINGS));
     let (status, _, page) = upload(&f, &author, &[("Linux.ps1", unix), ("notes.txt", b"x")]).await;
     assert!(status == 422 && page.contains("<li>Linux.ps1</li>"));
+    // What they typed is still there, with its characters made safe.
+    let from = "https://example.test/build/7 <b>";
+    let (status, _, page) = upload_from(&f, &author, from, &[("notes.txt", b"x")]).await;
+    assert!(status == 422 && page.contains("https://example.test/build/7 &#60;b&#62;"));
 
     // Other submitters and tenants cannot tell it exists.
     for path in [

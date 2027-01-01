@@ -595,8 +595,8 @@ pub(crate) fn refusal(name: &str, takes: Takes) -> Option<String> {
 /// What the uploader says about a file.
 #[derive(Clone, Default)]
 pub(crate) struct Said {
-    reference: Option<String>,
-    origin: Option<String>,
+    pub(crate) reference: Option<String>,
+    pub(crate) origin: Option<String>,
 }
 impl Said {
     pub(crate) fn new(reference: Option<&str>, origin: Option<&str>) -> Self {
@@ -1823,6 +1823,8 @@ pub(crate) struct ListTemplate {
     pub only: Option<Vec<String>>,
     pub rows: Vec<Row>,
     pub errors: Vec<(String, String)>,
+    /// What they typed about the files that weren't taken, so that they don't have to type it again.
+    pub said: Said,
     pub accepted: usize,
     /// The names of scripts this person just uploaded that have Mac or Linux line endings.
     pub endings: Vec<String>,
@@ -1855,7 +1857,7 @@ async fn render_list(
     org: Uuid,
     session: &brigalow_store::identity::Credential,
     (show, search): (Show, &str),
-    (errors, accepted): (Vec<(String, String)>, usize),
+    (errors, said, accepted): (Vec<(String, String)>, Said, usize),
     endings: &[Uuid],
 ) -> Result<Html<String>> {
     let p = &session.principal;
@@ -1909,6 +1911,7 @@ async fn render_list(
             busy,
             rows,
             errors,
+            said,
             accepted,
             endings,
             max_files: MAX_FILES,
@@ -1933,7 +1936,15 @@ async fn list(
         .filter_map(|id| id.parse().ok())
         .collect();
     let shown = (query.show, search.as_str());
-    render_list(&state, org, &session, shown, (vec![], 0), &endings).await
+    render_list(
+        &state,
+        org,
+        &session,
+        shown,
+        (vec![], Said::default(), 0),
+        &endings,
+    )
+    .await
 }
 /// Reads a bounded UTF-8 text field so a forged multipart request cannot buffer megabytes before CSRF checks.
 async fn field_text(mut field: axum::extract::multipart::Field<'_>, max: usize) -> Result<String> {
@@ -2042,7 +2053,7 @@ async fn upload_form(
         }
     }
     if !errors.is_empty() {
-        let (shown, uploaded) = ((Show::All, ""), (errors, accepted));
+        let (shown, uploaded) = ((Show::All, ""), (errors, said, accepted));
         let page = render_list(&state, org, &session, shown, uploaded, &endings).await?;
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
     }
