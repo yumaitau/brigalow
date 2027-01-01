@@ -10,6 +10,8 @@ use brigalow_crypto::{certificates, software::Software, Algorithm, Certified, Ke
 use std::{path::PathBuf, process::Command, sync::Mutex};
 
 const PROFILE: &str = "1.3.6.1.4.1.311.97.1.3.1.11.22.33";
+/// The profile for uploads. Every other one signs by hash.
+const UPLOADS: Uuid = Uuid::from_u128(0x0a25_0001);
 const ANOTHER_CUSTOMER: &str = "1.3.6.1.4.1.311.97.1.3.1.44.55.66";
 
 struct Issuer {
@@ -35,7 +37,10 @@ impl KeyBackend for Rotating {
         Ok(Key {
             id,
             algorithm: Algorithm::Rsa3072,
-            purpose: Purpose::Test,
+            purpose: match id {
+                UPLOADS => Purpose::Intake,
+                _ => Purpose::Test,
+            },
         })
     }
     fn public_key(&self, _: &Key) -> Outcome<Vec<u8>> {
@@ -208,17 +213,16 @@ async fn at_azs_01_replaced_certificates_are_pinned_to_one_profile_and_root() {
     assert_eq!(policy.0, 201, "{}", policy.2);
     let policy = serde_json::from_str::<Value>(&policy.2).unwrap()["id"].clone();
     // Microsoft's service is only asked for SHA-256. The same policy without another hash is fine.
-    let uploads = Uuid::new_v4();
     let keys = format!("/v1/orgs/{org}/projects/{project}/keys");
     let key =
-        json!({"remote_key":uploads,"algorithm":"rsa3072","purpose":"intake","offline":false});
+        json!({"remote_key":UPLOADS,"algorithm":"rsa3072","purpose":"intake","offline":false});
     assert_eq!(json_as(&f, &keys, &custodian, key).await.0, 201);
     for name in ["certificate", "activate"] {
-        let path = format!("/v1/orgs/{org}/keys/{uploads}/{name}");
+        let path = format!("/v1/orgs/{org}/keys/{UPLOADS}/{name}");
         assert_eq!(json_as(&f, &path, &custodian, json!({})).await.0, 200);
     }
     for (digest, status) in [("sha384", 422), ("sha256", 201)] {
-        let body = json!({"name":"managed-uploads","key":uploads,"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"required","digest":digest});
+        let body = json!({"name":"managed-uploads","key":UPLOADS,"purpose":"intake","claims":{},"algorithms":["rsa3072"],"timestamp":"required","digest":digest});
         let policies = format!("/v1/orgs/{org}/projects/{project}/policies");
         let made = json_as(&f, &policies, &admin, body).await;
         assert_eq!(made.0, status, "{digest} {}", made.2);
