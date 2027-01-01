@@ -140,6 +140,10 @@ pub(crate) struct Shell {
     pub to_read: i64,
     pub now_blocked: i64,
     pub can_manage_users: bool,
+    /// Whether anybody here has a role in one project. Sentences about who can see or approve something depend on it.
+    pub teams: bool,
+    /// Whether this person only reaches some projects.
+    pub limited: bool,
     /// People who signed in and are waiting for an administrator.
     pub to_admit: i64,
     /// True for key custodians, project administrators, organisation administrators and auditors.
@@ -241,10 +245,12 @@ impl Shell {
                 let roles = p.roles_in(*project).into_iter();
                 roles.map(move |r| format!("{} in {name}", crate::users::role_name(r)))
             });
-            let all = Some(role)
-                .filter(|r| !r.is_empty())
-                .into_iter()
-                .chain(theirs);
+            // Otherwise "Approver, Auditor in Payroll" would read as if both were only there.
+            let everywhere = p.roles.iter().map(|r| {
+                let role = crate::users::role_name(*r);
+                format!("{role} everywhere")
+            });
+            let all = everywhere.chain(theirs);
             role = all.collect::<Vec<_>>().join(", ");
         }
         let to_review = if p.allows_somewhere(Action::Approve) {
@@ -274,6 +280,8 @@ impl Shell {
                 to_read,
                 now_blocked,
                 can_manage_users: session.principal.allows(Action::ManageIdentity),
+                teams: crate::teams::on(state, &tenant).await?,
+                limited: p.is_limited(),
                 to_admit: if session.principal.allows(Action::ManageIdentity) {
                     tenant.waiting_for_access().await?
                 } else {
@@ -401,7 +409,7 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
         // It says the same whether or not the file exists, so nobody learns that from it.
         StatusCode::NOT_FOUND if path.contains("/scripts/") || path.contains("/folders/") => (
             "Page not found",
-            "It may not exist, or your account may not be allowed to see it. If a build sent the file, only reviewers, auditors and administrators can open it, and the build\u{2019}s log says what to fix. If a colleague sent it, ask them.",
+            "It may not exist, or your account may not be allowed to see it. If a build sent the file, only administrators and its project\u{2019}s reviewers and auditors can open it, and the build\u{2019}s log says what to fix. If a colleague sent it, ask them.",
         ),
         StatusCode::NOT_FOUND => (
             "Page not found",

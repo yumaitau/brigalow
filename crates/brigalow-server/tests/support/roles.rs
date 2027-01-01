@@ -9,6 +9,9 @@ use brigalow_core::{audit::Verifier, intake::WithoutReview};
 use brigalow_server::intake::{Binding, Service};
 use brigalow_store::{Whole, Why};
 
+#[path = "members.rs"]
+mod members;
+
 type Who = (String, String);
 
 struct Teams {

@@ -24,8 +24,8 @@ use uuid::Uuid;
 /// How long an answer from the sign-in service counts for, in seconds.
 pub(crate) const COUNTS_FOR: i64 = 300;
 const MOST: usize = 65_536;
-/// More than any of these pages has.
-const MOST_FIELDS: usize = 200;
+/// More than any of these pages has. The most is one person's roles, with a tick for each in every project.
+pub(crate) const MOST_FIELDS: usize = 1000;
 
 /// The browser goes to the sign-in service from this page. A form can't be sent on to another site.
 #[derive(Template)]

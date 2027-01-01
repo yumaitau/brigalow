@@ -322,19 +322,6 @@ pub async fn page(
         }
         _ => None,
     };
-    let approval_summary = match &request.approval {
-        Some(a) if a.rule.any_reviewer() => format!(
-            "Needs {} approval{} from anyone with the Approver role. One rejection stops it.",
-            a.rule.required,
-            if a.rule.required == 1 { "" } else { "s" },
-        ),
-        Some(a) => format!(
-            "Needs {} of {} named reviewers. One rejection stops it.",
-            a.rule.required,
-            a.rule.approvers.len(),
-        ),
-        None => "This policy doesn\u{2019}t need approval.".into(),
-    };
     let (key_id, algorithm, trust) = match &request.key {
         Some(key) => (
             key.key.id.to_string(),
@@ -357,6 +344,20 @@ pub async fn page(
     let decided = progress.iter().flat_map(|p| &p.decisions);
     let names = involved(&request).chain(decided.map(|d| d.actor.as_str()));
     let people = People::load(&tenant, &session.principal.actor, names).await?;
+    let approval_summary = match &request.approval {
+        Some(a) if a.rule.any_reviewer() => format!(
+            "Needs {} approval{} from {}. One rejection stops it.",
+            a.rule.required,
+            if a.rule.required == 1 { "" } else { "s" },
+            people.anyone(),
+        ),
+        Some(a) => format!(
+            "Needs {} of {} named reviewers. One rejection stops it.",
+            a.rule.required,
+            a.rule.approvers.len(),
+        ),
+        None => "This policy doesn\u{2019}t need approval.".into(),
+    };
     let (mut status, mut tone) = status(request.state, request.failure.as_deref());
     if crate::again::blocked(&state, org, &[id])
         .await?

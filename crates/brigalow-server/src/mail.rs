@@ -2336,14 +2336,13 @@ pub(crate) async fn tell_of_powers(
     org: Uuid,
     by: &str,
     to: &User,
-    given: &[Role],
+    given: &[String],
 ) -> Result<(), brigalow_store::Error> {
     if given.is_empty() || of(state, org).is_none() {
         return Ok(());
     }
     let tenant = state.store.whole(org, Why::Email);
-    let roles: Vec<_> = given.iter().map(|r| crate::users::role_name(*r)).collect();
-    let details = json!({ "name": to.name, "login": to.login, "roles": roles.join(", ") });
+    let details = json!({ "name": to.name, "login": to.login, "roles": given.join(", ") });
     let at = Uuid::new_v4();
     for user in tenant.users().await? {
         if !user.access.blocked && principal(org, &user).allows(Action::ManageIdentity) {

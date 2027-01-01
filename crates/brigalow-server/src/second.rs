@@ -61,7 +61,11 @@ pub(crate) async fn may_activate(
         .is_some_and(|by| by != actor))
 }
 /// What the Users page says when there aren't enough people for this.
-pub(crate) fn too_few(users: &[brigalow_store::access::User]) -> Vec<String> {
+pub(crate) fn too_few(
+    org: Uuid,
+    users: &[brigalow_store::access::User],
+    teams: Option<&crate::teams::Names>,
+) -> Vec<String> {
     use brigalow_core::rbac::Role;
     let few = |roles: &[Role]| {
         let able = users.iter().filter(|u| {
@@ -73,7 +77,10 @@ pub(crate) fn too_few(users: &[brigalow_store::access::User]) -> Vec<String> {
     };
     let mut said = vec![];
     // Project administrators can make policies too, so they can confirm them.
-    if few(&[Role::OrgAdmin, Role::ProjectAdmin]) {
+    if let Some(names) = teams {
+        // Somebody can be one in a single project, and that's enough for its policies.
+        said.extend(crate::teams::too_few(org, users, names));
+    } else if few(&[Role::OrgAdmin, Role::ProjectAdmin]) {
         said.push(
             "A new policy needs a second administrator to confirm it, and there aren\u{2019}t two."
                 .into(),

@@ -184,9 +184,18 @@ impl People {
         match names.pop() {
             Some(only) if names.is_empty() => Some(only),
             Some(last) => Some(format!("{} or {last}", names.join(", "))),
-            None => approval.rule.any_reviewer().then(|| {
-                "Someone else with the Approver role. Nobody else who has it has signed in yet, so ask your administrator who can".into()
-            }),
+            None if !approval.rule.any_reviewer() => None,
+            None if self.approvers.in_teams() => {
+                Some("Someone else who\u{2019}s an approver in this project. Nobody else is one yet, so ask your administrator to add one".into())
+            }
+            None => Some("Someone else with the Approver role. Nobody else who has it has signed in yet, so ask your administrator who can".into()),
+        }
+    }
+    /// Who a policy means by anyone. With teams, an approver in another project isn't one here.
+    pub(crate) fn anyone(&self) -> &'static str {
+        match self.approvers.in_teams() {
+            true => "anyone with the Approver role for its project",
+            false => "anyone with the Approver role",
         }
     }
     /// "Alex Chen", "Alex Chen or Sam Riley", "Alex Chen, Sam Riley or 3 others".

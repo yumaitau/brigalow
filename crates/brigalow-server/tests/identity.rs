@@ -151,6 +151,7 @@ async fn fixture() -> Fixture {
                     token_url: format!("{issuer}/token"),
                     logout_url: None,
                     group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+                    group_projects: vec![],
                     subject_claim: auth::default_subject_claim(),
                     cli: None,
                 }),
@@ -450,6 +451,7 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
                 token_url: format!("{}/token", f.issuer),
                 logout_url: None,
                 group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+                group_projects: vec![],
                 subject_claim: subject.into(),
                 cli: cli.then(|| auth::CliConfig {
                     scope: "cli".into(),

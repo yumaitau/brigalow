@@ -6,6 +6,7 @@ use crate::{
     log::cell,
     outcome::When,
     people::People,
+    teams,
     web::{self, Result, Shell, WebError},
     AppState,
 };
@@ -33,6 +34,8 @@ pub(crate) struct Row {
     pub name: String,
     pub login: String,
     pub roles: String,
+    /// Roles in single projects, each with where it comes from.
+    pub inside: Vec<teams::Inside>,
     /// Where the roles are managed.
     pub source: String,
     pub status: &'static str,
@@ -56,6 +59,27 @@ pub(crate) struct ListTemplate {
     pub tokens: Vec<TokenRow>,
     /// Builds that need no token, because their build system says who they are. Also left out of a search.
     pub builds: Vec<BuildRow>,
+    /// The projects to choose from, once anybody has a role in one.
+    pub projects: Vec<(Uuid, String)>,
+    /// The one that's chosen, and its name.
+    pub project: Option<(Uuid, String)>,
+    /// Everybody with a role for the whole organisation, once there are teams.
+    pub wide: Vec<teams::Wide>,
+    /// Groups that give a role in one project.
+    pub groups: Vec<teams::GroupRow>,
+}
+impl ListTemplate {
+    /// How many see every project's files.
+    fn see_everything(&self) -> usize {
+        self.wide.iter().filter(|w| w.every_file).count()
+    }
+    fn chosen(&self, id: &Uuid) -> bool {
+        self.project.as_ref().is_some_and(|(p, _)| p == id)
+    }
+    /// Whether the list is only some of the people.
+    fn narrowed(&self) -> bool {
+        !self.search.is_empty() || self.project.is_some()
+    }
 }
 /// A build that the settings file trusts.
 pub(crate) struct BuildRow {
@@ -163,6 +187,7 @@ pub(crate) struct Provider {
     pub name: &'static str,
     entra: bool,
     group_roles: std::collections::BTreeMap<String, Role>,
+    group_projects: Vec<auth::GroupProject>,
 }
 impl Provider {
     pub(crate) fn new(
@@ -178,7 +203,12 @@ impl Provider {
             },
             entra,
             group_roles: group_roles.clone(),
+            group_projects: vec![],
         }
+    }
+    pub(crate) fn with_projects(mut self, group_projects: &[auth::GroupProject]) -> Self {
+        self.group_projects = group_projects.to_vec();
+        self
     }
     /// The one this person uses, or the organisation's first.
     pub(crate) fn of(state: &AppState, org: Uuid, actor: &str) -> Self {
@@ -191,7 +221,9 @@ impl Provider {
         let first = people.clone().next();
         let theirs = people.find(|a| issuer.as_ref().is_ok_and(|i| *i == a.issuer));
         match theirs.or(first).and_then(|a| Some((a, a.human.as_ref()?))) {
-            Some((a, human)) => Self::new(&a.issuer, &human.group_roles),
+            Some((a, human)) => {
+                Self::new(&a.issuer, &human.group_roles).with_projects(&human.group_projects)
+            }
             None => Self::new("", &Default::default()),
         }
     }
@@ -199,13 +231,28 @@ impl Provider {
         self.group_roles
             .iter()
             .filter(|(_, r)| **r == role)
-            .map(|(id, _)| Group {
-                id: id.clone(),
-                url: (self.entra && id.parse::<Uuid>().is_ok()).then(|| {
-                    format!("https://portal.azure.com/#view/Microsoft_AAD_IAM/GroupDetailsMenuBlade/~/Overview/groupId/{id}/menuId/")
-                }),
-            })
+            .map(|(id, _)| Self::link(self.entra, id))
             .collect()
+    }
+    /// The groups that give a role in one project.
+    pub(crate) fn groups_in(&self, role: Role, project: Uuid) -> Vec<Group> {
+        let these = self.group_projects.iter();
+        these
+            .filter(|g| g.role == role && g.project == project)
+            .map(|g| Self::link(self.entra, &g.group))
+            .collect()
+    }
+    /// A group of the service with this issuer.
+    pub(crate) fn group(issuer: &str, id: &str) -> Group {
+        Self::link(Self::new(issuer, &Default::default()).entra, id)
+    }
+    fn link(entra: bool, id: &str) -> Group {
+        Group {
+            id: id.into(),
+            url: (entra && id.parse::<Uuid>().is_ok()).then(|| {
+                format!("https://portal.azure.com/#view/Microsoft_AAD_IAM/GroupDetailsMenuBlade/~/Overview/groupId/{id}/menuId/")
+            }),
+        }
     }
 }
 #[derive(Template)]
@@ -238,6 +285,12 @@ pub(crate) struct UserTemplate {
     pub heirs: Vec<crate::owners::Heir>,
     /// How many were just handed over.
     pub handed: Option<usize>,
+    /// Every project, with a tick box for each role in it.
+    pub projects: Vec<teams::Project>,
+    /// Whether anybody here has a role in one project. Until then, that part of the page is closed.
+    pub teams: bool,
+    /// What their roles come to, once there are teams.
+    pub means: Vec<String>,
 }
 /// In the order people meet them.
 pub(crate) const EVERY: [Role; 6] = [
@@ -303,8 +356,8 @@ pub(crate) fn role_detail(role: Role) -> &'static str {
         Role::KeyCustodian => "Manages signing keys. Can\u{2019}t upload or approve anything.",
     }
 }
-fn source(user: &User, provider: &str) -> String {
-    let (groups, given) = (&user.group_roles, &user.access.roles);
+/// Where somebody's roles are managed, if their groups give them some and an administrator gave them others.
+pub(crate) fn source(groups: &[Role], given: &[Role], provider: &str) -> String {
     let here: Vec<_> = given.iter().filter(|r| !groups.contains(r)).collect();
     match (groups.is_empty(), here.is_empty()) {
         (true, true) => String::new(),
@@ -319,7 +372,7 @@ fn source(user: &User, provider: &str) -> String {
         }
     }
 }
-pub(crate) fn row(user: &User, provider: &str) -> Row {
+pub(crate) fn row(user: &User, names: &teams::Names, provider: &str) -> Row {
     let roles = user.roles();
     let (status, tone) = if user.access.blocked {
         ("Blocked", "bad")
@@ -333,9 +386,7 @@ pub(crate) fn row(user: &User, provider: &str) -> Row {
         name: user.name.clone(),
         login: user.login.clone().unwrap_or_default(),
         roles: if roles.is_empty() && user.has_a_role() {
-            let projects = user.in_projects().len();
-            let s = if projects == 1 { "" } else { "s" };
-            format!("Only in {projects} project{s}")
+            String::new()
         } else if roles.is_empty() {
             "None".into()
         } else {
@@ -353,7 +404,8 @@ pub(crate) fn row(user: &User, provider: &str) -> Row {
                 .collect::<Vec<_>>()
                 .join(", ")
         },
-        source: source(user, provider),
+        inside: teams::inside(user, names, provider),
+        source: source(&user.group_roles, &user.access.roles, provider),
         status,
         tone,
         seen: When(user.seen_at),
@@ -375,6 +427,9 @@ fn html(page: std::result::Result<String, askama::Error>) -> Result<Html<String>
 pub struct ListQuery {
     #[serde(default)]
     q: String,
+    /// Empty for every project.
+    #[serde(default)]
+    project: String,
 }
 pub async fn list(
     State(state): State<AppState>,
@@ -384,27 +439,58 @@ pub async fn list(
 ) -> Result<Html<String>> {
     let session = admin(&state, &headers, org).await?;
     let wanted = query.q.trim().to_lowercase();
-    let rows = state.store.acting_for(&session.principal).users().await?;
+    let tenant = state.store.acting_for(&session.principal);
+    let rows = tenant.users().await?;
     let cut_short = cut_short(&rows);
+    let mut names = tenant.projects().await?;
+    names.sort_by_key(|(_, name)| name.to_lowercase());
+    let on = teams::on(&state, &tenant).await?;
+    let project = match query.project.as_str() {
+        "" => None,
+        id => {
+            let id = id.parse::<Uuid>().ok();
+            let found = names.iter().find(|(p, _)| Some(*p) == id).cloned();
+            Some(found.ok_or(WebError(StatusCode::NOT_FOUND))?)
+        }
+    };
+    let only = project.as_ref().map(|(id, _)| *id);
     let few = match state.portal.second_person {
-        true => crate::second::too_few(&rows),
+        true => crate::second::too_few(org, &rows, on.then_some(&names[..])),
         false => vec![],
     };
-    let gaps = match wanted.is_empty() {
-        true => gaps(&rows),
+    let uploads = state.intake.as_ref().map(|s| s.projects(org));
+    let uploads = uploads.as_deref().filter(|all| !all.is_empty());
+    let gaps = match (wanted.is_empty(), only) {
+        (true, None) => {
+            let mut all = gaps(&rows, on);
+            if on {
+                all.extend(teams::gaps(org, &rows, &names, uploads, None));
+                all.extend(teams::unknown(&state, org, &names));
+            }
+            all
+        }
+        (true, Some(_)) => teams::gaps(org, &rows, &names, uploads, only),
+        _ => vec![],
+    };
+    let wide = match on && wanted.is_empty() {
+        true => teams::everywhere(&rows),
         false => vec![],
     };
     let rows = rows
         .iter()
-        .map(|u| row(u, Provider::of(&state, org, &u.actor).name))
+        .filter(|u| only.is_none_or(|p| u.projects.iter().any(|r| r.project == p)))
+        .map(|u| row(u, &names, Provider::of(&state, org, &u.actor).name))
         .filter(|r| {
+            let inside = r.inside.iter().map(|i| &i.says);
             wanted.is_empty()
                 || [&r.name, &r.login, &r.roles]
-                    .iter()
+                    .into_iter()
+                    .chain(inside)
                     .any(|v| v.to_lowercase().contains(&wanted))
         });
     let (waiting, people) = rows.partition(|r| r.tone == "warn");
-    let tokens = match wanted.is_empty() {
+    let everything = wanted.is_empty() && only.is_none();
+    let tokens = match everything {
         true => state.store.acting_for(&session.principal).tokens().await?,
         false => vec![],
     };
@@ -419,22 +505,19 @@ pub async fn list(
         .identity
         .iter()
         .flat_map(|identity| &identity.config.authorities)
-        .filter(|a| a.org_id == org && wanted.is_empty())
+        .filter(|a| a.org_id == org && everything)
         .flat_map(|a| a.workloads.iter().map(|rule| (a.name.as_str(), rule)))
         .collect();
-    let (projects, policies) = match trusted.is_empty() {
-        true => (vec![], vec![]),
+    let policies = match trusted.is_empty() {
+        true => vec![],
         false => {
             let tenant = state.store.acting_for(&session.principal);
             let policies = tenant.policies().await?.into_iter();
-            (
-                tenant.projects().await?,
-                policies.map(|p| (p.id, p.name)).collect(),
-            )
+            policies.map(|p| (p.id, p.name)).collect()
         }
     };
     let mut gaps = gaps;
-    if wanted.is_empty() {
+    if everything {
         gaps.extend(crate::sessions::too_long(state.portal.lock));
         gaps.extend(few);
     }
@@ -452,14 +535,22 @@ pub async fn list(
                 .collect(),
             builds: trusted
                 .iter()
-                .map(|(system, rule)| BuildRow::new(system, rule, &projects, &policies, &in_use))
+                .map(|(system, rule)| BuildRow::new(system, rule, &names, &policies, &in_use))
                 .collect(),
+            groups: match everything {
+                true => teams::groups(&state, org, &names),
+                false => vec![],
+            },
+            projects: if on { names } else { vec![] },
+            project,
+            wide,
         }
         .render(),
     )
 }
-/// What's wrong with who has which role, for everyone who can sign in.
-pub(crate) fn gaps(users: &[User]) -> Vec<String> {
+/// What's wrong with who has which role, for everyone who can sign in. With `teams`, each project needs approvers of its own, and
+/// `teams::gaps` looks for those.
+pub(crate) fn gaps(users: &[User], teams: bool) -> Vec<String> {
     let with = |role: Role| {
         users
             .iter()
@@ -470,6 +561,7 @@ pub(crate) fn gaps(users: &[User]) -> Vec<String> {
         gaps.push("Only one person is an administrator. Nobody can change their own access, so a second one is the way back in.".into());
     }
     match with(Role::Approver).count() {
+        _ if teams => {}
         0 => {
             gaps.push("Nobody is an approver, so nothing that needs a person can be signed.".into())
         }
@@ -495,6 +587,18 @@ fn cut_short(users: &[User]) -> bool {
 }
 /// What to say when there are.
 pub(crate) const CUT_SHORT: &str = "Only 5,000 people are listed: everyone who has been given access or blocked, then whoever signed in last.";
+/// Whether somebody can upload at all, wherever that is.
+fn submits(user: &User) -> bool {
+    let inside = user.projects.iter().map(|r| r.role);
+    let mut all = user.roles().into_iter().chain(inside);
+    all.any(|r| r == Role::Submitter)
+}
+/// Only there once somebody has a role in one project, and last, so that nothing else moves.
+const TEAM_HEADINGS: [&str; 3] = [
+    "Roles in one project from groups",
+    "Roles in one project given in Brigalow",
+    "Whose files they can see",
+];
 /// The list, for a review of who has access.
 const HEADINGS: [&str; 11] = [
     "Name",
@@ -516,6 +620,7 @@ pub(crate) fn sheet(
     provider: &dyn Fn(&User) -> &'static str,
     takes: Takes,
     now: i64,
+    teams: Option<&teams::Names>,
 ) -> String {
     let names = |roles: &[Role]| -> String {
         let of = EVERY.into_iter().filter(|r| roles.contains(r));
@@ -526,10 +631,14 @@ pub(crate) fn sheet(
         cells.join(",") + "\r\n"
     };
     // Excel needs the mark at the start to read names that aren't in English.
-    let mut out = String::from("\u{feff}") + &line(&HEADINGS.map(String::from));
+    let mut headings = HEADINGS.map(String::from).to_vec();
+    if teams.is_some() {
+        headings.extend(TEAM_HEADINGS.map(String::from));
+    }
+    let mut out = String::from("\u{feff}") + &line(&headings);
     for user in users {
-        let row = row(user, provider(user));
-        let submits = user.roles().contains(&Role::Submitter);
+        let row = row(user, &[], provider(user));
+        let submits = submits(user);
         let types: Vec<_> = file_types(takes)
             .filter(|t| {
                 let chosen = user.access.file_types.as_ref();
@@ -538,7 +647,7 @@ pub(crate) fn sheet(
             .map(type_name)
             .collect();
         let groups = names(&user.group_roles);
-        out += &line(&[
+        let mut cells = vec![
             row.name,
             row.login,
             row.status.into(),
@@ -565,7 +674,19 @@ pub(crate) fn sheet(
                 .as_deref()
                 .map(|by| people.full(by))
                 .unwrap_or_default(),
-        ]);
+        ];
+        if let Some(names) = teams {
+            let groups = match teams::listed(user, names, true) {
+                none if none.is_empty() => none,
+                some => format!("{some} ({})", provider(user)),
+            };
+            cells.extend([
+                groups,
+                teams::listed(user, names, false),
+                teams::sees(user, names),
+            ]);
+        }
+        out += &line(&cells);
     }
     if cut_short(users) {
         out += &line(&[CUT_SHORT.into()]);
@@ -587,7 +708,20 @@ pub async fn export(
     let provider = |u: &User| Provider::of(&state, org, &u.actor).name;
     let takes = crate::intake::takes(&state, org);
     let tokens = tenant.tokens().await?;
-    let text = sheet(&users, &tokens, &people, &provider, takes, auth::now());
+    let names = match teams::on(&state, &tenant).await? {
+        true => Some(tenant.projects().await?),
+        false => None,
+    };
+    let names = names.as_deref();
+    let text = sheet(
+        &users,
+        &tokens,
+        &people,
+        &provider,
+        takes,
+        auth::now(),
+        names,
+    );
     let text = crate::marking::rows(text, state.portal.marking, true);
     let actor = &session.principal.actor;
     tenant
@@ -658,7 +792,14 @@ pub async fn page(
     let is_self = user.actor == session.principal.actor;
     let provider = Provider::of(&state, org, &user.actor);
     let takes = crate::intake::takes(&state, org);
+    let names = state
+        .store
+        .acting_for(&session.principal)
+        .projects()
+        .await?;
+    let on = shell.teams;
     let mut page = view(shell, &user, is_self, changed_by, &provider, takes);
+    page.in_projects(&user, &names, &provider, on);
     page.done = done(&query.done, &user.name);
     page.named_reviewers = crate::intake::names_reviewers(&state, &session.principal).await?;
     let tokens = state.store.acting_for(&session.principal).tokens().await?;
@@ -675,6 +816,25 @@ pub async fn page(
         page.handed = query.handed;
     }
     html(page.render())
+}
+impl UserTemplate {
+    /// Their roles in single projects, and what all of them come to.
+    pub(crate) fn in_projects(
+        &mut self,
+        user: &User,
+        names: &teams::Names,
+        provider: &Provider,
+        on: bool,
+    ) {
+        self.projects = teams::choices(user, names, provider);
+        self.teams = on;
+        if on && user.has_a_role() && !user.access.blocked {
+            self.means = teams::means(user, names);
+            if self.is_self {
+                self.means.iter_mut().for_each(|m| *m = teams::to_you(m));
+            }
+        }
+    }
 }
 pub(crate) fn view(
     shell: Shell,
@@ -697,7 +857,7 @@ pub(crate) fn view(
     };
     UserTemplate {
         shell,
-        row: row(user, provider.name),
+        row: row(user, &[], provider.name),
         is_self,
         provider: provider.name,
         from_groups: EVERY
@@ -734,6 +894,9 @@ pub(crate) fn view(
         owns: 0,
         heirs: vec![],
         handed: None,
+        projects: vec![],
+        teams: false,
+        means: vec![],
     }
 }
 /// The form repeats a field for each ticked box, so it's read as pairs.
@@ -745,7 +908,7 @@ pub async fn change(
 ) -> Result<Response> {
     web::check_origin(&state, &headers)?;
     let session = admin(&state, &headers, org).await?;
-    if fields.len() > 100 {
+    if fields.len() > crate::confirm::MOST_FIELDS {
         return Err(WebError(StatusCode::BAD_REQUEST));
     }
     let all = |name: &str| {
@@ -784,10 +947,25 @@ pub async fn change(
                 .filter(|t| types.iter().any(|chosen| chosen == t))
                 .map(String::from)
                 .collect();
+            // A page from before teams, or from before the first project, doesn't have this part. Then those roles stay as they are.
+            let inside = match all("projects").is_empty() {
+                true => None,
+                false => {
+                    let ticked = all("project_role");
+                    let ticked = ticked.iter().map(|v| teams::parse(v));
+                    let ticked: Option<Vec<_>> = ticked.collect();
+                    Some(ticked.ok_or(WebError(StatusCode::BAD_REQUEST))?)
+                }
+            };
+            let stays = |r: &&brigalow_store::access::ProjectRole| r.from_group || inside.is_none();
+            let stays = user.projects.iter().filter(stays).map(|r| r.role);
+            let ticked = inside.iter().flatten().map(|(role, _)| *role);
             let submits = roles
                 .iter()
                 .chain(&user.group_roles)
-                .any(|r| *r == Role::Submitter);
+                .copied()
+                .chain(stays.chain(ticked))
+                .any(|r| r == Role::Submitter);
             if submits && types.is_empty() {
                 let page = web::ErrorTemplate {
                     marking: state.portal.marking,
@@ -813,9 +991,21 @@ pub async fn change(
                 ..access
             };
             let before = crate::mail::administrators(&state, org).await?;
-            tenant.set_access(by, &user.actor, &access).await?;
+            tenant
+                .set_everything(by, &user.actor, &access, inside.as_deref())
+                .await?;
             crate::mail::tell_of_loss(&state, org, by, &user, &before).await?;
             let given = crate::mail::powers(&user.access.roles, &access.roles);
+            let mut given: Vec<String> = given.iter().map(|r| role_name(*r).into()).collect();
+            if inside.is_some() {
+                let after = User {
+                    access,
+                    projects: tenant.project_roles(&user.actor).await?,
+                    ..user.clone()
+                };
+                let names = tenant.projects().await?;
+                given.extend(teams::new_approver(org, &user, &after, &names));
+            }
             crate::mail::tell_of_powers(&state, org, by, &user, &given).await?;
         }
         change @ ("block" | "unblock") => {

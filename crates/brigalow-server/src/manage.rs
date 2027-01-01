@@ -588,6 +588,8 @@ pub(crate) struct Reviewer {
     pub actor: String,
     pub name: String,
     pub login: String,
+    /// The projects where they can, if it isn't everywhere. They can't be named for another one's key.
+    pub only: String,
 }
 
 pub(crate) struct KeyOption {
@@ -2772,12 +2774,17 @@ async fn reviewers(
     let approves = |u: &brigalow_store::access::User| {
         u.roles().contains(&Role::Approver) || u.approves_in().any(&of)
     };
+    let names = tenant.projects().await?;
     Ok(tenant
         .users()
         .await?
         .into_iter()
         .filter(|u| !u.access.blocked && approves(u))
         .map(|u| Reviewer {
+            only: match u.roles().contains(&Role::Approver) {
+                true => String::new(),
+                false => crate::teams::named(&names, u.approves_in().filter(|p| of(*p))),
+            },
             login: u.login.unwrap_or_default(),
             actor: u.actor,
             name: u.name,
@@ -3402,6 +3409,8 @@ pub(crate) mod tests {
             to_read: 0,
             now_blocked: 0,
             can_manage_users: true,
+            teams: false,
+            limited: false,
             to_admit: 0,
             can_see_keys: true,
             expiring_keys: 0,

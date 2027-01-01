@@ -423,9 +423,13 @@ fn sends(route: &Route, aim: Aim) -> Sends {
         }
         "/orgs/{org}/retention" => form(&[("signed", "90"), ("other", "45")]),
         "/orgs/{org}/retention/review" => form(&[("months", "2")]),
-        "/orgs/{org}/users/{key}" => {
-            form(&[("do", "save"), ("role", "submitter"), ("type", "ps1")])
-        }
+        "/orgs/{org}/users/{key}" => form(&[
+            ("do", "save"),
+            ("role", "submitter"),
+            ("type", "ps1"),
+            ("projects", "chosen"),
+            ("project_role", &format!("{project}:approver")),
+        ]),
         "/orgs/{org}/keys" => form(&[
             ("project", &project),
             ("purpose", "test"),
@@ -530,7 +534,11 @@ fn queries(route: &Route, aim: Aim) -> Vec<String> {
             all
         }
         ("GET", "/orgs/{org}/audit/export") => each(&["?format=csv", "?format=jsonl"]),
-        ("GET", "/orgs/{org}/users") => vec![String::new(), format!("?q={mark}")],
+        ("GET", "/orgs/{org}/users") => vec![
+            String::new(),
+            format!("?q={mark}"),
+            format!("?project={}", aim.thing("project")),
+        ],
         ("GET", "/orgs/{org}/folders/{id}") => each(&["", "?show=left_out", "?show=review"]),
         ("GET", "/orgs/{org}/folders/{id}/signed") => {
             let name = match aim {
@@ -583,6 +591,7 @@ fn names_something(route: &Route) -> bool {
         ) && route.method == "POST"
         // In what comes after the address.
         || matches!(route.path, "/orgs/{org}/signed" | "/orgs/{org}/signed/export")
+        || (route.path == "/orgs/{org}/users" && route.method == "GET")
 }
 /// What one person can find out at one address. Returns what's wrong, and whether any of their own team's things were there.
 async fn look(with: &Site, without: &Site, who: &Person, route: &Route) -> (Vec<String>, bool) {

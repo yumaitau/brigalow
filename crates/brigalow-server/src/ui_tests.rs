@@ -83,6 +83,8 @@ fn shell(at: &'static str) -> Shell {
         to_read: 0,
         now_blocked: 0,
         can_manage_users: false,
+        teams: false,
+        limited: false,
         to_admit: 0,
         can_see_keys: false,
         expiring_keys: 0,
@@ -371,7 +373,7 @@ fn the_users_page_says_what_is_wrong_with_the_roles() {
         person("Cy", &[Role::Approver]),
         person("Di", &[Role::KeyCustodian]),
     ];
-    assert!(users::gaps(&fine).is_empty());
+    assert!(users::gaps(&fine, false).is_empty());
     let (_, page) = pages()
         .into_iter()
         .find(|(n, _)| *n == "users-gaps")
@@ -384,10 +386,11 @@ fn the_users_page_says_what_is_wrong_with_the_roles() {
     ] {
         assert!(page.contains(text), "{text}");
     }
-    let nobody = users::gaps(&[
+    let nobody = [
         person("Ann", &[Role::OrgAdmin]),
         person("Bo", &[Role::OrgAdmin]),
-    ]);
+    ];
+    let nobody = users::gaps(&nobody, false);
     assert_eq!(nobody.len(), 1);
     assert!(nobody[0].starts_with("Nobody is an approver"));
     // A leaver whose address was given to someone new. Without a role, or once they're blocked, there's nothing to do.
@@ -401,7 +404,7 @@ fn the_users_page_says_what_is_wrong_with_the_roles() {
         gone.address_moved = true;
         team.push(gone);
     }
-    let left = users::gaps(&team);
+    let left = users::gaps(&team, false);
     assert_eq!(left.len(), 1);
     assert!(left[0].starts_with("Lena still has a role, but someone else signs in as "));
 }
@@ -434,6 +437,7 @@ fn the_list_of_users_has_what_an_access_review_asks() {
         &|_| ENTRA,
         EVERYTHING,
         NOW,
+        None,
     );
     let lines: Vec<_> = sheet.trim_end().split("\r\n").collect();
     assert_eq!(lines.len(), 1 + users.len());
@@ -453,10 +457,202 @@ fn the_list_of_users_has_what_an_access_review_asks() {
     assert!(lines[5].starts_with("\"'=HYPERLINK(1)\",\"\",\"Waiting for access\""));
     // A list that's been cut short says so, in both places.
     let many: Vec<_> = (0..5000).map(|_| users[0].clone()).collect();
-    let sheet = users::sheet(&many, &[], &people, &|_| ENTRA, EVERYTHING, NOW);
+    let sheet = users::sheet(&many, &[], &people, &|_| ENTRA, EVERYTHING, NOW, None);
     assert!(sheet
         .trim_end()
         .ends_with(&format!("\"{}\"", users::CUT_SHORT)));
+}
+const PAYROLL: Uuid = Uuid::from_u128(0x7a11_0000_0000_4000_8000_0000_0000_0001);
+const FINANCE: Uuid = Uuid::from_u128(0x7a11_0000_0000_4000_8000_0000_0000_0002);
+fn team_names() -> Vec<(Uuid, String)> {
+    vec![(FINANCE, "Finance".into()), (PAYROLL, "Payroll".into())]
+}
+/// Somebody with these roles for everything, and these in projects, each from a group or not.
+fn in_teams(name: &str, wide: &[Role], inside: &[(Role, Uuid, bool)]) -> User {
+    let one =
+        |(role, project, from_group): &(Role, Uuid, bool)| brigalow_store::access::ProjectRole {
+            role: *role,
+            project: *project,
+            from_group: *from_group,
+            by: "priya".into(),
+            at: NOW - 86_400,
+        };
+    User {
+        projects: inside.iter().map(one).collect(),
+        ..user(name, &[], wide, false)
+    }
+}
+fn user_in_teams(wide: &[Role], inside: &[(Role, Uuid, bool)]) -> users::UserTemplate {
+    let user = in_teams("Jo Nguyen", wide, inside);
+    let group = |role, project, n: u128| crate::auth::GroupProject {
+        group: Uuid::from_u128(0x3f1c_2a90_0000_4000_8000_0000_0000_0100 + n).to_string(),
+        role,
+        project,
+    };
+    let groups = [
+        group(Role::Approver, PAYROLL, 1),
+        group(Role::Submitter, FINANCE, 2),
+    ];
+    let provider = provider().with_projects(&groups);
+    let shell = Shell {
+        teams: true,
+        ..administrator("users")
+    };
+    let mut page = users::view(
+        shell,
+        &user,
+        false,
+        Some("you".into()),
+        &provider,
+        EVERYTHING,
+    );
+    page.in_projects(&user, &team_names(), &provider, true);
+    page
+}
+fn users_with_teams(project: Option<Uuid>) -> users::ListTemplate {
+    let names = team_names();
+    let all = [
+        in_teams(
+            "Kim Tran",
+            &[],
+            &[
+                (Role::Approver, PAYROLL, false),
+                (Role::Submitter, PAYROLL, true),
+            ],
+        ),
+        in_teams(
+            "Lee Park",
+            &[],
+            &[
+                (Role::Approver, FINANCE, true),
+                (Role::Auditor, PAYROLL, false),
+            ],
+        ),
+        in_teams(
+            "Omar Aziz",
+            &[Role::Approver],
+            &[(Role::Auditor, PAYROLL, false)],
+        ),
+        in_teams("Priya Shah", &[Role::OrgAdmin], &[]),
+        in_teams("Sam Riley", &[Role::Submitter], &[]),
+    ];
+    let here = all
+        .iter()
+        .filter(|u| project.is_none_or(|p| u.projects.iter().any(|r| r.project == p)));
+    let uploads = [PAYROLL, FINANCE];
+    let org = Uuid::from_u128(7);
+    let group = |role, project: Option<&str>, n: u128| crate::teams::GroupRow {
+        group: Provider::group(
+            "https://login.microsoftonline.com/example/v2.0",
+            &Uuid::from_u128(n).to_string(),
+        ),
+        role: users::role_name(role),
+        project: project.map(Into::into),
+    };
+    users::ListTemplate {
+        shell: Shell {
+            teams: true,
+            ..administrator("users")
+        },
+        search: String::new(),
+        waiting: vec![],
+        people: here.map(|u| users::row(u, &names, ENTRA)).collect(),
+        gaps: crate::teams::gaps(org, &all[..2], &names, Some(&uploads), project),
+        cut_short: false,
+        tokens: vec![],
+        builds: vec![],
+        project: project.map(|p| (p, "Payroll".into())),
+        wide: crate::teams::everywhere(&all),
+        groups: match project {
+            Some(_) => vec![],
+            None => vec![
+                group(Role::Approver, Some("Finance"), 11),
+                group(Role::Submitter, None, 12),
+            ],
+        },
+        projects: names,
+    }
+}
+/// AT-TEAM-10: what an administrator reads about teams, and that nobody reads about them before there are any.
+#[test]
+fn the_users_pages_say_where_a_role_counts() {
+    let page = |name: &str| pages().into_iter().find(|(n, _)| *n == name).unwrap().1;
+    let all = page("users-teams");
+    for text in [
+        "2 people see every project\u{2019}s files",
+        "Submitter and Approver in Payroll",
+        "Approver given in Brigalow, the rest managed in Microsoft Entra ID",
+        "Approver, for the whole organisation",
+        "Every file, in every project",
+        "Only their own files, but they can send for every project",
+        "Only one person can approve in Finance and Payroll",
+        "No such project",
+    ] {
+        assert!(all.contains(text), "{text}");
+    }
+    let one = page("users-one-team");
+    assert!(one.contains("People with a role in Payroll") && !one.contains("Sam Riley</a></span>"));
+    let both = page("user-with-both");
+    assert!(
+        both.contains("don\u{2019}t narrow that")
+            && both.contains("every project, because they have Approver")
+    );
+    let team = page("user-in-teams");
+    assert!(
+        team.contains("Nothing else.")
+            && team.contains("given here too")
+            && team.contains("From a group")
+    );
+    // Somebody who has never used teams finds one closed section, and nothing else.
+    let before = page("user-before-teams");
+    assert!(before.contains("<details class=\"disclosure\"><summary><strong>Roles in one project"));
+    for word in [
+        "What their roles come to",
+        "for the whole organisation</h2>",
+    ] {
+        assert!(!before.contains(word) && team.contains(word), "{word}");
+    }
+    for name in ["users", "users-gaps"] {
+        let page = page(name);
+        for word in [
+            "whole organisation",
+            "one project",
+            "every project",
+            "Filter",
+        ] {
+            assert!(!page.contains(word), "{name}: {word}");
+        }
+    }
+}
+#[test]
+fn the_list_for_a_review_says_whose_files_people_see() {
+    let people = people("priya");
+    let users = [
+        in_teams("Kim Tran", &[], &[(Role::Submitter, PAYROLL, true)]),
+        in_teams(
+            "Omar Aziz",
+            &[Role::Approver],
+            &[(Role::Auditor, PAYROLL, false)],
+        ),
+    ];
+    let sheet = |names: Option<&[(Uuid, String)]>| {
+        users::sheet(&users, &[], &people, &|_| ENTRA, EVERYTHING, NOW, names)
+    };
+    let names = team_names();
+    let lines: Vec<String> = sheet(Some(&names)).lines().map(String::from).collect();
+    assert!(lines[0].ends_with("\"Whose files they can see\""));
+    assert!(
+        lines[1].ends_with("\"Submitter in Payroll (Microsoft Entra ID)\",\"\",\"Only their own\"")
+    );
+    // Somebody who can only send for one project has types of file too.
+    assert!(lines[1].contains("Modules (.psm1)"), "{}", lines[1]);
+    assert!(lines[2].ends_with("\"\",\"Auditor in Payroll\",\"Every project\""));
+    // Without teams, the columns are what they always were.
+    assert!(sheet(None)
+        .lines()
+        .next()
+        .unwrap()
+        .ends_with("\"Changed by\""));
 }
 fn provider() -> Provider {
     let groups = [
@@ -2083,6 +2279,8 @@ fn custodian(at: &'static str) -> Shell {
         name: Some("Cam Lee".into()),
         role: "Key custodian".into(),
         can_manage_users: false,
+        teams: false,
+        limited: false,
         to_admit: 0,
         can_audit: false,
         ..administrator(at)
@@ -3182,13 +3380,13 @@ fn pages() -> Vec<(&'static str, String)> {
                 UsersTemplate {
                     shell: administrator("users"),
                     search: String::new(),
-                    waiting: vec![users::row(&user("Kim Tran", &[], &[], false), ENTRA)],
+                    waiting: vec![users::row(&user("Kim Tran", &[], &[], false), &[], ENTRA)],
                     people: vec![
-                        users::row(&user("Alex Chen", &[Role::Approver, Role::Submitter], &[], false), ENTRA),
-                        users::row(&user("Jo Nguyen", &[Role::Submitter], &[Role::Approver], false), ENTRA),
-                        users::row(&user("Lee Park", &[Role::Submitter], &[], true), ENTRA),
-                        users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false), ENTRA),
-                        users::row(&user("Sam Riley", &[], &[Role::Submitter], false), ENTRA),
+                        users::row(&user("Alex Chen", &[Role::Approver, Role::Submitter], &[], false), &[], ENTRA),
+                        users::row(&user("Jo Nguyen", &[Role::Submitter], &[Role::Approver], false), &[], ENTRA),
+                        users::row(&user("Lee Park", &[Role::Submitter], &[], true), &[], ENTRA),
+                        users::row(&user("Priya Shah", &[Role::OrgAdmin], &[], false), &[], ENTRA),
+                        users::row(&user("Sam Riley", &[], &[Role::Submitter], false), &[], ENTRA),
                     ],
                     gaps: vec![],
                     cut_short: false,
@@ -3198,10 +3396,26 @@ fn pages() -> Vec<(&'static str, String)> {
                         users::TokenRow::new(&token(3, "alex", 9), &people("priya"), &["uploads-2027".into()]),
                     ],
                     builds: trusted_builds(),
+                    projects: vec![],
+                    project: None,
+                    wide: vec![],
+                    groups: vec![],
                 }
                 .render(),
             ),
         ),
+        ("users-teams", render(users_with_teams(None).render())),
+        ("users-one-team", render(users_with_teams(Some(PAYROLL)).render())),
+        ("user-in-teams", render(user_in_teams(&[], &[
+            (Role::Approver, PAYROLL, false), (Role::Approver, PAYROLL, true), (Role::Submitter, FINANCE, true),
+        ]).render())),
+        ("user-with-both", render(user_in_teams(&[Role::Approver], &[(Role::Auditor, PAYROLL, false)]).render())),
+        ("user-before-teams", {
+            let user = user("Jo Nguyen", &[], &[Role::Submitter], false);
+            let mut page = users::view(administrator("users"), &user, false, None, &provider(), Takes::default());
+            page.in_projects(&user, &team_names(), &provider(), false);
+            render(page.render())
+        }),
         ("users-gaps", {
             let users = [
                 user("Alex Chen", &[Role::Approver], &[], false),
@@ -3216,11 +3430,15 @@ fn pages() -> Vec<(&'static str, String)> {
                 shell: administrator("users"),
                 search: String::new(),
                 waiting: vec![],
-                people: users.iter().map(|u| users::row(u, ENTRA)).collect(),
-                gaps: users::gaps(&users),
+                people: users.iter().map(|u| users::row(u, &[], ENTRA)).collect(),
+                gaps: users::gaps(&users, false),
                 cut_short: false,
                 tokens: vec![],
                 builds: vec![],
+                projects: vec![],
+                project: None,
+                wide: vec![],
+                groups: vec![],
             };
             render(page.render())
         }),
@@ -4134,6 +4352,7 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
         actor: actor.into(),
         name: name.into(),
         login: login.into(),
+        only: String::new(),
     };
     let mut policies = vec![
         policy(200, "uploads", None, &[]),
@@ -5758,6 +5977,7 @@ fn help_puts_your_own_guides_first() {
         [
             "review",
             "people",
+            "teams",
             "certificate",
             "keys",
             "policies",

@@ -73,7 +73,7 @@ const ENDED: [&str; 11] = [
     "foldersigned",
 ];
 /// The rest of what a team has.
-const OTHERS: [&str; 41] = [
+const OTHERS: [&str; 42] = [
     "project",
     "sender",
     "approver",
@@ -115,6 +115,7 @@ const OTHERS: [&str; 41] = [
     "neededreason",
     "certificate",
     "oldproject",
+    "teamgroup",
 ];
 /// What belongs to a whole organisation. Payroll has these only while it's an organisation of its own.
 const ORGANISATION: [&str; 4] = ["organisation", "admin", "custodian", "newcomer"];
@@ -495,6 +496,15 @@ fn state(
             token_url: format!("{issuer}/token"),
             logout_url: None,
             group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+            group_projects: teams
+                .iter()
+                .filter(|t| t.org() == *org)
+                .map(|t| auth::GroupProject {
+                    group: t.word("teamgroup"),
+                    role: Role::Auditor,
+                    project: t.thing("project"),
+                })
+                .collect(),
             subject_claim: auth::default_subject_claim(),
             cli: None,
         }),

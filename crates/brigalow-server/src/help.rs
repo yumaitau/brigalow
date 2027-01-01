@@ -33,7 +33,7 @@ impl Topic {
         }
     }
 }
-pub(crate) const TOPICS: [Topic; 22] = [
+pub(crate) const TOPICS: [Topic; 23] = [
     Topic {
         slug: "start",
         title: "How Brigalow works",
@@ -92,6 +92,11 @@ pub(crate) const TOPICS: [Topic; 22] = [
     Topic {
         slug: "people",
         title: "Manage people\u{2019}s access",
+        needs: Action::ManageIdentity,
+    },
+    Topic {
+        slug: "teams",
+        title: "Keep teams apart",
         needs: Action::ManageIdentity,
     },
     Topic {

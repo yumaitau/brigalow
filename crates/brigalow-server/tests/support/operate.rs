@@ -19,6 +19,7 @@ pub(crate) fn people_state(f: &Fixture, org: Uuid) -> AppState {
             token_url: format!("{}/token", f.issuer),
             logout_url: Some(format!("{}/logout", f.issuer)),
             group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+            group_projects: vec![],
             subject_claim: "oid".into(),
             cli: Some(auth::CliConfig {
                 scope: "cli".into(),

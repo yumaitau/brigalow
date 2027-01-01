@@ -204,7 +204,7 @@ fn approvals(p: &Progress) -> impl Iterator<Item = &Decided> {
         .iter()
         .filter(|d| d.decision == Decision::Approve && d.counts)
 }
-fn all_of(names: Vec<String>) -> String {
+pub(crate) fn all_of(names: Vec<String>) -> String {
     match names.split_last() {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),

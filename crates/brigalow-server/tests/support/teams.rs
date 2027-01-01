@@ -11,6 +11,8 @@ pub(crate) const TOGETHER: bool = true;
 
 #[path = "leaves.rs"]
 mod leaves;
+#[path = "links.rs"]
+mod links;
 #[path = "sites.rs"]
 mod sites;
 #[path = "tables.rs"]

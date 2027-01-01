@@ -2535,6 +2535,22 @@ body:has([data-marking="protected"]) { page: protected; }
   vertical-align: top;
 }
 
+/* Roles in each project: a table of boxes inside a form, each under its heading. */
+.grid {
+  margin-block-start: var(--s12);
+}
+
+.grid .tick {
+  justify-content: start;
+}
+
+.grid .tick input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
 @media (min-width: 48.01rem) {
   .tick + .note {
     display: inline-grid;

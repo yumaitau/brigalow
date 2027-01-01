@@ -17,6 +17,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
             token_url: format!("{}/token", f.issuer),
             logout_url: None,
             group_roles: BTreeMap::from([("admins".into(), Role::OrgAdmin)]),
+            group_projects: vec![],
             subject_claim: "oid".into(),
             cli: Some(auth::CliConfig {
                 scope: "cli".into(),
