@@ -75,6 +75,23 @@ def parse_policies(spec: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def own_policies(options, auto):
+    """The policies that only macros or only programs use. Left out without them. Versions before 1.121 don't start with a setting they don't know."""
+    lines = ""
+    for kind, feature in (("macro", "macros"), ("program", "programs")):
+        name = getattr(options, f"{kind}_policy", None)
+        if name is None:
+            continue
+        if not re.fullmatch(r"[a-z0-9-]{1,64}", name):
+            raise SystemExit(f"--{kind}-policy must be the name of one policy, e.g. {feature}-review")
+        if name == auto:
+            raise SystemExit(f"--{kind}-policy can't be {name}. That's the policy for scripts that nobody reads, and a person approves every one of these")
+        if not getattr(options, feature):
+            raise SystemExit(f"--{kind}-policy needs --{feature} as well. Without it, nobody can upload one")
+        lines += f"{kind}_policy = {json.dumps(name)}\n"
+    return lines
+
+
 def validate_server_name(server: str | None, live_host: str | None) -> str:
     if not server:
         raise SystemExit("--server is required: the name of the restored copy")
@@ -487,9 +504,11 @@ FEATURES = {
     "artifact-signing": "Azure Artifact Signing",
     "email-from": "emails",
     "logo": "your logo",
+    "macro-policy": "the policy that only Office macros use, so new ones would need only what the usual review policy asks for",
     "macros": "Office files with macros",
     "pipelines": "build pipelines that sign in without a password",
     "policies": "the signing policies you chose",
+    "program-policy": "the policy that only programs and installers use, so new ones would need only what the usual review policy asks for",
     "programs": "programs and installers",
     "revocation-list": "checking whether your authority has revoked the signing certificate",
     "second-tsa": "your other timestamp services, so files would wait, and builds would fail, whenever the first one is away",
@@ -629,6 +648,8 @@ def main():
     p.add_argument("--allow", action="append", default=[], help="CIDR allowed to reach the portal; repeatable")
     p.add_argument("--organisation", help="name shown on every page; needed once, for the database stage. The rename stage changes it")
     p.add_argument("--policies", help="automatic and review policy names; scripts-auto,scripts-review if you never set them")
+    p.add_argument("--macro-policy", metavar="NAME", help="another review policy for Office files with macros, such as one that needs two people. They use the one in --policies without it. Needs --macros")
+    p.add_argument("--program-policy", metavar="NAME", help="the same for programs and installers. Needs --programs")
     p.add_argument("--turn-off", metavar="OPTIONS", help="options you had last time and mean to leave out now, with commas between them. Without this, the app stage stops instead of turning something off")
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
     p.add_argument("--without-review", choices=["nothing", "plain", "reports"], help="which scripts can be signed with no person reading them: nothing, plain ones that only read or calculate, or also reports that use commands such as Get-Service. It stays as it was until you choose again. A new site starts with plain")
@@ -1105,6 +1126,7 @@ def main():
         version = lambda key: in_vault("keys", key)["keyUriWithVersion"].rsplit("/", 1)[1]
         q = json.dumps
         auto, review = parse_policies(a.policies or "scripts-auto,scripts-review")
+        own = own_policies(a, auto)
         certificates = [{"name": "root", "value": (work / "root.pem").read_text().strip() + "\n"}]
         extra = ""
         # In the same repository, so the login that fetches the Linux one can fetch this too.
@@ -1237,7 +1259,7 @@ review_policy = {q(review)}
 macros = {str(a.macros).lower()}
 programs = {str(a.programs).lower()}
 without_review = {q(state["without_review"])}
-""" + extra + session_rules(state) + second_person_rule(state) + marking_rule(state) + revocation_rule(a.revocation_list)
+""" + own + extra + session_rules(state) + second_person_rule(state) + marking_rule(state) + revocation_rule(a.revocation_list)
         url = f"https://brigalow.{out['domain']}"
         login = f"https://login.microsoftonline.com/{tenant}"
         # Optional: people already signed in to the Azure CLI can use it instead of a browser.

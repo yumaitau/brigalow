@@ -381,6 +381,22 @@ class DeployHelpersTest(unittest.TestCase):
             with self.assertRaises(argparse.ArgumentTypeError):
                 deploy.lock_after(wrong)
 
+    def test_programs_and_macros_can_have_a_policy_of_their_own(self):
+        chosen = lambda **more: types.SimpleNamespace(**{"macros": True, "programs": True, **more})
+        self.assertEqual(deploy.own_policies(chosen(), "scripts-auto"), "", "an earlier version won't start with this, so it's only there when it's chosen")
+        one = chosen(program_policy="programs-review")
+        self.assertEqual(tomllib.loads(deploy.own_policies(one, "scripts-auto")), {"program_policy": "programs-review"})
+        both = chosen(macro_policy="strict", program_policy="strict")
+        self.assertEqual(tomllib.loads(deploy.own_policies(both, "scripts-auto")), {"macro_policy": "strict", "program_policy": "strict"})
+        for wrong, said in (({"program_policy": "scripts-auto"}, "can't be scripts-auto"), ({"macro_policy": ""}, "name of one policy"), ({"macro_policy": "a,b"}, "name of one policy"),
+                            ({"program_policy": "strict", "programs": False}, "needs --programs"), ({"macro_policy": "strict", "macros": False}, "needs --macros")):
+            with self.assertRaises(SystemExit) as stopped:
+                deploy.own_policies(chosen(**wrong), "scripts-auto")
+            self.assertIn(said, str(stopped.exception))
+        # It belongs to the project's settings, so it has to come before any other part of the file.
+        source = pathlib.Path(deploy.__file__).read_text()
+        self.assertIn('without_review = {q(state["without_review"])}\n""" + own + extra', source)
+
     def test_leaving_the_option_out_never_signs_more_without_review(self):
         self.assertEqual(deploy.choose_without_review({"org": "o"}, None), {"org": "o", "without_review": "plain"})
         for choice in deploy.WITHOUT_REVIEW:
@@ -406,6 +422,13 @@ class DeployHelpersTest(unittest.TestCase):
         for text in ("Nothing has changed", "--sentinel: ", "--support-name and the others: ", "--tsa: timestamps", "--turn-off sentinel,support,tsa "):
             self.assertIn(text, said)
         self.assertNotIn("--macros", said)
+        # Without this, one person could approve a program that needed two.
+        strict = {"features": run({}, programs=True, program_policy="strict")}
+        self.assertEqual(strict["features"], ["program-policy", "programs"])
+        with self.assertRaises(SystemExit) as stopped:
+            run(strict, programs=True)
+        self.assertIn("--program-policy: the policy that only programs", str(stopped.exception))
+        self.assertEqual(run(strict, programs=True, turn_off="program-policy"), ["programs"])
         # A second timestamp service can be forgotten as well. The option is there, only once instead of twice.
         two = {"features": run({}, tsa=["a", "b"])}
         self.assertEqual(two["features"], ["second-tsa", "tsa"])

@@ -72,8 +72,8 @@ Add `--revocation-list` with the web address of your certificate authority's lis
 Start two months before its certificate ends. Both keys work side by side, so nobody has to stop signing:
 
 1. `--stage new-key --key-name script-signing-2027-02` makes the new key in the vault and prints its ID. Then run the `app` stage to connect it.
-2. Add it on the **Keys** page, get its certificate, and create two policies with it. Take as long as you need.
-3. Run the `app` stage with the new names in `--policies`. New uploads now use the new key.
+2. Add it on the **Keys** page, get its certificate, and create two policies with it, and one more for each of `--program-policy` and `--macro-policy` if you use them. Take as long as you need.
+3. Run the `app` stage with the new names in `--policies`, and in those two. New uploads now use the new key.
 4. `--stage finish-key`, then the `app` stage, disconnects the old one.
 
 SOP 8 in the [operating procedures](../../docs/documents/Brigalow-Standard-Operating-Procedures.pdf) has every step, including what to do on Windows. [What happened when we rehearsed it](../../docs/proof/key-change/README.md)
@@ -96,6 +96,15 @@ Add `--programs` to the `app` stage to accept [`.exe`, `.dll`, `.ocx` and `.msi`
 2. Run `--stage migrate`. Programs need database migration 19.
 
 [Upgrading](../../docs/guides/azure-setup.md#upgrading) has the commands. Keep `--programs` in the command you save, for the same reason as `--macros`.
+
+### Have two people approve programs or macros
+
+By default, one review policy covers everything a person has to approve. To give programs or Office files another one:
+
+1. Create it on the **Policies** page, for uploads and with the number of approvers you want.
+2. Add `--program-policy <name>` or `--macro-policy <name>` to the `app` stage, and keep it in the command you save.
+
+They need `--programs` and `--macros`. Files that were waiting already keep the rule they had.
 
 ### Send email
 
