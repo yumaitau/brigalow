@@ -285,17 +285,19 @@ Policies can't be edited, so you create new ones and switch to them.
 1. Choose new names. Adding the month helps, such as `scripts-auto-2027-02` and `scripts-review-2027-02`.
 2. Open **Policies** and create both, even if only one is changing (*Administrator Guide*, guide 3). For the automatic one, choose **Nobody** under **Who approves requests**. **If your site asks for a second person, wait until another administrator has confirmed both.** Uploads can't be signed with a policy that still waits.
 3. In `$W/app-command`, set `--policies scripts-auto-2027-02,scripts-review-2027-02`. If it has `--pipelines`, put the new automatic policy's ID in `pipelines.json` too.
+
+   **For another rule just for programs or Office macros,** leave `--policies` as it is, and add `--program-policy programs-review` or `--macro-policy macros-review`, with the name of the policy you made. Programs need `--programs` too, and macros need `--macros`.
 4. Run it with `source "$W/app-command"`. Then replace any API tokens (*Administrator Guide*, section 12), because the old ones stop working.
 5. Delete `session.txt` and `session.json`, then store the private folder again.
 
-**Check it worked.** Upload a harmless script and a risky one. Open the risky one and check that it needs the right number of approvals.
+**Check it worked.** Upload a harmless script and a risky one. Open the risky one and check that it needs the right number of approvals. If programs or Office macros have a policy of their own, upload one of those too. **Policies** says what each one is in use for.
 
-**If it goes wrong.** Put the old names back in `--policies` and run it again. The old policies still exist.
+**If it goes wrong.** Put the old names back in `--policies` and run it again. The old policies still exist. If you added `--program-policy` or `--macro-policy`, take it out and add `--turn-off program-policy` or `--turn-off macro-policy` for this one run. New files then use the review policy again.
 
 **Record.** The change number, the old and new names, and who agreed.
 
 ::: note
-Requests that were already waiting keep the rule they started with.
+Requests that were already waiting keep the rule they started with. That's so for an easier rule and for a stricter one.
 :::
 
 # Replace the signing key and certificate
@@ -347,10 +349,10 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
 **Switch to it**
 
-9. As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**.
+9. As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**. **If any say *In use for programs* or *In use for Office macros*, make a new one of each of those too.** Otherwise those files go on using the old key, and can't be signed once it ends.
 
     **If builds use API tokens, make their new ones now,** with the new automatic policy's ID (*Administrator Guide*, guide 12). They get nothing signed until step 10, so keep them ready, and don't put them in place yet. **Users** lists the tokens that work now, with who made each one.
-10. If your site asks for a second person, check on **Policies** that both new ones are confirmed. Put the new names in `--policies` in `$W/app-command`. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
+10. If your site asks for a second person, check on **Policies** that all the new ones are confirmed. Put the new names in `--policies` in `$W/app-command`, and in `--program-policy` and `--macro-policy` if it has them. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
 11. **Straight away, put the new API tokens in place.** Until then, whatever those builds send ends as **Couldn't finish**, and says that they're set up for a policy that uploads don't use now. Nothing is lost: `Send-ForSigning.ps1` sends the same files again on its next run. On **Users**, an old token says that nothing it sends gets signed. Turn each one off once nothing uses it. Then upload a harmless script, and check that it's signed with the new certificate.
 
 **A week later**
@@ -753,7 +755,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
    ```
 
-2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are six so far. A second `--tsa` came with 1.120: if you have more than one and you're going back to an earlier version, leave only the first in `app-command`, and add `--turn-off second-tsa` for this one run. `--revocation-list` came with 1.116: if you use it and you're going back to 1.115 or earlier, take it out of `app-command`, and add `--turn-off revocation-list` for this one run. `--marking` came with 1.113: if you use it and you're going back to 1.112 or earlier, put `--marking off` in `app-command`. `--second-person` came with 1.112: if you use it and you're going back to 1.111 or earlier, put `--second-person off` in `app-command`. Policies that still wait aren't used by the older version. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
+2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are eight so far. `--macro-policy` and `--program-policy` came with 1.121: if you use them and you're going back to an earlier version, take them out of `app-command`, and add `--turn-off macro-policy,program-policy` for this one run, with only the ones you had. **Look at the number of approvers first.** The older version uses the review policy for every new file, so a program that needed two people may then need one. If that isn't good enough, switch to a review policy with two approvers before you go back (SOP 7), or turn programs off. Files that already wait keep the rule they have. A second `--tsa` came with 1.120: if you have more than one and you're going back to an earlier version, leave only the first in `app-command`, and add `--turn-off second-tsa` for this one run. `--revocation-list` came with 1.116: if you use it and you're going back to 1.115 or earlier, take it out of `app-command`, and add `--turn-off revocation-list` for this one run. `--marking` came with 1.113: if you use it and you're going back to 1.112 or earlier, put `--marking off` in `app-command`. `--second-person` came with 1.112: if you use it and you're going back to 1.111 or earlier, put `--second-person off` in `app-command`. Policies that still wait aren't used by the older version. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
 3. Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you're going back to.
    - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That's all.
    - **If you made a policy with SHA-384 or SHA-512** and you're going back to 1.114 or earlier, treat it as a Yes, even if nobody has used that policy. Those versions can't read it, and pages such as **Policies** would stop working.
@@ -1122,7 +1124,7 @@ AZKVAuditLogs
 
 **Keep `--macros` in `app-command` from now on.** A later run without it stops and tells you.
 
-**If it goes wrong.** In `$W/app-command`, replace `--macros` with `--turn-off macros` and run it. Then take `--turn-off macros` out too, so it isn't there next time. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
+**If it goes wrong.** In `$W/app-command`, replace `--macros` with `--turn-off macros` and run it. If it has `--macro-policy`, take that out too and write `--turn-off macros,macro-policy`. Then take `--turn-off macros` out too, so it isn't there next time. Nobody can upload new Office files. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If Office is stopping work people need, undo the policy for them while you find out why.
 
 **Record.** The change number, the version of Office you tested, the result of each test, and who can upload and review macros.
 
@@ -1212,7 +1214,7 @@ AZKVAuditLogs
 
 **Keep `--programs` in `app-command` from now on.** A later run without it stops and tells you.
 
-**If it goes wrong.** In `$W/app-command`, replace `--programs` with `--turn-off programs` and run it. Then take `--turn-off programs` out too, so it isn't there next time. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
+**If it goes wrong.** In `$W/app-command`, replace `--programs` with `--turn-off programs` and run it. If it has `--program-policy`, take that out too and write `--turn-off programs,program-policy`. Then take `--turn-off programs` out too, so it isn't there next time. Nobody can upload new programs. Ones already waiting can still be approved, so reject those in **Approvals**. People can still download the ones already signed. If App Control is stopping work people need, put it back in audit mode for them while you find out why.
 
 **Record.** The change number, the version of Windows you tested, the result of each test, and who can upload and review programs.
 

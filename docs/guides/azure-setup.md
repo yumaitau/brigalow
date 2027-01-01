@@ -266,6 +266,8 @@ done < "$W/policies.txt"
 
 To need two approvals, set `required` to 2. Policies can't be edited: create new ones with new names, then add `--policies new-auto,new-review` to `$W/app-command` and run it.
 
+**To need two only for programs or Office files,** leave these as they are, create one more policy with `required` set to 2, and add `--program-policy` or `--macro-policy` with its name.
+
 Without timestamps, signatures stop working when the certificate expires. [Add a timestamp service](../../deploy/azure/README.md#add-timestamps), then use `"timestamp": "required"`. [Name a second one](timestamps.md) as well, so that signing goes on when the first is away.
 
 ## 9. Finish

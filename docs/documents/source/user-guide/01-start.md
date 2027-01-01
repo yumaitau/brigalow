@@ -659,6 +659,8 @@ Most emoji aren't marked. One that's made by joining others, such as a family, i
 1. Choose **Approve this script** at the bottom of the screen.
 2. It's signed in a few seconds, unless your organisation needs a second approval.
 
+**How many people have to approve it can depend on the kind of file.** Your organisation may ask for two people for a program and one for a script. Each file's page says what that file needs, also in a folder with scripts and Office files.
+
 **If it needs two approvals,** the page says how many it has and who gave them. When the last one comes, Brigalow checks that everyone who approved it earlier is still an approver. If it can't tell, that approval no longer counts, and the page says whose it was. The file waits for one more.
 
 **If you're asked to approve the same file again,** your sign-in hadn't confirmed you for 12 hours when Brigalow checked again. It does that when the last approval comes, and before it signs a file that had to wait for a service. Read it again, and approve it if you still agree. If you've seen a problem since, reject it and say why.
@@ -870,7 +872,7 @@ Your organisation has to turn this on first. If the **Scripts** page doesn't men
 2. Drag your files onto the box, or choose them. Scripts and Office files can go in the same upload.
 3. If your team uses tickets, type the number in **Ticket or change number (optional)**.
 4. Choose **Check and sign**.
-5. Open the file's page and wait for a reviewer. It names the people who can decide, and shows what they decided.
+5. Open the file's page and wait for a reviewer. It names the people who can decide, and shows what they decided. If it needs more than one person, it says how many have approved it so far.
 
 The limits are the same as for scripts: 20 MB for each file, and 20 files or 100 MB in one upload.
 
@@ -1033,7 +1035,7 @@ Your organisation has to turn this on first. If the **Scripts** page doesn't men
 3. Fill in **Where did it come from?** Say who made it and where you got it.
 4. If your team uses tickets, type the number in **Ticket or change number (optional)**.
 5. Choose **Check and sign**.
-6. Open the file's page and wait for a reviewer. It names the people who can decide, and shows what they decided.
+6. Open the file's page and wait for a reviewer. It names the people who can decide, and shows what they decided. If it needs more than one person, it says how many have approved it so far.
 
 | Instead of | Write |
 |---|---|
@@ -1538,7 +1540,7 @@ Once everything is sent, you can close the page. If your organisation has turned
 
 | Group | What it means | What to do |
 |---|---|---|
-| **Needs review** | It could change something, so a person has to decide | Wait for a reviewer. You can't approve your own |
+| **Needs review** | It could change something, so a person has to decide. Office files may need more people than scripts, and each file's page says so | Wait for a reviewer. You can't approve your own |
 | **In progress** | It's being checked, or waiting its turn | Nothing |
 | **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
 | **Not signed** | It was blocked or rejected, nobody decided in time, or the checks couldn't finish | Open it to see why. Fix the original, or stop using it |
