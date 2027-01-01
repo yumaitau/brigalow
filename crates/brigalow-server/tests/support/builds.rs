@@ -279,7 +279,12 @@ async fn the_exact_commit_is_shown(
         assert_eq!(names.map(|n| row[n].as_str()), wanted);
     }
 
-    let log = s.f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let log =
+        s.f.store
+            .whole(org, brigalow_store::Why::Tests)
+            .audit_page(0, 1000)
+            .await
+            .unwrap();
     let logged = |id: Uuid| {
         let mine = |e: &&brigalow_core::audit::Entry| {
             e.action == "script.uploaded" && e.subject == id.to_string()
@@ -442,7 +447,7 @@ async fn facts_cant_be_typed(s: &Site) {
         in_projects: Default::default(),
     };
     let (secret, csrf) = (auth::random_secret(), auth::random_secret());
-    let tenant = s.f.store.tenant(org);
+    let tenant = s.f.store.whole(org, brigalow_store::Why::Tests);
     let ends = auth::now() + 600;
     tenant
         .issue_credential(&auth::hash(&secret), &person, Some(&csrf), ends, "fixture")

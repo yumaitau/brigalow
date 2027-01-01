@@ -93,7 +93,7 @@ pub(crate) async fn a_folder_is_only_a_list(
     server: &AppState,
 ) {
     let (org, project) = (f.orgs[0], f.objects[0][0]);
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let auditor = role_session(f, "folder-auditor", vec![Role::Auditor]).await;
 
     // AT-FLD-01: only a submitter can start one, from Brigalow's own page, in a project that takes uploads.
@@ -411,7 +411,7 @@ pub(crate) async fn a_folder_is_only_a_list(
     }
 
     // The database keeps folders apart, whatever the website asks for.
-    let elsewhere = f.store.tenant(f.orgs[1]);
+    let elsewhere = f.store.whole(f.orgs[1], brigalow_store::Why::Tests);
     assert!(elsewhere.folder(folder, &[]).await.unwrap().is_none());
     assert!(elsewhere.folder_files(folder).await.unwrap().is_empty());
     assert!(elsewhere
@@ -443,7 +443,12 @@ pub(crate) async fn an_author_can_take_one_back(
     let (_, sent) = add(f, author, folder, "Wrong.ps1", Ok(risky)).await;
     assert_eq!(sent["result"], "sent");
     assert_eq!(progress(f, author, folder, None).await, 200);
-    let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+    let files = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .folder_files(folder)
+        .await
+        .unwrap();
     let id = files[0].file.as_ref().map(|l| l.intake.id).ok().unwrap();
     assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
     let page = format!("/orgs/{org}/scripts/{id}");
@@ -503,7 +508,12 @@ pub(crate) async fn an_author_can_take_one_back(
         let sent = add(f, author, folder, path, Ok(content)).await.1;
         assert_eq!(sent["result"], "sent", "{sent}");
         assert_eq!(progress(f, author, folder, None).await, 200);
-        let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+        let files = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .folder_files(folder)
+            .await
+            .unwrap();
         let file = files.into_iter().find(|x| x.path == path).unwrap().file;
         file.ok().unwrap().intake.id
     };
@@ -560,7 +570,12 @@ pub(crate) async fn an_older_check_can_be_done_again(
     put("Step2.ps1", b"FETCHES step two\r\n").await;
     put("Fine.ps1", b"Write-Output 'fine beside them'\r\n").await;
     assert_eq!(progress(f, author, folder, None).await, 200);
-    let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+    let files = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .folder_files(folder)
+        .await
+        .unwrap();
     let id = |path: &str| {
         let file = files.iter().find(|x| x.path == path).unwrap();
         file.file.as_ref().ok().unwrap().intake.id
@@ -626,7 +641,12 @@ pub(crate) async fn an_older_check_can_be_done_again(
     // Asked twice, it's still once.
     assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
     assert!(text(f, author, &at).await.1.contains("Being checked again"));
-    let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    let entries = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 5000)
+        .await
+        .unwrap();
     let asked = entries.iter().filter(|e| e.action == "script.asked_again");
     assert_eq!(asked.count(), 1);
 
@@ -660,7 +680,12 @@ pub(crate) async fn an_older_check_can_be_done_again(
     assert_eq!(kept(f, start).await, before);
     // There's nothing left to ask for.
     assert_eq!(press(reviewer, &whole, &reviewer.1).await.0, 303);
-    let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    let entries = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 5000)
+        .await
+        .unwrap();
     let asked = entries.iter().filter(|e| e.action == "script.asked_again");
     assert_eq!(asked.count(), 3);
 }
@@ -674,7 +699,7 @@ pub(crate) async fn a_busy_week_for_reviewers(
     admin: &Who,
 ) {
     let (org, project) = (f.orgs[0], f.objects[0][0]);
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let before = tenant.numbers(None, None).await.unwrap();
     let (_, made) = create(f, author, &author.1, project, "A busy week").await;
     let folder: Uuid = made["id"].as_str().unwrap().parse().unwrap();
@@ -1228,7 +1253,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
     );
     assert_eq!(progress(&f, &author, folder, None).await, 200);
 
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let files = tenant.folder_files(folder).await.unwrap();
     let id_of = |path: &str| {
         files
@@ -1273,7 +1298,7 @@ async fn at_fld_key_off_hides_zip_and_explains_stopped_downloads() {
     assert!(off.contains(&clean_id) && off.contains(&risky_id) && off.len() == 2);
     assert!(f
         .store
-        .tenant(f.orgs[1])
+        .whole(f.orgs[1], brigalow_store::Why::Tests)
         .folder_key_off(folder, &[])
         .await
         .unwrap()

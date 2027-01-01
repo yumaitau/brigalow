@@ -79,7 +79,7 @@ fn form(answer: &Answer) -> (String, Fields) {
 }
 pub(crate) async fn a_role_is_checked_before_it_is_used(f: &Fixture) {
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let person = serde_json::to_string(&(&f.issuer, "test-human")).unwrap();
     let person = &person;
     let other = "[\"https://idp.example\",\"other\"]";

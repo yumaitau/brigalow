@@ -73,7 +73,11 @@ async fn at_ops_04_owner_bootstrap_and_schema_readiness() {
         Err(Error::UnsafeRole)
     ));
     let runtime = Store::connect(options(false)).await.unwrap();
-    let events = runtime.tenant(org).audit_page(0, 10).await.unwrap();
+    let events = runtime
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 10)
+        .await
+        .unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].action, "organisation.created");
     // A slip in the name can be put right, and the log says what it was.
@@ -84,24 +88,43 @@ async fn at_ops_04_owner_bootstrap_and_schema_readiness() {
         admin.rename_org(Uuid::new_v4(), "x").await,
         Err(Error::NoOrganisation)
     );
-    let events = runtime.tenant(org).audit_page(0, 10).await.unwrap();
+    let events = runtime
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 10)
+        .await
+        .unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!(events[1].action, "organisation.renamed");
     assert_eq!(events[1].details["before"], "bootstrap test");
     // After a restore, the log says where it starts again, once. The list of signed files can then say what it may not know.
-    assert_eq!(runtime.tenant(org).moved_to_a_copy().await.unwrap(), None);
+    assert_eq!(
+        runtime
+            .whole(org, brigalow_store::Why::Tests)
+            .moved_to_a_copy()
+            .await
+            .unwrap(),
+        None
+    );
     assert_eq!(admin.note_moved(org).await, Ok(true));
     assert_eq!(admin.note_moved(org).await, Ok(false));
     assert_eq!(
         admin.note_moved(Uuid::new_v4()).await,
         Err(Error::NoOrganisation)
     );
-    let events = runtime.tenant(org).audit_page(0, 10).await.unwrap();
+    let events = runtime
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 10)
+        .await
+        .unwrap();
     assert_eq!(events.len(), 3);
     assert_eq!(events[2].action, "database.moved");
     assert_eq!(events[2].details["last_entry"], 2);
     assert_eq!(
-        runtime.tenant(org).moved_to_a_copy().await.unwrap(),
+        runtime
+            .whole(org, brigalow_store::Why::Tests)
+            .moved_to_a_copy()
+            .await
+            .unwrap(),
         Some(events[2].at / 1000)
     );
     let mut tx = owner.begin().await.unwrap();

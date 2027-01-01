@@ -10,7 +10,7 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
     admin: &(String, String),
 ) {
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let path = format!("/orgs/{org}/retention");
     let see = |who: &(String, String), path: String| {
         let who = who.clone();
@@ -155,7 +155,7 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
     assert_eq!(tenant.stored().await.unwrap().due, 1);
     assert!(as_website(ERASE, signed).await.is_err());
     // Another organisation can't keep it for longer.
-    let elsewhere = f.store.tenant(f.orgs[1]);
+    let elsewhere = f.store.whole(f.orgs[1], brigalow_store::Why::Tests);
     assert!(elsewhere.kept_since(&[signed]).await.unwrap().is_none());
     // Back to how it was, which only the database's owner can do, by leaving out the trigger.
     let mut tx = f.admin.begin().await.unwrap();
@@ -195,7 +195,7 @@ pub(crate) async fn old_files_are_deleted_and_nothing_else(
     assert_eq!(tenant.stored().await.unwrap().due, 1);
     assert!(as_website(ERASE, signed).await.is_err());
     // Another organisation can't see it, or hold a file it can't see.
-    let elsewhere = f.store.tenant(f.orgs[1]);
+    let elsewhere = f.store.whole(f.orgs[1], brigalow_store::Why::Tests);
     assert!(elsewhere.holds(None).await.unwrap().is_empty());
     assert!(elsewhere.set_hold("x", signed, true, "y").await.is_err());
     // The website can't end it early, or pretend it was never there.

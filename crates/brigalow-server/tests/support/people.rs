@@ -121,7 +121,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
     assert_ne!(sam_actor, twin_actor);
     let known = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .people(&[sam_actor.clone(), twin_actor.clone()])
         .await
         .unwrap();
@@ -133,7 +133,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
     // Names stay inside their organisation.
     assert!(f
         .store
-        .tenant(other)
+        .whole(other, brigalow_store::Why::Tests)
         .people(std::slice::from_ref(&sam_actor))
         .await
         .unwrap()
@@ -150,7 +150,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
     assert!(home.contains("script") && !home.contains("<script>x") && !home.contains('\u{202e}'));
     let known = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .people(std::slice::from_ref(&sam_actor))
         .await
         .unwrap();
@@ -159,7 +159,7 @@ async fn at_id_05_names_are_display_only_and_sign_in_is_reachable() {
     let (_, quiet) = sign_in(json!({"oid":"quiet"})).await;
     let known = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .people(std::slice::from_ref(&quiet))
         .await
         .unwrap();

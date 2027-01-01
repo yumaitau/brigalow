@@ -51,7 +51,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 similar = { version = "3.3", default-features = false, features = ["std", "text"] }
 
 [features]
-integration = []
+integration = ["brigalow-store/integration"]
 tool-tests = ["integration"]
 
 [dev-dependencies]

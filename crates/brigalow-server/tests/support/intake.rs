@@ -797,7 +797,12 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
                 let again = bearer(&later, "GET", path, b"").await.unwrap();
                 assert_eq!(again.status(), 200, "{ticket}");
             }
-            let log = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+            let log = f
+                .store
+                .whole(org, brigalow_store::Why::Tests)
+                .audit_page(0, 1000)
+                .await
+                .unwrap();
             let runs: Vec<_> = log
                 .iter()
                 .filter(|e| e.action == "script.downloaded" && e.subject == id.to_string())
@@ -929,7 +934,12 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
 
     // AT-SCR-12: the audit log says which pipelines were refused and why, once each.
     let refusals = || async {
-        let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+        let entries = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .audit_page(0, 1000)
+            .await
+            .unwrap();
         let ours = entries
             .into_iter()
             .filter(|e| e.action.starts_with("pipeline."));
@@ -990,7 +1000,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let issued = json_as(&f, &format!("/v1/orgs/{org}/tokens"), &admin, issued).await;
     let issued: Value = serde_json::from_str(&issued.2).unwrap();
     let id = issued["id"].as_str().unwrap();
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let off = tenant.revoke_credential(id.parse().unwrap(), "script-admin");
     assert!(off.await.unwrap());
     let off = issued["token"].as_str().unwrap();
@@ -1100,7 +1110,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         );
         assert!(f
             .store
-            .tenant(org)
+            .whole(org, brigalow_store::Why::Tests)
             .sign_request(id)
             .await
             .unwrap()
@@ -1184,7 +1194,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     let list = html(&author, format!("/orgs/{org}/scripts?q=big%20scr")).await;
     assert!(list.contains("Big Script.ps1") && !list.contains("reject.ps1"));
     // An administrator can limit someone to certain types of file.
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     tenant
         .remember_person("script-author", "Sam Riley", Some("sam@example.test"), &[])
         .await
@@ -1230,7 +1240,12 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
         .unwrap();
     let author = role_session(&f, "script-author", vec![Role::Submitter]).await;
 
-    let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let entries = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     for action in [
         "script.uploaded",
         "script.scanned",
@@ -1307,7 +1322,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(decide.contains("needs your decision") && decide.contains("value=\"approve\""));
     let folder = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .folders(None, None, &[])
         .await
         .unwrap()
@@ -1342,7 +1357,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
             .bind(chain)
             .execute(&f.admin)
     };
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let current = json!(tenant.key(key_id).await.unwrap().unwrap().chain);
     let ended = alerts::cert_der(auth::now() - 86_400, auth::now() - 60);
     chain(json!([ended])).await.unwrap();
@@ -1560,7 +1575,7 @@ async fn a_file_waits_while_a_service_is_away(
     admin: &(String, String),
 ) {
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let server = |tsa, keys| AppState {
         intake: Some(service.clone()),
         portal: Default::default(),
@@ -1975,7 +1990,7 @@ async fn a_file_waits_while_a_service_is_away(
 /// AT-SCR-15: files a server had in hand when it stopped are checked by the next one, from the start.
 async fn a_restart_loses_nothing(f: &Fixture, service: &Service, author: &(String, String)) {
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     // Another copy of the server, with its own list of what it has in hand.
     let server = || {
         let fresh = Service {
@@ -2206,7 +2221,7 @@ async fn reviewers_see_what_changed(
 
     // In a folder, a file is compared with what was in the same place, whatever came by itself since. A file from
     // somewhere else in a folder is never used.
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let project = f.objects[0][0];
     let owner = tenant
         .intake_only(first)
@@ -2398,7 +2413,7 @@ async fn scripts_are_tried_on_windows(
     // One that fails is bad luck. Three in a row, and the Overview says so, until one works again.
     let down = || async {
         f.store
-            .tenant(f.orgs[0])
+            .whole(f.orgs[0], brigalow_store::Why::Tests)
             .daily()
             .await
             .unwrap()
@@ -2420,7 +2435,7 @@ async fn scripts_are_tried_on_windows(
 /// Windows takes far longer than the other checks, so a script that's there isn't called stuck until 45 minutes have gone.
 async fn slow_on_windows_is_not_stuck(f: &Fixture, author: &(String, String), id: Uuid) {
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let set = |sql: &'static str| sqlx::query(sql).bind(org).bind(id).execute(&f.admin);
     let slow = || async {
         let daily = tenant.daily().await.unwrap();
@@ -2686,7 +2701,7 @@ async fn every_signed_file_is_listed(
     assert_eq!(listed(&page), ids(&|e| !e.1));
     assert!(page.contains(&format!("{unread} file")));
     // Everything one person approved, for when someone else might have used their account.
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let named = tenant.remember_person(
         "script-reviewer",
         "Rae Viewer",
@@ -2803,7 +2818,12 @@ async fn every_signed_file_is_listed(
             .count(),
         unread
     );
-    let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    let entries = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 5000)
+        .await
+        .unwrap();
     let taken = entries
         .iter()
         .filter(|e| e.action == "script.register_exported");
@@ -2814,7 +2834,7 @@ async fn every_signed_file_is_listed(
 async fn each_part_of_the_list_goes_all_the_way_back(f: &Fixture, reviewer: &(String, String)) {
     use brigalow_store::intake::Group;
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     // More than one page of files that are still being checked, only for this.
     sqlx::query(
         "INSERT INTO brigalow.script_intakes (org_id,id,project_id,submitter,content,state,record)
@@ -2883,7 +2903,13 @@ async fn the_overview_has_the_daily_check(
     admin: &(String, String),
 ) {
     let org = f.orgs[0];
-    let count = || async { f.store.tenant(org).daily().await.unwrap() };
+    let count = || async {
+        f.store
+            .whole(org, brigalow_store::Why::Tests)
+            .daily()
+            .await
+            .unwrap()
+    };
     let send = |name: &'static str, text: &'static str| async move {
         let id = id_from(&upload(f, author, &[(name, text.as_bytes())]).await.1);
         settle(f, author, id).await;
@@ -2962,7 +2988,7 @@ async fn the_overview_has_the_daily_check(
         claims: Default::default(),
         in_projects: Default::default(),
     };
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let hash = brigalow_server::auth::hash(&principal.actor);
     let ends = brigalow_server::auth::now() + 4 * 86_400;
     let token = tenant
@@ -3073,7 +3099,12 @@ async fn signed_files_are_looked_at_again(
         fetch(f, author, &path).await.0
     };
     let news = || async {
-        let entries = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+        let entries = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .audit_page(0, 5000)
+            .await
+            .unwrap();
         let of = |action: &str| entries.iter().filter(|e| e.action == action).count();
         [
             of("script.found_later"),
@@ -3096,7 +3127,13 @@ async fn signed_files_are_looked_at_again(
     const NONE: [bool; 5] = [false; 5];
     // They've only just been checked, so there's nothing to do.
     assert_eq!(look().await, nothing);
-    let again = |id: Uuid| async move { f.store.tenant(org).last_look(id).await.unwrap() };
+    let again = |id: Uuid| async move {
+        f.store
+            .whole(org, brigalow_store::Why::Tests)
+            .last_look(id)
+            .await
+            .unwrap()
+    };
     assert!(again(fine).await.is_none() && !page(author, fine).await.contains("Checked again"));
     assert_eq!(
         (listed(to_read).await, listed(blocked).await),
@@ -3347,7 +3384,7 @@ async fn signed_files_are_looked_at_again(
     // Two servers looked at the same file. The second to finish can't clear what the first found, but it can add to it.
     use brigalow_core::again::{Concern, Later};
     use brigalow_store::again::Look;
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let due = tenant.due_again(100, &[]).await.unwrap();
     let file = due.iter().find(|d| d.id == virus).unwrap();
     let harm = Later {

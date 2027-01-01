@@ -169,7 +169,7 @@ fn listing(objects: &[(u32, Value)]) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
     let f = fixture().await;
-    let tenant = f.store.tenant(f.orgs[0]);
+    let tenant = f.store.whole(f.orgs[0], brigalow_store::Why::Tests);
     let outside = Outside::start();
     let config = outside.feed(f.orgs[0]);
     let feeds = tokio::task::spawn_blocking(move || threats::build(&[config]).unwrap())
@@ -237,7 +237,7 @@ async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
     assert_eq!(look("# maybe.example and ok.example").await, []);
     // Another organisation sees none of it, and neither does a feed that's been switched off.
     let (all, _) = brigalow_core::intel::observables("evil.example");
-    let other = f.store.tenant(f.orgs[1]);
+    let other = f.store.whole(f.orgs[1], brigalow_store::Why::Tests);
     assert_eq!(other.listed(&names, &all).await.unwrap(), []);
     assert_eq!(tenant.listed(&[], &all).await.unwrap(), []);
 
@@ -304,7 +304,12 @@ async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
     assert_eq!(other.techniques(&names, &["T1059.001"]).await.unwrap(), []);
     f.store.close().await;
     // Someone reading the log needs to know that it was the database, and nothing more than that.
-    let gone = f.store.tenant(f.orgs[0]).users().await.unwrap_err();
+    let gone = f
+        .store
+        .whole(f.orgs[0], brigalow_store::Why::Tests)
+        .users()
+        .await
+        .unwrap_err();
     assert!(matches!(gone, brigalow_store::Error::Unreachable));
     assert_eq!(gone.to_string(), "the database didn\u{2019}t answer");
     f.admin.close().await;
@@ -314,7 +319,7 @@ async fn at_intel_01_a_feed_is_followed_and_never_trusted() {
 async fn at_mail_03_a_late_email_only_says_what_still_matters_to_who_may_know() {
     let f = fixture().await;
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let outside = Outside::start();
     let mailer = {
         let outside = &outside;
@@ -773,7 +778,7 @@ pub(crate) async fn a_feed_changes_what_can_be_signed(
 ) {
     use super::intake::{fetch, id_from, settle, upload};
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let outside = Outside::start();
     let config = outside.feed(org);
     let feeds = tokio::task::spawn_blocking(move || threats::build(&[config]).unwrap())
@@ -1108,7 +1113,7 @@ pub(crate) fn sending(f: &Fixture, mailer: &Arc<mail::Mailer>) -> AppState {
 async fn at_mail_02_email_can_come_from_another_tenant() {
     let f = fixture().await;
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let outside = Outside::start();
     let there = Some((Uuid::from_u128(8), Uuid::from_u128(9)));
     let mailer = {
@@ -1323,7 +1328,7 @@ pub async fn no_answer(
 async fn at_mail_01_people_hear_once_about_what_needs_them() {
     let f = fixture().await;
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let outside = Outside::start();
     let mailer = {
         let outside = &outside;
@@ -2280,7 +2285,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
 async fn at_mail_05_administrators_hear_when_one_of_them_is_locked_out() {
     let mut f = fixture().await;
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let outside = Outside::start();
     let mailer = {
         let outside = &outside;

@@ -216,7 +216,12 @@ async fn at_pol_07_each_file_in_a_folder_keeps_its_own_rule() {
         assert_eq!((status, &answer["result"]), (200, &json!(result)), "{path}");
     }
     folders::progress(&s.f, &s.author, folder, None).await;
-    let files = s.f.store.tenant(org).folder_files(folder).await.unwrap();
+    let files =
+        s.f.store
+            .whole(org, brigalow_store::Why::Tests)
+            .folder_files(folder)
+            .await
+            .unwrap();
     let id = |end: &str| {
         let file = files.iter().find(|f| f.path.ends_with(end)).unwrap();
         file.file.as_ref().unwrap().intake.id
@@ -359,7 +364,7 @@ async fn at_pol_07_a_build_cant_choose_an_easier_rule() {
     let programs = s.policy("kind-programs", s.key, approvals(2)).await;
     s.starts_with(None, Some("kind-programs"));
     let (org, project) = (s.f.orgs[0], s.f.objects[0][0]);
-    let tenant = s.f.store.tenant(org);
+    let tenant = s.f.store.whole(org, brigalow_store::Why::Tests);
     let auto = tenant.policy_named(project, "kind-auto").await.unwrap();
     for (n, policy) in [auto.unwrap().id, programs].into_iter().enumerate() {
         let new = json!({"project":project,"policy":policy,"expires_at":auth::now() + 600});

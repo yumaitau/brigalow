@@ -96,7 +96,7 @@ async fn load_and_activate(
 async fn at_cert_04_a_revoked_certificate_signs_nothing() {
     let mut f = fixture().await;
     let (org, project) = (f.orgs[0], f.objects[0][0]);
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let secrets = std::path::PathBuf::from(std::env::var("BRIGALOW_TEST_SECRETS").unwrap());
     let admin = role_session(&f, "revoked-admin", vec![Role::OrgAdmin]).await;
     let custodian = role_session(&f, "revoked-custodian", vec![Role::KeyCustodian]).await;

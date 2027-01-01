@@ -76,7 +76,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
             .execute(&admin)
             .await
             .unwrap();
-        let tenant = store.tenant(org);
+        let tenant = store.whole(org, brigalow_store::Why::Tests);
         let project = tenant.create_project("test", "project").await.unwrap();
         let key = Uuid::new_v4();
         let policy = Uuid::new_v4();
@@ -112,10 +112,17 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
     for _ in 0..12 {
         for (index, org) in [a, b].into_iter().enumerate() {
             for (kind, id) in ObjectKind::ALL.into_iter().zip(fixture[index]) {
-                assert_eq!(store.tenant(org).find(kind, id).await.unwrap(), Some(id));
                 assert_eq!(
                     store
-                        .tenant(if org == a { b } else { a })
+                        .whole(org, brigalow_store::Why::Tests)
+                        .find(kind, id)
+                        .await
+                        .unwrap(),
+                    Some(id)
+                );
+                assert_eq!(
+                    store
+                        .whole(if org == a { b } else { a }, brigalow_store::Why::Tests)
                         .find(kind, id)
                         .await
                         .unwrap(),
@@ -183,7 +190,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
     ] {
         assert!(sqlx::query(sql).execute(&app).await.is_err());
     }
-    let tenant = store.tenant(a);
+    let tenant = store.whole(a, brigalow_store::Why::Tests);
     let before = tenant.audit_page(0, 1000).await.unwrap().len();
     assert!(tenant.create_project("test", "").await.is_err());
     assert_eq!(tenant.audit_page(0, 1000).await.unwrap().len(), before);
@@ -220,7 +227,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         .unwrap();
     let mut tasks = Vec::new();
     for i in 0..20 {
-        let tenant = store.tenant(fresh);
+        let tenant = store.whole(fresh, brigalow_store::Why::Tests);
         tasks.push(tokio::spawn(async move {
             tenant
                 .create_project("test", &format!("project-{i}"))
@@ -232,13 +239,26 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         task.await.unwrap();
     }
     let mut verifier = Verifier::default();
-    for entry in store.tenant(fresh).audit_page(0, 1000).await.unwrap() {
+    for entry in store
+        .whole(fresh, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap()
+    {
         verifier.push(&entry).unwrap();
     }
     assert_eq!(verifier.finish().unwrap(), 20);
-    assert_eq!(store.tenant(b).audit_page(0, 1000).await.unwrap().len(), 1);
+    assert_eq!(
+        store
+            .whole(b, brigalow_store::Why::Tests)
+            .audit_page(0, 1000)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(store
-        .tenant(Uuid::new_v4())
+        .whole(Uuid::new_v4(), brigalow_store::Why::Tests)
         .create_project("test", "missing")
         .await
         .is_err());
@@ -319,10 +339,31 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
     );
     tx.rollback().await.unwrap();
     assert_eq!(left().await, [true; 5]);
-    assert_eq!(store.tenant(a).forget_old_sessions().await.unwrap(), 1);
+    assert_eq!(
+        store
+            .whole(a, brigalow_store::Why::Tests)
+            .forget_old_sessions()
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(left().await, [false, true, true, true, true]);
-    assert_eq!(store.tenant(a).forget_old_sessions().await.unwrap(), 0);
-    assert_eq!(store.tenant(b).forget_old_sessions().await.unwrap(), 1);
+    assert_eq!(
+        store
+            .whole(a, brigalow_store::Why::Tests)
+            .forget_old_sessions()
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store
+            .whole(b, brigalow_store::Why::Tests)
+            .forget_old_sessions()
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(left().await, [false, true, true, true, false]);
     // Upgrading fills in who decided earlier requests, and when, from the audit log.
     let mut tx = admin.begin().await.unwrap();
@@ -382,7 +423,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         .execute(&admin)
         .await
         .unwrap();
-    let audit = store.tenant(audit_org);
+    let audit = store.whole(audit_org, brigalow_store::Why::Tests);
     for i in 0..1000 {
         audit
             .record(
@@ -420,7 +461,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
         .execute(&admin)
         .await
         .unwrap();
-    let search_tenant = store.tenant(search_org);
+    let search_tenant = store.whole(search_org, brigalow_store::Why::Tests);
     search_tenant
         .record("alice", "a_b.one", "s1", serde_json::json!({}))
         .await
@@ -841,7 +882,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         .execute(&admin)
         .await
         .unwrap();
-    let tenant = store.tenant(org);
+    let tenant = store.whole(org, brigalow_store::Why::Tests);
     let project = tenant.create_project("admin", "conc-proj").await.unwrap();
 
     let now: i64 =
@@ -950,7 +991,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     let dup_id = Uuid::new_v4();
     let mut tasks = Vec::new();
     for _ in 0..6 {
-        let t = store.tenant(org);
+        let t = store.whole(org, brigalow_store::Why::Tests);
         let p = submitter.clone();
         let sub = submission(online_policy.id, dup_id);
         tasks.push(tokio::spawn(async move {
@@ -974,7 +1015,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     // 2. Concurrent claim_signing_job on dup_id: exactly 1 worker wins, 5 get None.
     let mut claim_tasks = Vec::new();
     for _ in 0..6 {
-        let t = store.tenant(org);
+        let t = store.whole(org, brigalow_store::Why::Tests);
         claim_tasks.push(tokio::spawn(async move {
             t.claim_signing_job(dup_id, Uuid::new_v4()).await.unwrap()
         }));
@@ -1002,7 +1043,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     tenant.create_window("custodian", &window).await.unwrap();
     let mut win_tasks = Vec::new();
     for _ in 0..8 {
-        let t = store.tenant(org);
+        let t = store.whole(org, brigalow_store::Why::Tests);
         let p = submitter.clone();
         let sub = submission(windowed_policy.id, Uuid::new_v4());
         win_tasks.push(tokio::spawn(async move {
@@ -1147,7 +1188,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     // 5. Concurrent optimistic update_key at same revision: 1 succeeds, 3 get Conflict.
     let mut key_tasks = Vec::new();
     for _ in 0..4 {
-        let t = store.tenant(org);
+        let t = store.whole(org, brigalow_store::Why::Tests);
         let mut k = rev_key.clone();
         k.state = KeyState::Disabled;
         key_tasks.push(tokio::spawn(async move {
@@ -1167,7 +1208,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     // 6. Concurrent take_rate_slot (limit=4, 10 callers): exactly 4 allowed, 6 denied, 1 audit entry.
     let mut rl_tasks = Vec::new();
     for _ in 0..10 {
-        let t = store.tenant(org);
+        let t = store.whole(org, brigalow_store::Why::Tests);
         rl_tasks.push(tokio::spawn(async move {
             t.take_rate_slot("cred-conc", "sub", 4, 60).await.unwrap()
         }));
@@ -1207,7 +1248,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
     }
     let mut mail_tasks = Vec::new();
     for _ in 0..4 {
-        let t = store.tenant(org);
+        let t = store.whole(org, brigalow_store::Why::Tests);
         mail_tasks.push(tokio::spawn(async move { t.due_mail(0).await.unwrap() }));
     }
     let mut claimed_ids = std::collections::HashSet::new();
@@ -1592,7 +1633,7 @@ async fn a_connection_that_goes_quiet_is_given_up_on() {
         .execute(&mut *holding)
         .await
         .unwrap();
-    let tenant = far.tenant(org);
+    let tenant = far.whole(org, brigalow_store::Why::Tests);
     let stuck = tokio::spawn(async move {
         let change = tenant.record("someone", "test.lost", "x", serde_json::json!({}));
         within(Duration::from_secs(20), change).await.map(|_| ())
@@ -1615,7 +1656,7 @@ async fn a_connection_that_goes_quiet_is_given_up_on() {
 
     // Everyone else carries on, and so does the same server once it's noticed that its connections are gone.
     for (store, said) in [(&near, "test.near"), (&far, "test.far")] {
-        let tenant = store.tenant(org);
+        let tenant = store.whole(org, brigalow_store::Why::Tests);
         let change = async {
             loop {
                 let change = tenant.record("someone", said, "x", serde_json::json!({}));
@@ -1631,7 +1672,11 @@ async fn a_connection_that_goes_quiet_is_given_up_on() {
             "{said} is still waiting for the lock"
         );
     }
-    let entries = near.tenant(org).audit_page(0, 10).await.unwrap();
+    let entries = near
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 10)
+        .await
+        .unwrap();
     let said: Vec<_> = entries.iter().map(|e| e.action.as_str()).collect();
     assert_eq!(said, ["test.near", "test.far"], "nothing was half saved");
     let mut verifier = Verifier::default();

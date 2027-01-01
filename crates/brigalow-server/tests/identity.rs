@@ -80,7 +80,7 @@ async fn fixture() -> Fixture {
             .await
             .unwrap();
         objects[i][0] = store
-            .tenant(*org)
+            .whole(*org, brigalow_store::Why::Tests)
             .create_project("fixture", "project")
             .await
             .unwrap();
@@ -309,7 +309,11 @@ async fn settled(f: &Fixture, body: &str) -> Option<(StatusCode, String)> {
 async fn finished(f: &Fixture, org: Uuid, id: Uuid) -> brigalow_core::policy::SignRequest {
     use brigalow_core::policy::RequestState;
     for _ in 0..600 {
-        let now = f.store.tenant(org).sign_request(id).await;
+        let now = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .sign_request(id)
+            .await;
         let now = now.unwrap().unwrap();
         if !matches!(now.state, RequestState::Signing | RequestState::Gating) {
             return now;
@@ -553,7 +557,12 @@ async fn at_id_04_command_line_sign_in_is_the_same_person_with_the_same_limits()
     // Entra ID leaves out the groups of someone in more than about 200, and says so. That's worth telling an
     // administrator, because it looks the same as being in none of them. It never gives anyone a role.
     let left_out = || async {
-        let users = f.store.tenant(org).users().await.unwrap();
+        let users = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .users()
+            .await
+            .unwrap();
         let mut found = users
             .into_iter()
             .filter(|u| u.actor.contains("test-object"));
@@ -1320,7 +1329,7 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
     };
     assert!(f
         .store
-        .tenant(a)
+        .whole(a, brigalow_store::Why::Tests)
         .issue_credential(
             &auth::hash(&auth::random_secret()),
             &principal,
@@ -1352,7 +1361,7 @@ async fn key_lifecycle_custody_tenancy_and_csrf() {
         in_projects: Default::default(),
     };
     f.store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .issue_credential(
             &auth::hash(&secret),
             &p,
@@ -1543,7 +1552,12 @@ async fn key_lifecycle_custody_tenancy_and_csrf() {
         .0,
         StatusCode::CONFLICT
     );
-    let events = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let events = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     for action in [
         "key.generated",
         "key.csr",
@@ -1556,7 +1570,7 @@ async fn key_lifecycle_custody_tenancy_and_csrf() {
     // A stale writer cannot overwrite a revocation.
     assert!(f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .update_key("stale", "key.activated", &key)
         .await
         .is_err());
@@ -1610,7 +1624,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         in_projects: Default::default(),
     };
     f.store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .issue_credential(
             &auth::hash(&secret),
             &custodian,
@@ -1890,7 +1904,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     let mut submitter = custodian.clone();
     submitter.roles = vec![Role::Submitter];
     f.store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .issue_credential(
             &auth::hash(&submitter_secret),
             &submitter,
@@ -2290,7 +2304,11 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     let refused_id: Uuid = serde_json::from_value(refused["request_id"].clone()).unwrap();
     let result = request(&f, "POST", &submit, None, Some(&token), None, refused).await;
     assert_eq!(result.0, 502);
-    let refused = f.store.tenant(org).sign_request(refused_id).await;
+    let refused = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .sign_request(refused_id)
+        .await;
     let refused = refused.unwrap().unwrap();
     assert_eq!(refused.failure.as_deref(), Some("timestamp_untrusted"));
     assert!(refused.output.is_none() && refused.timestamp.is_none());
@@ -2302,7 +2320,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
     assert!(!result.2.contains("output"));
     let stored: SignRequest = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .sign_request(failed_id)
         .await
         .unwrap()
@@ -2426,7 +2444,12 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         let read = request(&f, "GET", &read, None, Some(&token), None, Value::Null).await;
         assert_eq!(read.0, 401);
     }
-    let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let audit = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     let refused: Vec<_> = audit
         .iter()
         .filter(|e| e.action.starts_with("pipeline."))
@@ -2457,7 +2480,7 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
         in_projects: Default::default(),
     };
     f.store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .issue_credential(
             &auth::hash(&secret),
             &p,
@@ -2469,11 +2492,15 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
         .unwrap();
     // An approval only counts from someone whose last sign-in shows that they're an approver. An API token only works
     // while whoever made it is an administrator. Some tests have already given an administrator another name.
-    let known = f.store.tenant(org).people(&[actor.to_string()]).await;
+    let known = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .people(&[actor.to_string()])
+        .await;
     let new = known.unwrap().is_empty();
     if p.roles.contains(&Role::Approver) || (p.roles.contains(&Role::OrgAdmin) && new) {
         f.store
-            .tenant(org)
+            .whole(org, brigalow_store::Why::Tests)
             .remember_person(actor, actor, None, &p.roles)
             .await
             .unwrap();
@@ -2710,7 +2737,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     assert_eq!(page.0, 200);
     assert!(page.2.contains("<dt>Still to sign</dt><dd>1 request</dd>"));
     assert!(page.2.contains("1 request is still waiting for this key."));
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     assert_eq!(tenant.waiting_for_key(Uuid::new_v4()).await.unwrap(), 0);
     let result = json_as(&f, &decision_path, &bob, json!({"decision":"approve"})).await;
     assert_eq!(result.0, 201);
@@ -2915,7 +2942,7 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     assert_eq!(results.iter().filter(|r| r.0 == 403).count(), 15);
     assert_eq!(
         f.store
-            .tenant(org)
+            .whole(org, brigalow_store::Why::Tests)
             .window(window.id)
             .await
             .unwrap()
@@ -3034,7 +3061,12 @@ async fn at_apr_01_03_and_rel_01_02_individual_decisions_and_atomic_caps() {
     );
     audited(&f, org, "notification.delivered", "approval.requested").await;
     audited(&f, org, "notification.failed", "approval.requested").await;
-    let events = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let events = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     assert!(events.iter().any(|e| {
         e.action == "notification.failed"
             && e.subject == second.submission.request_id.to_string()
@@ -3276,7 +3308,13 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             calls.load(std::sync::atomic::Ordering::SeqCst) - before,
             usize::from(name == "pass")
         );
-        let stored = f.store.tenant(org).sign_request(id).await.unwrap().unwrap();
+        let stored = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .sign_request(id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             result.0,
             if name == "pass" { 201 } else { 403 },
@@ -3292,7 +3330,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
             assert!(stored.attestation.is_none());
             assert!(!f
                 .store
-                .tenant(org)
+                .whole(org, brigalow_store::Why::Tests)
                 .audit_page(0, 1000)
                 .await
                 .unwrap()
@@ -3363,7 +3401,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     let acceptance = once(&f, "POST", &submit, cookie, None, csrf, sent).await;
     assert_eq!(acceptance.0, 202);
     let accepted: SignRequest = serde_json::from_str(&acceptance.2).unwrap();
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let id = accepted.submission.request_id;
     // The first check passes, and while the slow one runs, nobody else can take the job.
     let mut in_progress = accepted.clone();
@@ -3396,7 +3434,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
         assert!(tenant.due_signing_jobs().await.unwrap().contains(&id));
         assert!(!f
             .store
-            .tenant(f.orgs[1])
+            .whole(f.orgs[1], brigalow_store::Why::Tests)
             .due_signing_jobs()
             .await
             .unwrap()
@@ -3483,7 +3521,7 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     let approve = brigalow_core::approvals::Decision::Approve;
     let approver = [Role::Approver];
     let arrive = |who: String, roles: Vec<Role>| {
-        let tenant = f.store.tenant(org);
+        let tenant = f.store.whole(org, brigalow_store::Why::Tests);
         async move {
             tenant
                 .remember_person(&who, &who, None, &roles)
@@ -3656,7 +3694,10 @@ async fn at_gate_01_02_and_att_01_signed_checks_and_claim_bound_provenance() {
     };
     let send = |digest: u8| {
         let submission = serde_json::from_value(input(pair.id, vec![digest; 32])).unwrap();
-        let (tenant, author) = (f.store.tenant(org), author.clone());
+        let (tenant, author) = (
+            f.store.whole(org, brigalow_store::Why::Tests),
+            author.clone(),
+        );
         async move {
             let sent = tenant
                 .prepare_sign(&author, project, submission, true)
@@ -4271,7 +4312,12 @@ async fn at_ops_02_per_credential_rate_limits_and_audit() {
             .status(),
         StatusCode::OK
     );
-    let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let entries = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     assert_eq!(
         entries
             .iter()
@@ -4440,7 +4486,7 @@ async fn at_key_04_10_keys_and_policies_web_ui() {
         ("sam-key", Role::Submitter),
     ] {
         f.store
-            .tenant(org)
+            .whole(org, brigalow_store::Why::Tests)
             .remember_person(who, who, Some(&format!("{who}@example.test")), &[role])
             .await
             .unwrap();
@@ -4632,7 +4678,7 @@ async fn at_key_04_10_keys_and_policies_web_ui() {
     // Someone with the Approver role can be named, and their ID is kept whole even though it has a comma in it.
     let pat = json!(["https://idp.test", "pat"]).to_string();
     f.store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .remember_person(&pat, "Pat Lee", None, &[Role::Approver])
         .await
         .unwrap();
@@ -4645,7 +4691,7 @@ async fn at_key_04_10_keys_and_policies_web_ui() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     let made = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .policy_named(project, "ui-one-person")
         .await
         .unwrap()
@@ -4656,7 +4702,7 @@ async fn at_key_04_10_keys_and_policies_web_ui() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     let made = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .policy_named(project, "ui-named-policy")
         .await
         .unwrap()
@@ -4999,7 +5045,12 @@ async fn at_id_06_gitlab_ci_oidc_protected_ref_and_pipeline_source() {
     );
 
     // The merge request was refused, and the entry says which pipeline it was.
-    let audit = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let audit = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     assert!(audit.iter().any(|e| {
         e.action == "pipeline.refused"
             && e.details["reason"] == "not_trusted"
@@ -5024,7 +5075,12 @@ async fn webhook_events(file: &std::path::Path, wanted: usize) -> String {
 }
 async fn audited(f: &Fixture, org: Uuid, action: &str, event: &str) {
     for _ in 0..200 {
-        let entries = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+        let entries = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .audit_page(0, 1000)
+            .await
+            .unwrap();
         if entries
             .iter()
             .any(|e| e.action == action && e.details["event"] == event)
@@ -5311,7 +5367,12 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     audited(&f, org, "notification.delivered", "request.signed").await;
     audited(&f, org, "notification.delivered", "request.rejected").await;
     audited(&f, org, "notification.failed", "request.signed").await;
-    let audit_400 = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+    let audit_400 = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 5000)
+        .await
+        .unwrap();
     assert!(audit_400.iter().any(|e| {
         e.action == "notification.failed"
             && e.subject == req3_id.to_string()
@@ -5386,7 +5447,12 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
     );
     let mut redir_failed = None;
     for _ in 0..100 {
-        let log = f.store.tenant(org).audit_page(0, 5000).await.unwrap();
+        let log = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .audit_page(0, 5000)
+            .await
+            .unwrap();
         redir_failed = log
             .into_iter()
             .find(|e| e.action == "notification.failed" && e.subject == req_redir_id.to_string());
@@ -5467,7 +5533,7 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
         in_projects: Default::default(),
     };
     let input = serde_json::from_value(body(unheard)).unwrap();
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let saved = tenant.prepare_sign(&by, project, input, true).await;
     assert_eq!(saved.unwrap().state, RequestState::AwaitingApproval);
     tokio::time::sleep(std::time::Duration::from_secs(33)).await;

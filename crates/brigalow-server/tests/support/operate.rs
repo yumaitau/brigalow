@@ -131,7 +131,7 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
     let (status, nobody) = sign_in(&f, "kim", &["strangers"]).await;
     assert_eq!((status, nobody.0.as_str()), (403, ""));
     // Until someone is an administrator, the page doesn't tell people to ask one.
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     assert!(!tenant.has_administrator().await.unwrap());
     let (status, admin) = sign_in(&f, "priya", &["admins"]).await;
     assert_eq!(status, 200);
@@ -265,7 +265,12 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         assert_eq!(done.unwrap().rows_affected(), 1);
         assert!(get(&f, &admin, &users).await.1.contains(said));
     }
-    let working = f.store.tenant(org).tokens().await.unwrap();
+    let working = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .tokens()
+        .await
+        .unwrap();
     let used = working.iter().find(|t| t.id.to_string() == id(1)).unwrap();
     assert!((used.used.unwrap() - auth::now()).abs() < 120);
     let actor = used.actor.replace(':', "%3A");
@@ -298,7 +303,7 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
         .fetch_one(&f.admin)
         .await
         .unwrap();
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let working = "kim Example made an API token that still works.</strong> If they stop being";
     let administrator = [("do", "save"), ("role", "org_admin")];
     let ordinary = [("do", "save"), ("role", "submitter"), ("type", "psm1")];
@@ -525,7 +530,7 @@ async fn at_usr_01_administrators_decide_who_gets_in() {
 async fn at_siem_01_every_entry_arrives_even_after_an_outage() {
     let f = fixture().await;
     let org = f.orgs[0];
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let dir = tempfile::tempdir().unwrap();
     let file = |name: &str, content: &str| {
         let path = dir.path().join(name);

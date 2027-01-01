@@ -152,7 +152,12 @@ async fn waiting(f: &Fixture) -> i64 {
 }
 /// Every entry about a request's messages: what happened, why, and after how many tries.
 async fn said(f: &Fixture, request: Uuid) -> Vec<(String, Option<String>, i64)> {
-    let log = f.store.tenant(f.orgs[0]).audit_page(0, 1000).await.unwrap();
+    let log = f
+        .store
+        .whole(f.orgs[0], brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     log.into_iter()
         .filter(|e| e.action.starts_with("notification.") && e.subject == request.to_string())
         .map(|e| {
@@ -180,7 +185,7 @@ async fn at_hook_01_a_webhook_is_sent_again_until_it_arrives() {
     let first = receiver.server();
     use_these(&mut f, first.clone());
     let signer = Signer::new(&f).await;
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
 
     // It fails twice, with a restart in between.
     receiver.answers("503");
@@ -295,7 +300,7 @@ async fn at_hook_01_a_webhook_is_sent_again_until_it_arrives() {
     assert_eq!((got.len(), ids.len()), (2, 2));
     // Another organisation can't see them.
     later(&f).await;
-    let other = f.store.tenant(f.orgs[1]);
+    let other = f.store.whole(f.orgs[1], brigalow_store::Why::Tests);
     assert!(other.due_webhook(86_400, false).await.unwrap().is_none());
     f.store.close().await;
     f.admin.close().await;
@@ -309,7 +314,7 @@ async fn at_hook_01_a_receiver_thats_away_for_good_costs_nothing_else() {
     let server = receiver.server();
     use_these(&mut f, server.clone());
     let signer = Signer::new(&f).await;
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
 
     // It never answers in time. Were signing to wait for it, each file would take three seconds more.
     receiver.answers("slow");

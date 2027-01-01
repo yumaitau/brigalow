@@ -97,7 +97,7 @@ async fn at_pub_01_tool_csc_digest_only_fail_closed() {
     let input = json!({"remote_key":id,"algorithm":"rsa3072","purpose":"test","offline":false});
     let other_project = f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .create_project("fixture", "other")
         .await
         .unwrap();
@@ -134,7 +134,7 @@ async fn at_pub_01_tool_csc_digest_only_fail_closed() {
     assert_eq!(key.key.id, id);
     assert!(f
         .store
-        .tenant(org)
+        .whole(org, brigalow_store::Why::Tests)
         .audit_page(0, 100)
         .await
         .unwrap()
@@ -211,7 +211,7 @@ async fn at_pub_01_tool_csc_digest_only_fail_closed() {
         assert!(!result.2.contains("output"));
         let failed = f
             .store
-            .tenant(org)
+            .whole(org, brigalow_store::Why::Tests)
             .sign_request(request_id)
             .await
             .unwrap()

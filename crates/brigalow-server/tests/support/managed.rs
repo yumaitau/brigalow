@@ -108,7 +108,13 @@ async fn sign(
         "unexpected {status}"
     );
     for _ in 0..200 {
-        let request = f.store.tenant(org).sign_request(id).await.unwrap().unwrap();
+        let request = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .sign_request(id)
+            .await
+            .unwrap()
+            .unwrap();
         if matches!(request.state, RequestState::Signed | RequestState::Failed) {
             return request;
         }

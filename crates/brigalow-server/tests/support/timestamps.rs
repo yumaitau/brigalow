@@ -61,7 +61,12 @@ async fn build(f: &Fixture, who: &(String, String), policy: Uuid) -> (SignReques
         502
     };
     assert_eq!(answer.0, expected, "{}", answer.2);
-    let log = f.store.tenant(org).audit_page(0, 1000).await.unwrap();
+    let log = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .audit_page(0, 1000)
+        .await
+        .unwrap();
     let action = format!("request.{}", done.state.as_str());
     let entry = log
         .into_iter()

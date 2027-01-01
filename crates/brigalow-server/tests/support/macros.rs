@@ -92,7 +92,7 @@ pub(crate) async fn office_files_need_a_person(
         can.contains("Start another program") && can.contains("Workbook_Open"),
         "{can}"
     );
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     assert!(tenant.sign_request(blocked).await.unwrap().is_none());
     let html = page(author, format!("/orgs/{org}/scripts/{blocked}")).await;
     assert!(html.contains("ThisWorkbook, line 2") && html.contains("don\u{2019}t open the file"));

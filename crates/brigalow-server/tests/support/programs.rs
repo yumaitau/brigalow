@@ -91,7 +91,7 @@ pub(crate) async fn programs_need_a_person(
     let sent = upload_from(f, author, FROM, &[("Helper.msi", &bad)]).await;
     let blocked = id_from(&sent.1);
     assert_eq!(settle(f, author, blocked).await["status"], "blocked");
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     assert!(tenant.sign_request(blocked).await.unwrap().is_none());
     let html = page(author, format!("/orgs/{org}/scripts/{blocked}")).await;
     assert!(html.contains("What it runs, line 1") && html.contains("Don\u{2019}t run it"));

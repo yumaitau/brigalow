@@ -18,7 +18,7 @@ pub(crate) async fn a_policy_chooses_the_hash(
 ) {
     let org = f.orgs[0];
     let project = service.bindings[0].project;
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let usual = tenant.policy_named(project, "scripts-auto").await.unwrap();
     let usual = usual.unwrap();
     assert!(usual.digest.is_usual());

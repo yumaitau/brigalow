@@ -50,7 +50,7 @@ async fn at_key_11_at_pol_04_policies_and_keys_need_a_second_person() {
     let mut state = operate::people_state(&f, org);
     state.portal.second_person = true;
     f.router = application(state);
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let cam = role_session(&f, "cam-first", vec![Role::KeyCustodian]).await;
     let kay = role_session(&f, "kay-second", vec![Role::KeyCustodian]).await;
     let ana = role_session(&f, "ana-first", vec![Role::OrgAdmin]).await;

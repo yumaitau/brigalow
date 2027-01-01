@@ -23,7 +23,7 @@ impl World {
     async fn new(mailer: Option<&Arc<brigalow_server::mail::Mailer>>) -> Self {
         let mut f = fixture().await;
         let org = f.orgs[0];
-        let tenant = f.store.tenant(org);
+        let tenant = f.store.whole(org, brigalow_store::Why::Tests);
         for (who, roles) in [
             ("sam", vec![Role::Submitter]),
             ("lee", vec![Role::Submitter, Role::Approver]),
@@ -397,7 +397,7 @@ async fn at_own_01_files_are_handed_over_and_the_record_stays() {
     assert_eq!(w.send(&priya, "signed/hand-over", &back).await, 303);
     assert_eq!(w.owner(first).await.as_deref(), Some("sam"));
     // Another organisation has nothing to do with any of it.
-    let other = w.f.store.tenant(w.f.orgs[1]);
+    let other = w.f.store.whole(w.f.orgs[1], brigalow_store::Why::Tests);
     assert!(other.care(first).await.unwrap().is_none());
     assert!(other.owned(&["kim".into()]).await.unwrap().is_empty());
 }

@@ -68,7 +68,7 @@ async fn at_key_12_a_lost_answer_keeps_its_one_place_in_a_window() {
     };
     f.router = application(state.clone());
     let (org, project) = (f.orgs[0], f.objects[0][0]);
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     let sender = role_session(&f, "lost-sender", vec![Role::Submitter]).await;
     let custodian = role_session(&f, "lost-custodian", vec![Role::KeyCustodian]).await;
     let admin = login(&f, org).await;
@@ -103,7 +103,7 @@ async fn at_key_12_a_lost_answer_keeps_its_one_place_in_a_window() {
     let input = |id: Uuid| json!({"request_id":id,"policy":policy.id,"digest_alg":"sha256","digest":vec![7;32],"artifact_name":"a","format":"raw"});
     let send = |id| json_as(&f, &submit, &sender, input(id));
     let used = |window: Uuid| {
-        let tenant = f.store.tenant(org);
+        let tenant = f.store.whole(org, brigalow_store::Why::Tests);
         async move { tenant.window(window).await.unwrap().unwrap().used }
     };
 

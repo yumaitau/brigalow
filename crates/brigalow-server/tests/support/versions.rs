@@ -28,7 +28,12 @@ async fn send_one(f: &Fixture, who: &Who, path: &str, content: &[u8]) -> Value {
     body
 }
 async fn tenant_sha(f: &Fixture, id: Uuid) -> String {
-    let file = f.store.tenant(f.orgs[0]).intake(id).await.unwrap();
+    let file = f
+        .store
+        .whole(f.orgs[0], brigalow_store::Why::Tests)
+        .intake(id)
+        .await
+        .unwrap();
     file.unwrap().0.intake.sha256
 }
 /// Takes a request out of the reviewers' list, for the tests that come after.
@@ -186,7 +191,7 @@ pub(crate) async fn a_changed_helper_needs_a_person(f: &Fixture, reviewer: &Who)
         assert_eq!(state(new).await, "awaiting_approval", "{n}");
         withdraw_waiting(f, new).await;
         f.store
-            .tenant(org)
+            .whole(org, brigalow_store::Why::Tests)
             .stop_signed("helper-admin", main, "Tried")
             .await
             .unwrap();
@@ -241,7 +246,12 @@ pub(crate) async fn a_changed_helper_needs_a_person(f: &Fixture, reviewer: &Who)
             .await
             .1;
         assert_eq!(sent["result"], "sent", "{sent}");
-        let files = f.store.tenant(org).folder_files(folder).await.unwrap();
+        let files = f
+            .store
+            .whole(org, brigalow_store::Why::Tests)
+            .folder_files(folder)
+            .await
+            .unwrap();
         let file = files.into_iter().find(|x| x.path == path).unwrap().file;
         let id = file.ok().unwrap().intake.id;
         (id, settle(f, author, id).await["status"].clone())
@@ -266,7 +276,7 @@ pub(crate) async fn a_changed_helper_needs_a_person(f: &Fixture, reviewer: &Who)
     assert_eq!(status, "awaiting_approval");
     withdraw_waiting(f, swapped).await;
     // Nor once nobody should use that script any more.
-    let stop = f.store.tenant(org);
+    let stop = f.store.whole(org, brigalow_store::Why::Tests);
     stop.stop_signed("helper-admin", main, "Not used any more")
         .await
         .unwrap();
@@ -360,7 +370,7 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert_eq!(newer.unwrap()["Downloaded by"], "");
 
     // AT-AUD-07: somebody is made an approver just for one file. Both places an auditor looks say so.
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     role_session(f, "friend", vec![]).await;
     let person = tenant.remember_person("friend", "friend", None, &[]).await;
     person.unwrap();
@@ -382,7 +392,7 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
         let roles = |r: &str| -> Vec<String> { r.split_whitespace().map(String::from).collect() };
         let details =
             json!({"roles":roles(now),"blocked":false,"was":{"roles":roles(was),"blocked":false}});
-        let tenant = f.store.tenant(org);
+        let tenant = f.store.whole(org, brigalow_store::Why::Tests);
         async move {
             let by = "script-admin";
             let entry = tenant.record(by, "access.changed", "script-reviewer", details);
@@ -786,7 +796,7 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     assert_eq!(settle(f, author, id).await["status"], "awaiting_approval");
 
     // AT-AUD-04: everything about one person, including what others did with their files, and nobody else's.
-    let tenant = f.store.tenant(org);
+    let tenant = f.store.whole(org, brigalow_store::Why::Tests);
     tenant
         .remember_person("script-other", "Vera Leaver", None, &[])
         .await
@@ -934,7 +944,11 @@ pub(crate) async fn old_and_stopped_versions_need_a_person(
     .unwrap();
 }
 async fn tenant_pairs(f: &Fixture, org: Uuid) -> Vec<brigalow_store::register::Pair> {
-    f.store.tenant(org).pairs(90).await.unwrap()
+    f.store
+        .whole(org, brigalow_store::Why::Tests)
+        .pairs(90)
+        .await
+        .unwrap()
 }
 async fn page_of(f: &Fixture, who: &Who, path: &str) -> String {
     String::from_utf8(fetch(f, who, path).await.2).unwrap()
