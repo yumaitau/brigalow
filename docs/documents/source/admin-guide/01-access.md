@@ -171,6 +171,7 @@ A second approver is only worth having if both people are still approvers when t
 
 - has been blocked
 - wasn't an approver the last time they signed in, or tried to, and hasn't been given the role on the **Users** page
+- left the directory group that the policy names, or their sign-in couldn't list their groups because there were too many
 - hasn't been confirmed by your sign-in in the last 12 hours.
 
 The new approval is still saved. The file goes on waiting, and any approver who hasn't approved it yet can give the approval that's missing. So can the first person, if they're still an approver: the file is back on their **Approvals** page, and if email is on, they get one about it. A file from a folder is part of that folder's daily email instead. Signing in to Brigalow for any reason starts their 12 hours again, so people who use it every day rarely notice.
@@ -434,12 +435,38 @@ Administrators and project administrators can make policies. Only whoever runs t
 |---|---|
 | **Timestamp** | Required, once you've set up a timestamp service. Without one, signatures stop working when the certificate ends |
 | **Hash in signatures** | SHA-256, unless your security team asks for another. See below |
-| **Who approves requests** | Anyone with the Approver role, so you manage reviewers on the **Users** page. If you name people instead, they need the Approver role too |
+| **Who approves requests** | Anyone with the Approver role, so you manage reviewers on the **Users** page. You can also name particular people, or one or more directory groups. People in a named group still need the Approver role too |
 | **How many must approve** | 1 to start. Use 2 if what you sign reaches important systems. The number applies to every kind of file that uses the policy. Programs and Office files can have one of their own |
 | **Hours they have to decide** | 168, which is a week and the longest allowed |
 | **Only these pipelines** | Leave it empty for uploaded files. Section 12 covers pipelines |
 
 One rejection always stops a request, however many people must approve.
+
+## Use directory groups as approvers
+
+You can limit a policy to members of one or more directory groups, such as a security review group for programs and a separate group for scripts. Membership is managed in your directory, and Brigalow checks it each time someone signs in.
+
+**Who can do this:** administrators and project administrators (in projects they manage).
+
+1. Open **Policies** and choose **Create a policy**.
+2. Choose the key, timestamp and hash as usual.
+3. Under **Who approves requests**, choose **People in these directory groups**.
+4. Tick any Approver group already in your sign-in settings, or type group IDs or names under **Directory group IDs or names**, one on each line or with commas between them. For Microsoft Entra ID, use each group's object ID.
+5. Set **How many must approve** (1 to 32; one group can provide more than one approval) and **Hours they have to decide** (1 to 168, default 24).
+6. Choose **Create policy** (or **Propose policy** if a second administrator has to confirm).
+
+**Settings and defaults:**
+
+- There are no extra server settings to turn on. By default, **Who approves requests** is **Anyone with the Approver role**.
+- Through the API (`POST /v1/orgs/{org}/projects/{project}/policies`), prefix each group ID with `group:` in `approval.approvers`, such as `["group:payroll-approvers"]`. Up to 32 groups per policy.
+
+**What it enforces and its limits:**
+
+- **Being in a directory group never grants the Approver role by itself.** Each reviewer still needs the Approver role for the policy's project (or for the whole organisation), either from a group mapping or on **Users**. Key custodians and the person who uploaded the file still can't approve.
+- **Emails and stopping signed files follow the same rule.** Only eligible approvers in the named group get approval emails or can stop a file signed under that policy.
+- **Group membership refreshes when someone signs in** (including the automatic re-check every 5 minutes before approving). If someone is removed from the group in your directory and hasn't signed in since, an approval they already gave can count for up to 12 hours unless you block them in Brigalow. Once they sign in without the group, an earlier approval on a waiting request lapses with `left_group`, and they can no longer approve or stop files under that policy.
+- **Entra ID group overage fails closed.** If someone belongs to so many groups that Entra ID leaves the `groups` claim out of their token, Brigalow treats their group list as empty. They can't approve policies that name a directory group until the overage is resolved in Entra ID.
+- **Upgrading:** Brigalow adds a `groups` column to `brigalow.people` automatically during migration. People already signed in before the upgrade have an empty group list until their next sign-in, so ask reviewers to sign in once before switching uploads to a group-approver policy.
 
 ## Choose another hash
 
