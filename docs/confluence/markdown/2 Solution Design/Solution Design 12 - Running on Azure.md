@@ -16,4 +16,4 @@ The *Azure Deployment Guide* has the network, permissions and sizes in detail. T
 
 *Figure 2. A production design to aim for*
 
-The second picture is what we recommend for production. We haven’t built it, and the templates don’t create all of it yet.
+The second picture is what we recommend for production. The templates have an option for each part that’s different, apart from the firewall itself and the connection to it, which your network team makes. Those options are written and the templates compile, but nobody has deployed them in Azure yet. Two things differ from a fully closed design: the registry that sandboxes come from stays on the internet, and Brigalow itself still runs as one copy.

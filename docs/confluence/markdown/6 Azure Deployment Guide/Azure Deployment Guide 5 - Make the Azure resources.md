@@ -65,7 +65,7 @@ Then your network team needs to do two things:
 
 From section 8 on, run the commands from a computer that’s on your network, because the site won’t answer anywhere else. Use your private ranges with `--allow`, such as `--allow 10.0.0.0/8`. People still sign in with Microsoft in their own browser, so their computers need to reach that. Build pipelines have to run on your network too, on your own agents.
 
-These parts of Azure stay on the internet, and only accept people and systems with a role on them: the image registry, Azure’s own management service, the logs, and the endpoint for Microsoft Sentinel if you use it.
+These parts of Azure stay on the internet, and only accept people and systems with a role on them: the image registry, Azure’s own management service, the logs, and the endpoint for Microsoft Sentinel if you use it. Section 11 has options that close some of them.
 
 ## 5.4 Build the images
 

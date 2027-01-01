@@ -78,13 +78,23 @@ Everything since the time you restore to is lost from Brigalow: uploads, decisio
 
 6.  Do the security changes from step 4 again.
 
-7.  Store the private folder again. It now says which database this site has, and later upgrades need that.
+7.  **If you’d chosen a second copy of the database, or more storage, give this one its own.** A restore never brings the second copy, and the Azure template doesn’t know this database. Step 5 shows the commands for what’s missing. Changing the tier stops the site for a few minutes, so choose a quiet time. For a second copy, they’re:
 
-8.  Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
+    ``` bash
+    PG=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["database_server"])' "$W/state.json"); echo "$PG"
+    az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --tier GeneralPurpose --sku-name Standard_D2ds_v5
+    az postgres flexible-server update --subscription "$S" -g "$G" -n "$PG" --zonal-resiliency Enabled
+    ```
+
+    The last line needs version 2.87.0 or later of the Azure CLI. We haven’t tried this step in Azure.
+
+8.  Store the private folder again. It now says which database this site has, and later upgrades need that.
+
+9.  Sign a test file. Look on the **Scripts** page for anything people sent since the time you restored to, and ask them to send it again.
 
 **Tell your auditors.** The log goes on from the last entry in the copy, so your SIEM now has two entries for some numbers: one from before the restore, and one from after. An entry called `database.moved` marks where the second lot starts, and says which was the last entry in the copy. In the SIEM, `TimeGenerated` tells them apart. The first ones are now the only record of what was lost, so keep them.
 
-The old server isn’t touched, so keep it until you’re sure. To go back to it, run step 5 with its name. If you delete it, running `deploy --stage azure` one day makes it again, empty. The site doesn’t use that one, so you can delete it again.
+The old server isn’t touched, so keep it until you’re sure. To go back to it, run step 5 with its name. If you delete it, running `deploy --stage azure` one day makes it again, empty and in the small size. The site doesn’t use that one, so you can delete it again. If the old server has a second copy, you pay for that too. `deploy --stage azure` shows the command that removes only the copy.
 
 > **Good:** We did this on Azure on 29 December 2026. The copy was ready in 7 minutes, and moving to it took another 5 and a half. A file that was stopped before the backup was still stopped, and a new one was signed.
 

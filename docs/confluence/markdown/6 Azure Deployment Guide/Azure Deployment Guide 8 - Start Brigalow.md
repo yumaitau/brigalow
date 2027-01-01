@@ -27,6 +27,7 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 | `--policies <auto>,<review>` | The names of the two signing policies. The default is `scripts-auto,scripts-review` |
 | `--tsa <folder>` | Turns on timestamps |
 | `--sentinel` | Sends the audit log to Log Analytics |
+| `--sentinel-workspace <ID>` | Sends it to another workspace, such as your security team’s (section 11.8) |
 | `--email-from <mailbox>` | Sends email from that mailbox. Add `--time-zone` if you aren’t on Sydney time |
 | `--email-tenant <ID>`, `--email-app <ID>` | Needed only if the mailbox is in another tenant |
 | `--threat-feeds <file>` | Compares uploads with threat lists |
