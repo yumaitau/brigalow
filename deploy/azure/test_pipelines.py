@@ -11,17 +11,44 @@ GITHUB = {"name": "github", "issuer": "https://token.actions.githubusercontent.c
 
 
 class Pipelines(unittest.TestCase):
-    def refused(self, says, change):
+    def refused(self, says, change, further=None):
         systems = [copy.deepcopy(GITHUB)]
         systems = change(systems) or systems
         with self.assertRaises(SystemExit) as stopped:
-            authorities(systems, ORG, PROJECT)
+            authorities(systems, ORG, PROJECT, further=further)
         self.assertIn(says, str(stopped.exception))
 
     def test_an_exact_rule_becomes_one_authority_with_no_human_sign_in(self):
         made = authorities([GITHUB], ORG, PROJECT)
         self.assertEqual(made, [{"org_id": ORG, "name": "github", "issuer": GITHUB["issuer"], "jwks_url": GITHUB["jwks_url"], "human": None,
                                  "workloads": [{"project": PROJECT, "policy": POLICY, "claims": GITHUB["trust"][0]}]}])
+
+    def test_another_project_has_rules_of_its_own(self):
+        further = {"40000000-0000-4000-8000-000000000000": "payroll", "50000000-0000-4000-8000-000000000000": "finance"}
+        pay, fin = further
+        theirs = copy.deepcopy(GITHUB["trust"])
+        theirs[0].update(repository="acme/payroll", repository_id="43", workflow_ref="acme/payroll/.github/workflows/sign.yml@refs/heads/main")
+        entry = {"project": pay, "policy": "60000000-0000-4000-8000-000000000000", "trust": theirs}
+        made = authorities([{**GITHUB, "projects": [entry]}], ORG, PROJECT, further=further)
+        # Everything that was there before stays with the first project.
+        self.assertEqual(made[0]["workloads"], [*authorities([GITHUB], ORG, PROJECT)[0]["workloads"], {"project": pay, "policy": entry["policy"], "claims": theirs[0]}])
+        said = to_protect(made, further)
+        self.assertIn("acme/payroll, refs/heads/main, to payroll", said)
+        self.assertNotIn("acme/scripts, refs/heads/main, to", said)
+        # A build system that only sends to other projects.
+        only = {name: value for name, value in GITHUB.items() if name not in ("policy", "trust")} | {"projects": [entry]}
+        self.assertEqual([one["project"] for one in authorities([only], ORG, PROJECT, further=further)[0]["workloads"]], [pay])
+        loose = copy.deepcopy(entry)
+        del loose["trust"][0]["ref_protected"]
+        self.assertEqual(len(not_asked([{**GITHUB, "projects": [loose]}])), 1)
+        for wrong, says in (({**entry, "project": PROJECT}, "is the first project"), ({**entry, "project": ORG}, "nobody can upload to project " + ORG), ({**entry, "policy": "payroll-auto"}, "github, payroll: policy must be the ID of that project's"),
+                            ({**entry, "trust": []}, "github, payroll: \"trust\" must list"), ({"project": pay, "trust": theirs}, "needs a project, a policy"), ("payroll", "needs a project, a policy"), (loose, "ref_protected"),
+                            # One pipeline for two projects. The files of one team would go wherever the build says.
+                            ({**entry, "trust": GITHUB["trust"]}, "the same as one of the first project")):
+            self.refused(says, lambda s: s[0].update(projects=[wrong]), further=further)
+        self.refused("the same as one of payroll", lambda s: s[0].update(projects=[entry, {**entry, "project": fin}]), further=further)
+        self.refused("must be a list", lambda s: s[0].update(projects=[]), further=further)
+        self.refused("has only the first project", lambda s: s[0].update(projects=[entry]))
 
     def test_a_github_rule_must_name_one_pipeline_exactly(self):
         for claim in GITHUB["trust"][0]:

@@ -43,9 +43,15 @@ def one(claims):
     return " ".join(str(claims.get(c)) for c in ("repository_id", "ref", "workflow_ref"))
 
 
+def parts(system):
+    """What a build system can send to: the first project, and any others. Each has a policy and the pipelines it trusts."""
+    first = [{"policy": system.get("policy"), "trust": system.get("trust")}] if {"policy", "trust"} & set(system) or not system.get("projects") else []
+    return [*first, *system.get("projects", [])]
+
+
 def not_asked(systems):
     """GitHub rules that don't say whether the branch has to be protected. Sites from before 1.121 can have them."""
-    return [one(claims) for system in systems if github(system["issuer"]) for claims in system["trust"] if "ref_protected" not in claims and UNPROTECTED not in claims]
+    return [one(claims) for system in systems if github(system["issuer"]) for part in parts(system) for claims in part["trust"] if "ref_protected" not in claims and UNPROTECTED not in claims]
 
 
 def had_before(state):
@@ -121,8 +127,16 @@ def rule(name, issuer, claims, before=()):
             raise SystemExit(f"{name}: pipeline_source must be how the pipeline starts, such as \"push\". Merge requests can't be trusted, because anyone who can open one could sign")
 
 
-def authorities(systems, org, project, before=()):
-    """Turns the operator's file into sign-in settings, or stops with what to fix. `before` is from had_before."""
+def could_be_the_same(some, others):
+    """Whether one pipeline could match both rules: nothing that both of them ask for is different."""
+    both = (set(some) & set(others)) - {UNPROTECTED, "ref_protected"}
+    return all(some[claim] == others[claim] for claim in both)
+
+
+def authorities(systems, org, project, before=(), further=None):
+    """Turns the operator's file into sign-in settings, or stops with what to fix. `before` is from had_before, and `further` has the
+    projects that people can upload to besides the first one, with their names."""
+    further = further or {}
     if not isinstance(systems, list) or not systems:
         raise SystemExit("The pipelines file must be a list with at least one build system")
     made = []
@@ -130,26 +144,46 @@ def authorities(systems, org, project, before=()):
         name = system.get("name", "") if isinstance(system, dict) else ""
         if not isinstance(name, str) or not re.fullmatch("[A-Za-z0-9_-]+", name) or name == "entra":
             raise SystemExit("Every build system needs a short name, made of letters, numbers, - and _. It can't be \"entra\"")
-        if extra := set(system) - {"name", "issuer", "jwks_url", "policy", "trust"}:
+        if extra := set(system) - {"name", "issuer", "jwks_url", "policy", "trust", "projects"}:
             raise SystemExit(f"{name}: Brigalow doesn't know {', '.join(sorted(extra))}")
         if not web(system.get("issuer")) or not web(system.get("jwks_url")):
             raise SystemExit(f"{name}: issuer and jwks_url must be plain https addresses")
         if any(m["name"] == name or m["issuer"] == system["issuer"] for m in made):
             raise SystemExit(f"{name}: each name and issuer can only be used once. Put all its pipelines in one \"trust\" list")
-        try:
-            policy = str(uuid.UUID(system.get("policy")))
-        except (TypeError, ValueError, AttributeError):
-            raise SystemExit(f"{name}: policy must be the ID of your automatic policy") from None
-        if not isinstance(system.get("trust"), list) or not system["trust"]:
-            raise SystemExit(f"{name}: \"trust\" must list at least one pipeline")
-        for claims in system["trust"]:
-            rule(name, system["issuer"], claims, before)
+        if "projects" in system and (not isinstance(system["projects"], list) or not system["projects"]):
+            raise SystemExit(f"{name}: \"projects\" must be a list with at least one project, or leave it out")
+        workloads = []
+        for part in parts(system):
+            # An entry without a project is for the first one. That's what every rule was for before there could be others.
+            inside = part in system.get("projects", [])
+            called, target, whose = name, project, "your"
+            if inside:
+                if not isinstance(part, dict) or set(part) != {"project", "policy", "trust"}:
+                    raise SystemExit(f"{name}: each entry in \"projects\" needs a project, a policy and \"trust\", and nothing else")
+                target = str(part["project"]).strip().lower()
+                if target == project:
+                    raise SystemExit(f"{name}: {target} is the first project. Put its policy and \"trust\" beside the name, and not in \"projects\"")
+                if target not in further:
+                    raise SystemExit(f"{name}: nobody can upload to project {part['project']}. Add it to the --projects file first, or correct its ID" if further else f"{name}: this site has only the first project. Add the other one with --projects first")
+                called, whose = f"{name}, {further[target]}", "that project's"
+            try:
+                policy = str(uuid.UUID(part["policy"]))
+            except (TypeError, ValueError, AttributeError):
+                raise SystemExit(f"{called}: policy must be the ID of {whose} automatic policy") from None
+            if not isinstance(part["trust"], list) or not part["trust"]:
+                raise SystemExit(f"{called}: \"trust\" must list at least one pipeline")
+            for claims in part["trust"]:
+                rule(called, system["issuer"], claims, before)
+                for other in workloads:
+                    if other["project"] != target and could_be_the_same(claims, other["claims"]):
+                        raise SystemExit(f"{called}: a pipeline there could be the same as one of {further.get(other['project'], 'the first project')}. Each pipeline sends to one project, so take it out of one of them")
+                workloads.append({"project": target, "policy": policy, "claims": {k: v for k, v in claims.items() if k != UNPROTECTED}})
         made.append({"org_id": org, "name": name, "issuer": system["issuer"], "jwks_url": system["jwks_url"], "human": None,
-                     "workloads": [{"project": project, "policy": policy, "claims": {k: v for k, v in claims.items() if k != UNPROTECTED}} for claims in system["trust"]]})
+                     "workloads": workloads})
     return made
 
 
-def to_protect(made):
+def to_protect(made, further=None):
     """What the operator has to check for themselves, because an identity says at most that there's some protection."""
     branches, loose = [], []
     for system in made:
@@ -157,6 +191,8 @@ def to_protect(made):
             claims = work["claims"]
             where = claims.get("repository") or claims.get("project_path") or (f"pipeline {claims['def_id']}" if "def_id" in claims else system["name"])
             line = f"  {system['name']}: {where}, {claims.get('ref') or claims.get('rpo_ref') or 'any branch'}"
+            if work["project"] in (further or {}):
+                line += f", to {further[work['project']]}"
             branches.append(line)
             if github(system["issuer"]) and "ref_protected" not in claims:
                 loose.append(line)

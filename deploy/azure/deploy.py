@@ -108,21 +108,153 @@ def parse_policies(spec: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
-def own_policies(options, auto):
-    """The policies that only macros or only programs use. Left out without them. Versions before 1.121 don't start with a setting they don't know."""
+def own_policies(options, auto, policy="--{}-policy", takes="--{}"):
+    """The policies that only macros or only programs use. Left out without them. Versions before 1.121 don't start with a setting they don't know.
+    `policy` and `takes` are what to call them in a message."""
     lines = ""
     for kind, feature in (("macro", "macros"), ("program", "programs")):
         name = getattr(options, f"{kind}_policy", None)
         if name is None:
             continue
         if not re.fullmatch(r"[a-z0-9-]{1,64}", name):
-            raise SystemExit(f"--{kind}-policy must be the name of one policy, e.g. {feature}-review")
+            raise SystemExit(f"{policy.format(kind)} must be the name of one policy, e.g. {feature}-review")
         if name == auto:
-            raise SystemExit(f"--{kind}-policy can't be {name}. That's the policy for scripts that nobody reads, and a person approves every one of these")
+            raise SystemExit(f"{policy.format(kind)} can't be {name}. That's the policy for scripts that nobody reads, and a person approves every one of these")
         if not getattr(options, feature):
-            raise SystemExit(f"--{kind}-policy needs --{feature} as well. Without it, nobody can upload one")
+            raise SystemExit(f"{policy.format(kind)} needs {takes.format(feature)} as well. Without it, nobody can upload one")
         lines += f"{kind}_policy = {json.dumps(name)}\n"
     return lines
+
+
+def takes_uploads(org, project, auto, review, macros, programs, without_review, own):
+    """One project that people can upload to, as the server's settings have it."""
+    q = json.dumps
+    return f"""
+[[intake.bindings]]
+org = {q(org)}
+project = {q(project)}
+auto_policy = {q(auto)}
+review_policy = {q(review)}
+macros = {str(macros).lower()}
+programs = {str(programs).lower()}
+without_review = {q(without_review)}
+{own}"""
+
+
+# The server connects to 100 keys at most when it starts, and a project has two while one is being replaced.
+MOST_PROJECTS = 30
+
+
+def further_projects(text, first):
+    """The projects that people can upload to, besides the first one. Each entry has the names that config.toml has, and a short name of its own."""
+    stop = lambda why: SystemExit(f"Nothing was changed. In the --projects file, {why}")
+    try:
+        entries = json.loads(text)
+    except ValueError as problem:
+        raise SystemExit(f"Nothing was changed. The --projects file isn't JSON: {problem}") from None
+    if not isinstance(entries, list) or not entries:
+        raise SystemExit("Nothing was changed. The --projects file has to be a list, with an entry for each project besides the first one. To take the last one out, leave --projects out, and add --turn-off projects this once")
+    if len(entries) > MOST_PROJECTS:
+        raise stop(f"there are {len(entries)} projects. {MOST_PROJECTS} is the most")
+    needed = ("name", "project", "auto_policy", "review_policy", "without_review")
+    made = []
+    for n, one in enumerate(entries, 1):
+        name = one.get("name") if isinstance(one, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", name):
+            raise stop(f"entry {n} needs a short name of its own: 1 to 40 small letters, numbers and dashes, such as payroll")
+        if missing := [field for field in needed if field not in one]:
+            raise stop(f"{name} needs {' and '.join(missing)}")
+        if unknown := set(one) - {*needed, "macros", "programs", "macro_policy", "program_policy"}:
+            raise stop(f"{name} has {', '.join(sorted(unknown))}, which this doesn't know")
+        try:
+            project = str(uuid.UUID(one["project"].strip()))
+        except (ValueError, AttributeError):
+            raise stop(f"{name} needs the project's ID, and {one['project']!r} isn't one. The project's page on Brigalow shows it") from None
+        if project == first:
+            raise stop(f"{name} has the ID of the first project. That one is set up with --policies and the other options, so leave it out here")
+        for other in made:
+            if project == other["project"]:
+                raise stop(f"{name} and {other['name']} have the same project")
+            if name == other["name"]:
+                raise stop(f"two projects are called {name}")
+        auto, review = one["auto_policy"], one["review_policy"]
+        for field in ("auto_policy", "review_policy"):
+            if not isinstance(one[field], str) or not re.fullmatch(r"[a-z0-9-]{1,64}", one[field]):
+                raise stop(f"{name} needs the name of one policy in {field}: small letters, numbers and dashes, such as {name}-{field.split('_')[0]}")
+        if auto == review:
+            raise stop(f"{name} has {auto} for both auto_policy and review_policy. One signs files that nobody reads, and the other needs a person, so they can't be the same")
+        choices = {field: one.get(field, False) for field in ("macros", "programs")}
+        if wrong := [field for field, value in choices.items() if not isinstance(value, bool)]:
+            raise stop(f"{name} has to have true or false for {' and '.join(wrong)}, without quotes")
+        if one["without_review"] not in WITHOUT_REVIEW:
+            raise stop(f"{name} has {one['without_review']!r} for without_review. It can be {', '.join(WITHOUT_REVIEW)}")
+        for field in ("macro_policy", "program_policy"):
+            if field in one and not isinstance(one[field], str):
+                raise stop(f"{name} needs the name of one policy in {field}, or leave it out")
+        try:
+            own = own_policies(argparse.Namespace(**choices, macro_policy=one.get("macro_policy"), program_policy=one.get("program_policy")), auto, "{}_policy", "{}")
+        except SystemExit as wrong:
+            raise stop(f"{name}: {wrong}") from None
+        made.append({"name": name, "project": project, "auto": auto, "review": review, **choices, "without_review": one["without_review"], "own": own})
+    return made
+
+
+def key_names(state):
+    """Every name that this site has used for a key in its vault."""
+    first = {state.get("script_key_name", "script-signing"), state.get("file_key_name", "file-signing")}
+    for one in (state, *state.get("projects", {}).values()):
+        first |= {one.get("script_key_name"), (one.get("next_script_key") or {}).get("name"), *one.get("old_script_key_names", [])} - {None}
+    return first
+
+
+def connect_projects(state, wanted, gone, all_off=False):
+    """Gives each project a key of its own, and keeps what it knows about one that's taken out, so that it has the same key if it comes back.
+    An entry that somebody deletes by accident would quietly take a team's uploads away. This stops first."""
+    known, here = dict(state.get("projects", {})), {one["project"] for one in wanted}
+    on = state.get("projects_on", [])
+    names = {known[project]["name"]: project for project in on}
+    if unknown := [name for name in gone if name not in names]:
+        raise SystemExit(f"Nothing was changed. --project-gone doesn't know {', '.join(unknown)}. " + (f"It can be: {', '.join(sorted(names))}" if names else "The last run had no projects besides the first one"))
+    if both := [name for name in gone if names[name] in here]:
+        raise SystemExit(f"Nothing was changed. {', '.join(both)} {'is' if len(both) == 1 else 'are'} in the --projects file, and --project-gone says to take {'it' if len(both) == 1 else 'them'} out. Do one or the other")
+    lost = [project for project in on if project not in here and known[project]["name"] not in gone]
+    if lost and not all_off:
+        listed = "".join(f"\n  {known[project]['name']}: {project}" for project in lost)
+        raise SystemExit(f"Nothing was changed. The last run had these in the --projects file, and this one would stop people uploading to them:{listed}\n"
+                         f"Put them back. If you mean to take them out, let the files that wait there be decided first. Then add --project-gone {' --project-gone '.join(known[project]['name'] for project in lost)} this once.")
+    for one in wanted:
+        if one["project"] in known:
+            known[one["project"]] = {**known[one["project"]], "name": one["name"]}
+            continue
+        key = "script-signing-" + one["name"]
+        if key in key_names({**state, "projects": known}):
+            raise SystemExit(f"Nothing was changed. {key} is another project's key already. Give {one['name']} another name in the --projects file")
+        known[one["project"]] = {"name": one["name"], "script_key": str(uuid.uuid4()), "script_key_name": key}
+    return {**state, "projects": known} if known else state
+
+
+def project_called(state, name):
+    """Which of the further projects has this name."""
+    found = [project for project, one in state.get("projects", {}).items() if one["name"] == name]
+    if len(found) != 1:
+        names = sorted(one["name"] for one in state.get("projects", {}).values())
+        raise SystemExit(f"Nothing was changed. --for-project doesn't know {name}. " + (f"It can be: {', '.join(names)}. Leave it out for the first project" if names else "This site has only the first project, so leave it out"))
+    return found[0]
+
+
+def about_projects(state, wanted):
+    """What people can upload to, for whoever ran it to pass on."""
+    if not wanted:
+        return ""
+    lines = [f"People can also upload to {len(wanted)} {'project' if len(wanted) == 1 else 'projects'} besides the first one:"]
+    for one in wanted:
+        mine = state["projects"][one["project"]]
+        lines += [f"  {one['name']} ({one['project']})", f"    Policies: {one['auto']} and {one['review']}. Signed with no person reading them: {WITHOUT_REVIEW[one['without_review']]}",
+                  f"    Key: {mine['script_key_name']}, with this ID for the Keys page: {mine['script_key']}"]
+        if mine.get("next_script_key"):
+            lines.append(f"    Its next key: {mine['next_script_key']['name']}, with this ID: {mine['next_script_key']['id']}")
+    return "\n".join([*lines, "A new one can't sign anything yet. First a key custodian adds its key on Keys, for that project and with that ID, and gives it a certificate.",
+                      "Then an administrator makes its policies with exactly those names. The Policies page says what's missing."])
 
 
 def validate_server_name(server: str | None, live_host: str | None) -> str:
@@ -440,7 +572,7 @@ def certificate_name(pem: pathlib.Path) -> str:
     return names.get("commonName") or names.get("organizationName") or "Your root certificate"
 
 
-def start_new_key(state, name):
+def start_new_key(state, name, used=()):
     """Adds a second script key next to the one in use, so signing never stops while the new one gets its certificate."""
     if not name or not re.fullmatch(r"[A-Za-z0-9-]{1,100}", name):
         raise SystemExit("--key-name is required: letters, numbers and dashes only, such as script-signing-2027-02")
@@ -448,7 +580,7 @@ def start_new_key(state, name):
     if waiting and waiting["name"] != name:
         raise SystemExit(f"{waiting['name']} is already being set up. Finish that one first, with --stage finish-key")
     # Azure won't make a second version of a key from here, and an old name could bring back an old certificate.
-    if name in {state.get("script_key_name", "script-signing"), state.get("file_key_name", "file-signing"), *state.get("old_script_key_names", [])}:
+    if name in {state.get("script_key_name", "script-signing"), state.get("file_key_name", "file-signing"), *state.get("old_script_key_names", [])} or not waiting and name in used:
         raise SystemExit(f"{name} has been used before. A new key needs a new name")
     return {**state, "next_script_key": waiting or {"id": str(uuid.uuid4()), "name": name}}
 
@@ -541,6 +673,7 @@ FEATURES = {
     "macros": "Office files with macros",
     "pipelines": "build pipelines that sign in without a password",
     "policies": "the signing policies you chose",
+    "projects": "uploads to every project besides the first one",
     "program-policy": "the policy that only programs and installers use, so new ones would need only what the usual review policy asks for",
     "programs": "programs and installers",
     "revocation-list": "checking whether your authority has revoked the signing certificate",
@@ -632,12 +765,15 @@ def limits(options):
     return f"checks_at_once = {options.checks_at_once}{daily}"
 
 
-def key_bindings(state):
-    """The keys Brigalow can use: its ID for each, what it's for, and its name in the vault."""
-    keys = [(state["script_key"], "intake", state.get("script_key_name", "script-signing"))]
-    if state.get("next_script_key"):
-        keys.append((state["next_script_key"]["id"], "intake", state["next_script_key"]["name"]))
-    return [*keys, (state["file_key"], "test", state.get("file_key_name", "file-signing"))]
+def key_bindings(state, wanted=()):
+    """The keys Brigalow can use: its ID for each, what it's for, its name in the vault, and its project."""
+    def scripts(one, project):
+        keys = [(one["script_key"], "intake", one.get("script_key_name", "script-signing"), project)]
+        if one.get("next_script_key"):
+            keys.append((one["next_script_key"]["id"], "intake", one["next_script_key"]["name"], project))
+        return keys
+    further = [key for one in wanted for key in scripts(state["projects"][one["project"]], one["project"])]
+    return [*scripts(state, state["project"]), (state["file_key"], "test", state.get("file_key_name", "file-signing"), state["project"]), *further]
 
 
 # Azure stops a job after 30 minutes (job.bicep), so this waits a little longer than that.
@@ -710,6 +846,9 @@ def main():
     p.add_argument("--time-zone", default="Australia/Sydney", help="time zone for the times in emails")
     p.add_argument("--threat-feeds", help="JSON list of TAXII 2.1 collections; see docs/guides/threat-lists.md")
     p.add_argument("--pipelines", help="JSON list of build systems that can upload with a short-lived identity; see docs/guides/pipelines.md")
+    p.add_argument("--projects", metavar="FILE", help="JSON list of projects that people can upload to besides the first one, each with its own key and policies. See the Azure Deployment Guide, section 12. We haven't tried this in Azure yet")
+    p.add_argument("--project-gone", action="append", default=[], metavar="NAME", help="a project that was in the --projects file last time and that you've taken out on purpose; repeatable")
+    p.add_argument("--for-project", metavar="NAME", help="for the new-key and finish-key stages: the project in the --projects file whose key you're replacing. Without it, it's the first project's")
     p.add_argument("--teams", metavar="FILE", help="JSON list of groups that have a role in one project only: group, role and project. See the Administrator Guide, guide 15. Turn it off before you go back to a version before 1.122, which won't start with it. We haven't tried this in Azure yet")
     p.add_argument("--key-name", help="name for the new script key, for the new-key stage, such as script-signing-2027-02")
     p.add_argument("--server", help="name of a restored database server, for the check-restore and use-restored stages")
@@ -727,6 +866,10 @@ def main():
     a = p.parse_args()
     if a.stage != "azure" and (wrong := azure_asked(a)):
         raise SystemExit(f"Nothing was changed. {', '.join('--' + name for name in wrong)} only works with --stage azure")
+    if a.stage != "app" and a.project_gone:
+        raise SystemExit("Nothing was changed. --project-gone only works with --stage app")
+    if a.stage not in ("new-key", "finish-key") and a.for_project:
+        raise SystemExit("Nothing was changed. --for-project only works with --stage new-key and --stage finish-key")
     if a.stage != "azure" and a.connection_gone:
         raise SystemExit("Nothing was changed. --connection-gone only works with --stage azure")
     if a.sentinel_workspace:
@@ -1060,7 +1203,7 @@ def main():
         az("group", "create", "-n", sandbox_group, "-l", location, "--tags", "app=brigalow", "purpose=signing-test")
         az("role", "assignment", "create", "--assignee-object-id", website, "--assignee-principal-type", "ServicePrincipal",
            "--role", out["containerInstancesRole"], "--scope", f"/subscriptions/{a.subscription}/resourceGroups/{sandbox_group}")
-        for _, _, name in key_bindings(state):
+        for _, _, name, _ in key_bindings(state):
             deploy("key.bicep", {"vaultName": out["vaultName"], "keyName": name}, "brigalow-key-" + name)
         if not in_vault("secrets", "sandbox-registry-password"):
             new_registry_password()
@@ -1070,16 +1213,20 @@ def main():
                            check=True, capture_output=True)
         print("prepared")
     elif a.stage == "new-key":
-        state = start_new_key(state, a.key_name)
+        project = project_called(state, a.for_project) if a.for_project else None
+        mine = start_new_key(state["projects"][project] if project else state, a.key_name, key_names(state))
+        state = {**state, "projects": {**state["projects"], project: mine}} if project else mine
         # Saved first, so running this again after a problem carries on with the same key.
         state_file.write_text(json.dumps(state))
-        new = state["next_script_key"]
+        new = mine["next_script_key"]
         deploy("key.bicep", {"vaultName": out["vaultName"], "keyName": new["name"]}, "brigalow-key-" + new["name"])
         print(f"{new['name']} is in the vault. Run the app stage, then add it on Brigalow's Keys page with this ID: {new['id']}")
     elif a.stage == "finish-key":
-        state = finish_new_key(state)
+        project = project_called(state, a.for_project) if a.for_project else None
+        mine = finish_new_key(state["projects"][project] if project else state)
+        state = {**state, "projects": {**state["projects"], project: mine}} if project else mine
         state_file.write_text(json.dumps(state))
-        print(f"{state['script_key_name']} is now the only script key. Run the app stage to disconnect {state['old_script_key_names'][-1]}. Leave that one active in Brigalow, so people can still download files it signed.")
+        print(f"{mine['script_key_name']} is now the only script key{f' of {a.for_project}' if project else ''}. Run the app stage to disconnect {mine['old_script_key_names'][-1]}. Leave that one active in Brigalow, so people can still download files it signed.")
     elif a.stage == "migrate":
         # Upgrades: apply new migrations before deploying the image that needs them.
         job("db-migrate", website_image(), ["brigalow-admin", "migrate"], database)
@@ -1151,19 +1298,31 @@ def main():
         teams = {"group_projects": team_groups(pathlib.Path(a.teams).read_text(), entra)} if a.teams else {}
         networks_allowed(a.allow)
         features = check_nothing_is_lost(state, a)
+        wanted = further_projects(pathlib.Path(a.projects).read_text(), state["project"]) if a.projects else []
+        known_before = set(state.get("projects", {}))
+        state = connect_projects(state, wanted, a.project_gone, all_off="projects" in names_to_turn_off(a))
+        uploads = {state["project"]: "the first project", **{one["project"]: one["name"] for one in wanted}}
         stamping, stamps = timestamp_services(a.tsa)
         if a.sentinel_workspace:
             workspace_fits(az("rest", "--method", "get", "--url", f"https://management.azure.com{a.sentinel_workspace}?api-version=2023-09-01", quiet=True), location)
         # Before anything changes, so a mistake in the file leaves the site as it was.
         builds = json.loads(pathlib.Path(a.pipelines).read_text()) if a.pipelines else []
-        trusted = pipelines.authorities(builds, state["org"], state["project"], pipelines.had_before(state)) if a.pipelines else []
+        further = {project: name for project, name in uploads.items() if project != state["project"]}
+        trusted = pipelines.authorities(builds, state["org"], state["project"], pipelines.had_before(state), further) if a.pipelines else []
         if trusted:
-            print(pipelines.to_protect(trusted), flush=True)
+            print(pipelines.to_protect(trusted, further), flush=True)
+        for one in teams.get("group_projects", []):
+            if one["project"] not in uploads:
+                print(f"Check the --teams file: nobody can upload to project {one['project']}, so a group with a role there may have the wrong ID.", flush=True)
         tenant = az("account", "show")["tenantId"]
         version = lambda key: in_vault("keys", key)["keyUriWithVersion"].rsplit("/", 1)[1]
         q = json.dumps
         auto, review = parse_policies(a.policies or "scripts-auto,scripts-review")
         own = own_policies(a, auto)
+        for one in wanted:
+            # An older copy of the private folder wouldn't know which ID Brigalow has for this key.
+            if one["project"] not in known_before and in_vault("keys", name := state["projects"][one["project"]]["script_key_name"]):
+                raise SystemExit(f"Nothing was changed. The vault already has a key called {name}, and {state_file} doesn't know it. If this is an older copy of the private folder, get the newest one from wherever your team keeps it. Otherwise give {one['name']} another name")
         certificates = [{"name": "root", "value": (work / "root.pem").read_text().strip() + "\n"}]
         extra = ""
         # In the same repository, so the login that fetches the Linux one can fetch this too.
@@ -1250,6 +1409,11 @@ time_zone = {q(a.time_zone)}
         state = choose_second_person(state, a.second_person)
         state = choose_marking(state, a.marking)
         state_file.write_text(json.dumps(state))
+        keys = key_bindings(state, wanted)
+        # Once the IDs are written down, so that running this again after a problem carries on with the same keys.
+        for name in [name for _, _, name, project in keys if project != state["project"]]:
+            if not in_vault("keys", name):
+                deploy("key.bicep", {"vaultName": out["vaultName"], "keyName": name}, "brigalow-key-" + name)
         config = f"""mode = "production"
 bind = "0.0.0.0:8080"
 db_host = {q(out["databaseHost"])}
@@ -1269,11 +1433,11 @@ client_id = {q(out["identityClientId"])}
 [[key_vault.bindings]]
 id = {q(key)}
 org = {q(state["org"])}
-project = {q(state["project"])}
+project = {q(project)}
 purpose = {q(purpose)}
 key_name = {q(vault_key)}
 key_version = {q(version(vault_key))}
-""" for key, purpose, vault_key in key_bindings(state)) + f"""
+""" for key, purpose, vault_key, project in keys) + f"""
 [intake]
 {limits(a)}
 
@@ -1287,16 +1451,8 @@ subnet_id = {q(out["sandboxSubnetId"])}
 image = {q(digest("brigalow-sandbox"))}{windows}
 registry_server = {q(out["registryServer"])}
 registry_username = "sandbox-pull"
-
-[[intake.bindings]]
-org = {q(state["org"])}
-project = {q(state["project"])}
-auto_policy = {q(auto)}
-review_policy = {q(review)}
-macros = {str(a.macros).lower()}
-programs = {str(a.programs).lower()}
-without_review = {q(state["without_review"])}
-""" + own + extra + session_rules(state) + second_person_rule(state) + marking_rule(state) + revocation_rule(a.revocation_list)
+""" + takes_uploads(state["org"], state["project"], auto, review, a.macros, a.programs, state["without_review"], own) + "".join(
+            takes_uploads(state["org"], one["project"], one["auto"], one["review"], one["macros"], one["programs"], one["without_review"], one["own"]) for one in wanted) + extra + session_rules(state) + second_person_rule(state) + marking_rule(state) + revocation_rule(a.revocation_list)
         url = f"https://brigalow.{out['domain']}"
         login = f"https://login.microsoftonline.com/{tenant}"
         # Optional: people already signed in to the Azure CLI can use it instead of a browser.
@@ -1309,12 +1465,15 @@ without_review = {q(state["without_review"])}
                              "identityConfig": json.dumps(identity), "certificates": certificates, "vaultName": out["vaultName"]}, "brigalow-app")
         wait_until_serving()
         # Only once it's worked, so a run that failed is compared with the last one that didn't.
-        state_file.write_text(json.dumps({**state, "features": features, "pipelines_not_asked": pipelines.not_asked(builds)}))
+        on = {"projects_on": [one["project"] for one in wanted]} if state.get("projects") else {}
+        state_file.write_text(json.dumps({**state, **on, "features": features, "pipelines_not_asked": pipelines.not_asked(builds)}))
         print(url, "sign in at", f"{url}/auth/{state['org']}/entra/login")
         print("Protective marking:", MARKINGS.get(state.get("marking"), "none. --marking adds one"))
         print("Policies and keys:", "a second person has to confirm each one" if state.get("second_person") else "one administrator or key custodian can make each one alone. --second-person on changes that")
         print("Sessions lock after:", f"{state['lock_after']} minutes without use" if state.get("lock_after") else "never. They end after an hour. Choose --lock-after 15 to change that")
         print("Signed with no person reading them:", WITHOUT_REVIEW[state["without_review"]])
+        if wanted:
+            print(about_projects(state, wanted))
 
 
 if __name__ == "__main__":

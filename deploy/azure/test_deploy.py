@@ -113,7 +113,7 @@ class DeployHelpersTest(unittest.TestCase):
 
     def test_it_waits_for_the_new_version_and_says_if_it_never_starts(self):
         source = pathlib.Path(deploy.__file__).read_text()
-        self.assertLess(source.index("        wait_until_serving()"), source.index('state_file.write_text(json.dumps({**state, "features": features,'))
+        self.assertLess(source.index("        wait_until_serving()"), source.index('state_file.write_text(json.dumps({**state, **on, "features": features,'))
 
     def test_a_restored_database_gets_new_passwords_and_is_remembered(self):
         printed, ended, removed, asked = self.run_stage("Succeeded", "Succeeded", stage="use-restored", runs=(None, None), more=("--server", "restored"), keep=(kept := {}))
@@ -313,7 +313,7 @@ class DeployHelpersTest(unittest.TestCase):
 
     def test_a_new_key_works_next_to_the_old_one_until_it_takes_over(self):
         first = {"org": "o", "project": "p", "script_key": "id-1", "file_key": "id-f"}
-        self.assertEqual(deploy.key_bindings(first), [("id-1", "intake", "script-signing"), ("id-f", "test", "file-signing")])
+        self.assertEqual(deploy.key_bindings(first), [("id-1", "intake", "script-signing", "p"), ("id-f", "test", "file-signing", "p")])
         for bad in (None, "", "has spaces", "a/b", "script-signing", "file-signing"):
             with self.assertRaises(SystemExit):
                 deploy.start_new_key(first, bad)
@@ -330,7 +330,7 @@ class DeployHelpersTest(unittest.TestCase):
             deploy.start_new_key(both, "another")
 
         after = deploy.finish_new_key(both)
-        self.assertEqual(deploy.key_bindings(after), [(new, "intake", "script-signing-2027-02"), ("id-f", "test", "file-signing")])
+        self.assertEqual(deploy.key_bindings(after), [(new, "intake", "script-signing-2027-02", "p"), ("id-f", "test", "file-signing", "p")])
         self.assertNotIn("next_script_key", after)
         for used in ("script-signing", "script-signing-2027-02"):
             with self.assertRaises(SystemExit):
@@ -395,7 +395,7 @@ class DeployHelpersTest(unittest.TestCase):
             self.assertIn(said, str(stopped.exception))
         # It belongs to the project's settings, so it has to come before any other part of the file.
         source = pathlib.Path(deploy.__file__).read_text()
-        self.assertIn('without_review = {q(state["without_review"])}\n""" + own + extra', source)
+        self.assertIn('without_review = {q(without_review)}\n{own}"""', source)
 
     def test_leaving_the_option_out_never_signs_more_without_review(self):
         self.assertEqual(deploy.choose_without_review({"org": "o"}, None), {"org": "o", "without_review": "plain"})
@@ -504,7 +504,8 @@ class DeployHelpersTest(unittest.TestCase):
         self.assertEqual(tomllib.loads(deploy.limits(some)), {"checks_at_once": 3, "gb_a_day": 20})
         # What every installation gets. Version 1.80 knows all of these, and it refuses to start with one it doesn't.
         source = pathlib.Path(deploy.__file__).read_text()
-        always = source[source.index('config = f"""mode = "production"'):source.index('without_review = {q(state["without_review"])}')]
+        uploads = source[source.index("def takes_uploads("):source.index("# The server connects to 100 keys")]
+        always = source[source.index('config = f"""mode = "production"'):source.index('""" + takes_uploads(')] + uploads[:uploads.index("without_review = {q(")]
         names = set(re.findall(r'(?m)^(?:config = f""")?([a-z_]+) = ', always))
         self.assertEqual(names - KNOWN_TO_1_80, set(), "an older server won't start with this, so write it only when it's chosen")
 
@@ -815,20 +816,198 @@ class DeployHelpersTest(unittest.TestCase):
 
     WORKSPACE = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-security/providers/Microsoft.OperationalInsights/workspaces/security-logs"
 
-    def app_stage(self, *more, extra=None, azure=None, state=True):
+    def app_stage(self, *more, extra=None, azure=None, had=None, keep=None, stage="app"):
+        """`had` is what the private folder knows from before, and `keep` collects what it knows afterwards."""
         ids = {name: f"0000000{i}-0000-4000-8000-000000000000" for i, name in enumerate(("client_id", "admins", "custodians", "submitters", "approvers"))}
         with tempfile.TemporaryDirectory() as folder:
             os.chmod(folder, 0o700)
             here = pathlib.Path(folder)
             (here / "entra.json").write_text(json.dumps(ids))
-            (here / "state.json").write_text(json.dumps({name: name for name in ("org", "project", "script_key", "file_key", "vault_label")}))
+            (here / "state.json").write_text(json.dumps({name: name for name in ("org", "project", "script_key", "file_key", "vault_label")} | (had or {})))
             subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "/dev/null", "-out", str(here / "root.pem"), "-days", "1", "-subj", "/CN=Example"],
                            check=True, capture_output=True)
             made = {"vaultUrl": "https://vault.example/", "identityClientId": "c", "identityId": "/x/brigalow-id", "sandboxSubnetId": "subnet", "domain": "site.example", "monitorScope": ""}
-            printed, ended, _, asked = self.run_stage(stage="app", state=False, more=("--work", folder, "--entra", str(here / "entra.json"), *more), extra=made | (extra or {}), sent=(sent := {}),
+            printed, ended, _, asked = self.run_stage(stage=stage, state=False, more=("--work", folder, "--entra", str(here / "entra.json"), *more), extra=made | (extra or {}), sent=(sent := {}),
                                                       azure={"account show": {"tenantId": "t"}, "containerapp show": {"newest": "1", "ready": "1"},
                                                              "-n brigalow-sentinel ": {"endpoint": {"value": "https://dce.example"}, "ruleId": {"value": "dcr-1"}}} | (azure or {}))
+            if keep is not None:
+                keep.clear()
+                keep.update(json.loads((here / "state.json").read_text()))
         return printed, ended, sent, asked
+
+    PAYROLL = {"name": "payroll", "project": "000000a1-0000-4000-8000-000000000000", "auto_policy": "payroll-auto", "review_policy": "payroll-review", "without_review": "plain"}
+    FINANCE = {"name": "finance", "project": "000000a2-0000-4000-8000-000000000000", "auto_policy": "scripts-auto", "review_policy": "scripts-review", "without_review": "nothing",
+               "macros": True, "programs": True, "program_policy": "programs-two"}
+
+    def with_projects(self, entries, *more, vault=(), **how):
+        """A run with these further projects, and a vault with these keys in it. Also returns the settings it sent, and the keys it made."""
+        there = set(vault)
+        def made(said, sent):
+            there.add(json.loads(sent["input"])["parameters"]["keyName"]["value"])
+            return {}
+        answers = {"-n brigalow-key-": made, "--resource-type keys": lambda said, _: {"keyUriWithVersion": "https://vault.example/keys/a/1"} if said.split(" -n ")[1].split()[0] in there | {"script-signing", "file-signing"} else None}
+        with tempfile.TemporaryDirectory() as folder:
+            file = pathlib.Path(folder) / "projects.json"
+            file.write_text(entries if isinstance(entries, str) else json.dumps(entries))
+            option = () if entries is None else ("--projects", str(file))
+            printed, ended, sent, asked = self.app_stage(*option, *more, azure=answers, **how)
+        config = tomllib.loads(sent["brigalow-app"]["config"]) if "brigalow-app" in sent else None
+        return printed, ended, config, sent, there - set(vault), asked
+
+    def changed_nothing(self, asked, sent):
+        self.assertEqual(sent, {})
+        self.assertFalse([call for call in asked if any(f" {word} " in call for word in ("create", "update", "import", "delete"))], asked)
+
+    def test_a_site_with_one_project_keeps_its_settings(self):
+        printed, ended, config, sent, made, _ = self.with_projects(None, keep=(kept := {}))
+        self.assertIsNone(ended)
+        self.assertIn('''registry_username = "sandbox-pull"
+
+[[intake.bindings]]
+org = "org"
+project = "project"
+auto_policy = "scripts-auto"
+review_policy = "scripts-review"
+macros = false
+programs = false
+without_review = "plain"
+''', sent["brigalow-app"]["config"])
+        self.assertEqual([(key["id"], key["project"], key["key_name"]) for key in config["key_vault"]["bindings"]], [("script_key", "project", "script-signing"), ("file_key", "project", "file-signing")])
+        self.assertEqual((made, [name for name in kept if "projects" in name], "besides the first" in printed), (set(), [], False))
+
+    def test_three_projects_each_have_a_key_and_policies(self):
+        # AT-DEP-04.
+        printed, ended, config, sent, made, asked = self.with_projects([self.PAYROLL, self.FINANCE], keep=(kept := {}))
+        self.assertIsNone(ended, printed)
+        uploads = config["intake"]["bindings"]
+        self.assertEqual([one["project"] for one in uploads], ["project", self.PAYROLL["project"], self.FINANCE["project"]])
+        self.assertEqual(uploads[1], {"org": "org", "macros": False, "programs": False, **{name: value for name, value in self.PAYROLL.items() if name != "name"}})
+        self.assertEqual(uploads[2], {"org": "org", **{name: value for name, value in self.FINANCE.items() if name != "name"}})
+        self.assertEqual(made, {"script-signing-payroll", "script-signing-finance"})
+        keys = {key["key_name"]: key for key in config["key_vault"]["bindings"]}
+        self.assertEqual(len({key["id"] for key in keys.values()}), 4)
+        for one in (self.PAYROLL, self.FINANCE):
+            key = keys["script-signing-" + one["name"]]
+            self.assertEqual((key["project"], key["purpose"]), (one["project"], "intake"))
+            self.assertEqual(key["id"], kept["projects"][one["project"]]["script_key"])
+            self.assertIn(key["id"], printed)
+        # The key is in the vault before the site starts with it, or it wouldn't start.
+        order = [next(i for i, call in enumerate(asked) if name in call and " create " in call) for name in ("brigalow-key-script-signing-payroll", "-n brigalow-app ")]
+        self.assertEqual(order, sorted(order))
+        # An earlier version knows each of these settings, apart from the ones that are left out unless somebody chose them.
+        names = set(re.findall(r"(?m)^(\w+) = ", sent["brigalow-app"]["config"]))
+        self.assertEqual(names - KNOWN_TO_1_80, {"without_review", "program_policy"})
+        # The same again makes nothing new, and the IDs stay.
+        before = json.loads(json.dumps(kept))
+        _, ended, config, _, made, _ = self.with_projects([self.PAYROLL, self.FINANCE], vault=made, had=kept, keep=kept)
+        self.assertEqual((ended, made, kept), (None, set(), before))
+
+    def test_a_project_can_come_later_and_go_again(self):
+        _, ended, _, _, vault, _ = self.with_projects([self.PAYROLL], keep=(kept := {}))
+        self.assertIsNone(ended)
+        mine = kept["projects"][self.PAYROLL["project"]]["script_key"]
+        _, ended, config, _, made, _ = self.with_projects([self.PAYROLL, self.FINANCE], vault=vault, had=kept, keep=kept)
+        self.assertEqual((ended, made, len(config["intake"]["bindings"])), (None, {"script-signing-finance"}, 3))
+        vault |= made
+        before = json.loads(json.dumps(kept))
+        # One that's missing from the file, the whole option left out, and a name that means nothing. Nobody loses uploads by accident.
+        for entries, more, said in (([self.FINANCE], (), "payroll: " + self.PAYROLL["project"]), (None, (), "--projects: uploads to every project besides the first one"),
+                                    ([self.FINANCE], ("--project-gone", "pay"), "doesn't know pay. It can be: finance, payroll"), ([self.PAYROLL, self.FINANCE], ("--project-gone", "payroll"), "Do one or the other")):
+            _, ended, _, sent, _, asked = self.with_projects(entries, *more, vault=vault, had=kept, keep=kept)
+            self.assertIn(said, ended)
+            self.changed_nothing(asked, sent)
+            self.assertEqual(kept, before)
+        # On purpose. Its key is disconnected as well, and the others stay.
+        _, ended, config, _, _, _ = self.with_projects([self.FINANCE], "--project-gone", "payroll", vault=vault, had=kept, keep=kept)
+        self.assertEqual((ended, [one["project"] for one in config["intake"]["bindings"]]), (None, ["project", self.FINANCE["project"]]))
+        self.assertNotIn(mine, [key["id"] for key in config["key_vault"]["bindings"]])
+        # Only that once.
+        self.assertIsNone(self.with_projects([self.FINANCE], vault=vault, had=kept, keep=kept)[1])
+        # If it comes back, it has the key that Brigalow knows already, also under another name.
+        _, ended, config, _, made, _ = self.with_projects([self.FINANCE, {**self.PAYROLL, "name": "pay-office"}], vault=vault, had=kept, keep=kept)
+        self.assertEqual((ended, made), (None, set()))
+        self.assertIn((mine, "script-signing-payroll"), [(key["id"], key["key_name"]) for key in config["key_vault"]["bindings"]])
+        # And all of them.
+        _, ended, config, _, _, _ = self.with_projects(None, "--turn-off", "projects", vault=vault, had=kept, keep=kept)
+        self.assertEqual((ended, len(config["intake"]["bindings"]), len(config["key_vault"]["bindings"]), kept["projects_on"]), (None, 1, 2, []))
+
+    def test_a_mistake_in_the_projects_file_changes_nothing(self):
+        first = "000000f0-0000-4000-8000-000000000000"
+        one, other = self.PAYROLL, self.FINANCE
+        without = lambda name: {key: value for key, value in one.items() if key != name}
+        many = [{**one, "name": f"team-{n}", "project": f"{n:08x}-0000-4000-8000-000000000000"} for n in range(1, deploy.MOST_PROJECTS + 2)]
+        for entries, said in (("[", "isn't JSON"), ([], "a list"), ({"a": 1}, "a list"), ([one, other, one], "payroll and payroll have the same project"), ([one, {**other, "project": one["project"].upper()}], "finance and payroll have the same project"),
+                              ([one, {**other, "name": "payroll"}], "two projects are called payroll"), ([{**one, "project": first}], "the ID of the first project"), ([{**one, "project": "Payroll"}], "'Payroll' isn't one"), ([{**one, "project": 7}], "isn't one"),
+                              ([{**one, "review_policy": "payroll-auto"}], "for both auto_policy and review_policy"), ([{**one, "auto_policy": "Payroll Auto"}], "one policy in auto_policy"),
+                              ([{**other, "program_policy": "scripts-auto"}], "program_policy can't be scripts-auto"), ([{**one, "macro_policy": "m"}], "macro_policy needs macros as well"), ([{**other, "macro_policy": 1}], "one policy in macro_policy"),
+                              ([{**one, "macros": "true"}], "without quotes"), ([{**one, "without_review": "all"}], "'all' for without_review"), ([without("without_review")], "payroll needs without_review"), ([without("name")], "entry 1 needs a short name"),
+                              ([{**one, "name": "Pay roll"}], "entry 1 needs a short name"), ([{**one, "programms": True}], "programms, which this doesn't know"), (["payroll"], "entry 1 needs a short name"), (many, f"{deploy.MOST_PROJECTS} is the most")):
+            _, ended, _, sent, _, asked = self.with_projects(entries, had={"project": first}, keep=(kept := {}))
+            self.assertIn("Nothing was changed", ended)
+            self.assertIn(said, ended)
+            self.changed_nothing(asked, sent)
+            self.assertNotIn("projects", kept)
+        self.assertIsNone(self.with_projects(many[:-1])[1])
+        # A key that the vault has and the private folder doesn't know: Brigalow would have it under another ID.
+        _, ended, _, sent, _, asked = self.with_projects([one], vault={"script-signing-payroll"})
+        self.assertIn("an older copy of the private folder", ended)
+        self.changed_nothing(asked, sent)
+        # A run that stopped after the IDs were written down goes on with them.
+        had = {"projects": {one["project"]: {"name": "payroll", "script_key": "id-from-before", "script_key_name": "script-signing-payroll"}}}
+        for vault in ((), {"script-signing-payroll"}):
+            _, ended, config, _, _, _ = self.with_projects([one], vault=vault, had=had)
+            self.assertIsNone(ended)
+            self.assertIn("id-from-before", [key["id"] for key in config["key_vault"]["bindings"]])
+        for stage, option in (("app", "--for-project"), ("new-key", "--project-gone")):
+            self.assertIn("only works with", self.app_stage(option, "payroll", stage=stage)[1])
+
+    def test_a_teams_key_can_be_replaced(self):
+        _, _, _, _, vault, _ = self.with_projects([self.PAYROLL, self.FINANCE], keep=(kept := {}))
+        old = kept["projects"][self.PAYROLL["project"]]["script_key"]
+        for more, said in ((("--for-project", "hr", "--key-name", "x"), "doesn't know hr. It can be: finance, payroll"), (("--for-project", "payroll", "--key-name", "script-signing-finance"), "used before"), (("--for-project", "payroll", "--key-name", "script-signing"), "used before"),
+                           (("--key-name", "script-signing-payroll"), "used before")):
+            self.assertIn(said, self.app_stage(*more, stage="new-key", had=kept)[1])
+        printed, ended, _, _ = self.app_stage("--for-project", "payroll", "--key-name", "payroll-2028", stage="new-key", had=kept, keep=kept)
+        self.assertIsNone(ended)
+        new = kept["projects"][self.PAYROLL["project"]]["next_script_key"]["id"]
+        self.assertIn(new, printed)
+        self.assertNotIn("next_script_key", kept)
+        bound = lambda: {key["id"]: key["project"] for key in self.with_projects([self.PAYROLL, self.FINANCE], vault=vault | {"payroll-2028"}, had=kept)[2]["key_vault"]["bindings"]}
+        both = bound()
+        self.assertEqual((both[old], both[new], len(both)), (self.PAYROLL["project"], self.PAYROLL["project"], 5))
+        printed, ended, _, _ = self.app_stage("--for-project", "payroll", stage="finish-key", had=kept, keep=kept)
+        self.assertIsNone(ended)
+        self.assertIn("payroll-2028 is now the only script key of payroll", printed)
+        self.assertNotIn(old, bound())
+        self.assertEqual(bound()[new], self.PAYROLL["project"])
+
+    def test_a_teams_build_sends_to_its_own_project(self):
+        github = {"name": "github", "issuer": "https://token.actions.githubusercontent.com", "jwks_url": "https://token.actions.githubusercontent.com/.well-known/jwks"}
+        trust = lambda name, number: [{"repository": f"acme/{name}", "repository_id": str(number), "ref": "refs/heads/main", "workflow_ref": f"acme/{name}/.github/workflows/sign.yml@refs/heads/main", "ref_protected": "true"}]
+        policy, theirs = "000000b1-0000-4000-8000-000000000000", "000000b2-0000-4000-8000-000000000000"
+        with tempfile.TemporaryDirectory() as folder:
+            file = pathlib.Path(folder) / "pipelines.json"
+            file.write_text(json.dumps([{**github, "policy": policy, "trust": trust("scripts", 1), "projects": [{"project": self.PAYROLL["project"], "policy": theirs, "trust": trust("payroll", 2)}]}]))
+            printed, ended, _, sent, vault, _ = self.with_projects([self.PAYROLL], "--pipelines", str(file), keep=(kept := {}))
+            self.assertIsNone(ended)
+            rules = json.loads(sent["brigalow-app"]["identityConfig"])["authorities"][1]["workloads"]
+            self.assertEqual([(one["project"], one["policy"], one["claims"]["repository"]) for one in rules], [("project", policy, "acme/scripts"), (self.PAYROLL["project"], theirs, "acme/payroll")])
+            self.assertIn("acme/payroll, refs/heads/main, to payroll", printed)
+            # Taking the project out and leaving its build in would only refuse the build, later. It's said now.
+            _, ended, _, sent, _, asked = self.with_projects(None, "--turn-off", "projects", "--pipelines", str(file), vault=vault, had=kept)
+            self.assertIn("this site has only the first project", ended)
+            self.changed_nothing(asked, sent)
+
+    def test_a_group_for_a_project_without_uploads_is_pointed_out(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = pathlib.Path(folder) / "teams.json"
+            said = []
+            for project in (self.PAYROLL["project"], self.FINANCE["project"]):
+                file.write_text(json.dumps([{"group": "0000000a-0000-4000-8000-000000000000", "role": "approver", "project": project}]))
+                printed, ended, *_ = self.with_projects([self.PAYROLL], "--teams", str(file))
+                self.assertIsNone(ended)
+                said.append("Check the --teams file" in printed)
+        self.assertEqual(said, [False, True])
 
     def test_several_timestamp_services_keep_their_order_and_their_own_certificates(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -929,7 +1108,7 @@ class DeployHelpersTest(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["deploy.py", "--help"]), contextlib.redirect_stdout(io.StringIO()) as shown, self.assertRaises(SystemExit):
             deploy.main()
         about = {part.split()[0]: re.sub(r"\s+", " ", part.replace("-\n", "-")) for part in shown.getvalue().split("\n  --")[1:]}
-        for name in (*deploy.AZURE_FEATURES, "database-storage", "sentinel-workspace"):
+        for name in (*deploy.AZURE_FEATURES, "database-storage", "sentinel-workspace", "projects", "teams"):
             self.assertIn("We haven't tried this in Azure yet", about[name], name)
 
     def test_the_documents_change_the_database_in_use(self):
