@@ -90,6 +90,7 @@ pub(crate) async fn a_folder_is_only_a_list(
     other: &Who,
     reviewer: &Who,
     admin: &Who,
+    server: &AppState,
 ) {
     let (org, project) = (f.orgs[0], f.objects[0][0]);
     let tenant = f.store.tenant(org);
@@ -264,7 +265,7 @@ pub(crate) async fn a_folder_is_only_a_list(
     }
     let (status, report) = text(f, &auditor, &format!("{base}/report")).await;
     assert_eq!((status, report.lines().count()), (200, 12));
-    marking::every_row(f, &auditor, &format!("{base}/report")).await;
+    marking::every_row(server, &auditor, &format!("{base}/report")).await;
     for part in [
         "\"Print/Restart-Spooler.ps1\",\"Signed\",\"Approved by ",
         "\"Bad/Virus.ps1\",\"Blocked\"",

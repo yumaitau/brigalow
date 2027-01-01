@@ -49,7 +49,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
 
     *Figure 5. Who downloaded a file, and the fingerprint to look for*
 
-    **If several files are affected,** you don’t have to open each one. On the list from step 1, choose **Download for Excel**. The last column, **Downloaded by**, has everybody who has each file, with their addresses, and each build. For when they did, open the file’s page. It can’t show copies that people passed on to each other.
+    **If several files are affected,** you don’t have to open each one. On the list from step 1, choose **Download for Excel**. The column **Downloaded by** has everybody who has each file, with their addresses, and each build. For when they did, open the file’s page. It can’t show copies that people passed on to each other.
 
     Everybody on that list has had an email, if email is set up and they still have access. **Tell the others yourself,** and whoever looks after a build that’s on it.
 

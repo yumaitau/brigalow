@@ -36,7 +36,7 @@
 
 6.  **See whether a rule was loosened for a while.** Open **Audit log**, choose **Keys and settings**, then **Filter**, set **From** to the last review, and choose **Show**. Ask about every new policy, and every **Started with different rules** you can’t match with a change. Somebody who loosens a rule and puts it back leaves two of those. If you find that, look in **Signed files** at what was signed in between.
 
-    **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the last column, **Approvers who got or lost the role within a week**, for anything that isn’t empty. Ask about each one you can’t match with somebody starting, leaving or covering. It doesn’t show roles from a group, so check who joined the approvers’ group in Entra ID’s audit log too.
+    **Then look for approvers who only had the role for a moment.** In the spreadsheet from **Signed files**, filter the column **Approvers who got or lost the role within a week** for anything that isn’t empty. Ask about each one you can’t match with somebody starting, leaving or covering. It doesn’t show roles from a group, so check who joined the approvers’ group in Entra ID’s audit log too.
 
 7.  Look for API tokens nobody needs. **Users** lists the ones that still work under **API tokens**, with who made each one, when it was last used and when it stops working. **See what it did** shows the files it sent, which usually tells you what uses it. If **Last used** says **Not since the last update**, Brigalow doesn’t know about earlier use, so always look there first. To turn one off, see the *Administrator Guide*, guide 12.
 

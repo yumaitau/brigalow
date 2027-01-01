@@ -1242,7 +1242,8 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     a_file_waits_while_a_service_is_away(&f, &service, &author, &other, &reviewer, &admin).await;
     a_restart_loses_nothing(&f, &service, &author).await;
     the_overview_has_the_daily_check(&f, &author, &admin).await;
-    folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin).await;
+    let uploads = state(&f, service.clone());
+    folders::a_folder_is_only_a_list(&f, &author, &other, &reviewer, &admin, &uploads).await;
     let server = state(&f, service.clone());
     let sender = role_session(&f, "script-author", vec![Role::Submitter]).await;
     let reader = role_session(&f, "script-reviewer", vec![Role::Approver]).await;
@@ -1378,7 +1379,7 @@ async fn at_scr_02_05_upload_scan_review_sign_and_download() {
     assert!(listed.contains("Key turned off"));
     let sheet = read(&reviewer, format!("/orgs/{org}/signed/export")).await;
     assert!(sheet.contains("\"Key turned off\",\"The key that signed it has been turned off."));
-    marking::every_row(&f, &reviewer, &format!("/orgs/{org}/signed/export")).await;
+    marking::every_row(&uploads, &reviewer, &format!("/orgs/{org}/signed/export")).await;
     assert!(!off.contains("The signed copy is ready") && !off.contains(&download));
     // So do the pages people upload from, before they wait for checks that can't end in a signature.
     assert_eq!(warned(&author).await, 3);

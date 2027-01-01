@@ -264,7 +264,7 @@ Each run of `Send-ForSigning.ps1` in a pipeline sends one folder, named after it
 
 - **From the build:** its log has a link to its folder.
 - **From Brigalow:** open **Folders** and choose it. The page lists every file, with what happened to each.
-- **From a file:** open **Signed files** and search for the file’s name or fingerprint, or for the build. Each file says which build it came from, and so does **Folder or build**, the last column of the spreadsheet.
+- **From a file:** open **Signed files** and search for the file’s name or fingerprint, or for the build. Each file says which build it came from, and so does the column **Folder or build** in the spreadsheet.
 
 **Two pipelines in one repository can have the same build number,** because Azure DevOps counts for each pipeline by itself. **Sent by** on the folder’s page says which pipeline it was.
 

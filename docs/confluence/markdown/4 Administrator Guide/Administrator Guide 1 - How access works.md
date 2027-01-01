@@ -128,7 +128,46 @@ To turn it on, on Azure:
 second_person = true
 ```
 
-## 1.5 When a file needs two approvals
+## 1.5 A protective marking
+
+An Australian Government organisation can show its marking on everything people see in Brigalow. There’s none unless you choose one.
+
+| Choose               | People see          |
+|----------------------|---------------------|
+| `unofficial`         | UNOFFICIAL          |
+| `official`           | OFFICIAL            |
+| `official-sensitive` | OFFICIAL: Sensitive |
+| `protected`          | PROTECTED           |
+
+![The marking at the top and bottom of a page](images/marked.png)
+
+*Figure 4. The marking at the top and bottom of a page*
+
+**Where it is:**
+
+- at the top and bottom of every page that people see after they’ve signed in, and of the messages that name a file or a person
+- at the top and bottom of every sheet when somebody prints a page from Chrome or Edge, in a version from 2025 or later. Other browsers print it once at the top and once at the end. **Leave Margins on Default when you print.** With None, some sheets have no marking
+- in a last column, **Protective marking**, in every spreadsheet you download from Brigalow’s pages: signed files, people, the audit log, and a folder’s report.
+
+**Where it isn’t:**
+
+- **Emails.** The Australian Government has its own exact format for those, the Email Protective Marking Standard, and the ISM says that tools mustn’t add a marking to an email by themselves (ism-0271). Brigalow’s emails have file names, ticket numbers and reasons in them. If that needs a marking, leave email off, or ask whoever runs your mail gateway
+- the sign-in pages, and short messages with nothing of yours in them, such as a page that can’t be found
+- what the PowerShell tools save on a computer: `Signing results.csv`, the signing report and the readiness report
+- signed files, the audit log as `.jsonl`, the block list for App Control, what goes to your SIEM, and the API’s answers. Those have to stay exactly as they are.
+
+**You decide which marking is right.** It’s the same one everywhere, so choose the highest that applies to anything in Brigalow. It doesn’t change who can see what. **It doesn’t mean that Brigalow or your site is approved for information at that level:** your organisation’s authorising officer decides that.
+
+To add one on Azure, put `--marking official-sensitive` in `$W/app-command`, then run `source "$W/app-command"`. To take it away, use `--marking off`. The audit log records both, as `settings.changed`.
+
+**With Docker or Helm,** put this in `config.toml`:
+
+``` toml
+[information]
+marking = "official-sensitive"
+```
+
+## 1.6 When a file needs two approvals
 
 A second approver is only worth having if both people are still approvers when the file is signed. The first may have approved it days ago, and Brigalow can’t ask your sign-in about someone who isn’t there. So when the last approval comes, it checks what it knows about everyone who approved earlier.
 
@@ -154,7 +193,7 @@ Builds that were waiting end with **needs a reviewer**, and collect the file on 
 
 ![Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again](images/asked-again.png)
 
-*Figure 4. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
+*Figure 5. Someone asked to approve a file again. The page says how many approvals it has, and why they’re needed again*
 
 |  |  |
 |----|----|
@@ -171,7 +210,7 @@ Builds that were waiting end with **needs a reviewer**, and collect the file on 
 - **The author gets the usual email,** with the reason. Other approvers see it under **Recently decided** on **Approvals**.
 - **Once it’s signed, it’s too late to reject.** Use **Stop this file** instead (SOP 4).
 
-## 1.6 When an author takes a request back
+## 1.7 When an author takes a request back
 
 Whoever uploaded a file can withdraw it until the last approval comes, with **Withdraw this script** on its page. It means a reviewer doesn’t have to reject something only because its author found a typing mistake.
 
@@ -188,7 +227,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 
 **It isn’t a way to hide something.** A file that worried a reviewer is still there to open under **Scripts**, **All**, and the log says who withdrew it and when. If somebody keeps sending risky files and withdrawing them, look at the entries for `request.withdrawn` together.
 
-## 1.7 What each role can do
+## 1.8 What each role can do
 
 |  | Submitter | Approver | Auditor | Project administrator | Administrator | Key custodian |
 |----|----|----|----|----|----|----|
@@ -202,7 +241,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 
 “Never” means the restriction wins even if the person has another role that would allow it.
 
-## 1.8 Rules nobody can get around
+## 1.9 Rules nobody can get around
 
 - Nobody can approve their own upload.
 - Nobody can get Office macros, a program or an installer signed without a reviewer.
@@ -210,7 +249,7 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 - Nobody can override a block.
 - Key custodians can’t upload or approve, whatever other roles they have.
 
-## 1.9 Keep duties apart
+## 1.10 Keep duties apart
 
 | Don’t give one person | Because |
 |----|----|
