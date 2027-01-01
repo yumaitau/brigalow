@@ -1331,6 +1331,7 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
         human: false,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     assert!(f
         .store
@@ -1364,6 +1365,7 @@ async fn key_lifecycle_custody_tenancy_and_csrf() {
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     f.store
         .whole(org, brigalow_store::Why::Tests)
@@ -1627,6 +1629,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     f.store
         .whole(org, brigalow_store::Why::Tests)
@@ -2483,6 +2486,7 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     f.store
         .whole(org, brigalow_store::Why::Tests)
@@ -5536,6 +5540,7 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
         human: true,
         claims: Default::default(),
         in_projects: Default::default(),
+        groups: Default::default(),
     };
     let input = serde_json::from_value(body(unheard)).unwrap();
     let tenant = f.store.whole(org, brigalow_store::Why::Tests);
@@ -5579,6 +5584,8 @@ mod confirm;
 mod csc;
 #[path = "support/folders.rs"]
 mod folders;
+#[path = "support/groups.rs"]
+mod groups;
 #[path = "support/hashes.rs"]
 mod hashes;
 #[path = "support/intake.rs"]
