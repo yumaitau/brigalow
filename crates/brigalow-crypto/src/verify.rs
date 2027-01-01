@@ -5,7 +5,7 @@ use crate::{
     authenticode::{self, Comments},
     certificates,
     cms::oid,
-    office, program, Algorithm, Error, Result,
+    office, program, Algorithm, DigestAlgorithm, Error, Result,
 };
 use ::cms::{
     cert::CertificateChoices,
@@ -26,7 +26,6 @@ const OID_DATA: &str = "1.2.840.113549.1.7.1";
 const OID_INDIRECT_DATA: &str = "1.3.6.1.4.1.311.2.1.4";
 const OID_CONTENT_TYPE: &str = "1.2.840.113549.1.9.3";
 const OID_MESSAGE_DIGEST: &str = "1.2.840.113549.1.9.4";
-const OID_SHA256: &str = "2.16.840.1.101.3.4.2.1";
 const OID_RSA_ENCRYPTION: &str = "1.2.840.113549.1.1.1";
 const OID_RSA_SHA256: &str = "1.2.840.113549.1.1.11";
 const OID_ECDSA_SHA256: &str = "1.2.840.10045.4.3.2";
@@ -88,6 +87,7 @@ pub struct VerifiedSignature {
     pub cert_sha256_hex: String,
     pub not_after: i64,
     pub algorithm: Algorithm,
+    pub hash: DigestAlgorithm,
     pub has_timestamp: bool,
     pub timestamp_verified_at: Option<u64>,
     pub tsa_subject: Option<String>,
@@ -210,7 +210,8 @@ fn extract_embedded_timestamp(signer: &::cms::signed_data::SignerInfo) -> Result
 fn verify_cms_core(
     data: &SignedData,
     expected_content_type: &str,
-    expected_message_digest: &[u8; 32],
+    hash: DigestAlgorithm,
+    expected_message_digest: &[u8],
     anchors: &[Vec<u8>],
     at: u64,
     opts: &VerifyOptions<'_>,
@@ -228,7 +229,7 @@ fn verify_cms_core(
         return Err(Error::Certificate);
     }
     let signer = &signers[0];
-    if signer.digest_alg.oid != oid(OID_SHA256) {
+    if crate::hash::named(&signer.digest_alg)? != hash {
         return Err(Error::Algorithm);
     }
     let attrs = signer.signed_attrs.as_ref().ok_or(Error::Certificate)?;
@@ -251,7 +252,7 @@ fn verify_cms_core(
                 return Err(Error::Certificate);
             }
             let md: OctetString = values[0].decode_as().map_err(|_| Error::Certificate)?;
-            if md.as_bytes() != expected_message_digest.as_slice() {
+            if md.as_bytes() != expected_message_digest {
                 return Err(Error::Certificate);
             }
             saw_md = true;
@@ -291,9 +292,14 @@ fn verify_cms_core(
         .map_err(|_| Error::Certificate)?;
 
     let sig_oid = &signer.signature_algorithm.oid;
-    let algorithm = if *sig_oid == oid(OID_RSA_SHA256) || *sig_oid == oid(OID_RSA_ENCRYPTION) {
+    let with_rsa = match hash {
+        DigestAlgorithm::Sha256 => OID_RSA_SHA256,
+        DigestAlgorithm::Sha384 => "1.2.840.113549.1.1.12",
+        DigestAlgorithm::Sha512 => "1.2.840.113549.1.1.13",
+    };
+    let algorithm = if *sig_oid == oid(with_rsa) || *sig_oid == oid(OID_RSA_ENCRYPTION) {
         Algorithm::Rsa3072
-    } else if *sig_oid == oid(OID_ECDSA_SHA256) {
+    } else if hash.is_usual() && *sig_oid == oid(OID_ECDSA_SHA256) {
         Algorithm::P256
     } else {
         return Err(Error::Algorithm);
@@ -301,10 +307,11 @@ fn verify_cms_core(
 
     // RFC 5652 Section 5.4: DER-encode signedAttrs with EXPLICIT SET OF tag (0x31).
     let attrs_der = attrs.to_der().map_err(|_| Error::Certificate)?;
-    crate::audit::verify_message(
+    crate::audit::verify_digest(
         algorithm,
+        hash,
         &leaf_spki,
-        &attrs_der,
+        &crate::hash::of(hash, &attrs_der),
         signer.signature.as_bytes(),
     )?;
 
@@ -356,6 +363,7 @@ fn verify_cms_core(
         cert_sha256_hex: info.sha256_hex,
         not_after: info.not_after,
         algorithm,
+        hash,
         has_timestamp,
         timestamp_verified_at,
         tsa_subject,
@@ -366,7 +374,8 @@ fn verify_cms_core(
 #[allow(clippy::too_many_arguments)]
 fn verify_authenticode_cms(
     cms_der: &[u8],
-    expected_digest: &[u8; 32],
+    hash: DigestAlgorithm,
+    expected_digest: &[u8],
     is_office_v3: bool,
     anchors: &[Vec<u8>],
     at: u64,
@@ -385,7 +394,7 @@ fn verify_authenticode_cms(
         .ok_or(Error::Certificate)?;
     let indirect: AuthenticodeIndirectData =
         econtent.decode_as().map_err(|_| Error::Certificate)?;
-    if indirect.digest.algorithm.oid != oid(OID_SHA256) {
+    if crate::hash::named(&indirect.digest.algorithm)? != hash {
         return Err(Error::Algorithm);
     }
     if !made_for(&indirect.data, kind) {
@@ -394,16 +403,17 @@ fn verify_authenticode_cms(
     if is_office_v3 {
         // Office V3 IndirectDataV2 packs the SHA-256 OID string + 32-byte source digest at the end.
         let blob = indirect.digest.digest.as_bytes();
-        if blob.len() < 32 || &blob[blob.len() - 32..] != expected_digest.as_slice() {
+        if blob.len() < 32 || &blob[blob.len() - 32..] != expected_digest {
             return Err(Error::Certificate);
         }
-    } else if indirect.digest.digest.as_bytes() != expected_digest.as_slice() {
+    } else if indirect.digest.digest.as_bytes() != expected_digest {
         return Err(Error::Certificate);
     }
-    let content_digest: [u8; 32] = Sha256::digest(econtent.value()).into();
+    let content_digest = crate::hash::of(hash, econtent.value());
     verify_cms_core(
         &data,
         OID_INDIRECT_DATA,
+        hash,
         &content_digest,
         anchors,
         at,
@@ -413,6 +423,30 @@ fn verify_authenticode_cms(
     )
 }
 
+/// Hashes a file the way its own signature says. An installer can't be read at all with the wrong one.
+fn as_signed<T>(
+    read: impl Fn(DigestAlgorithm) -> Result<T>,
+    cms: impl Fn(&T) -> &Vec<u8>,
+) -> Result<(DigestAlgorithm, T)> {
+    let mut why = Error::Certificate;
+    for hash in [
+        DigestAlgorithm::Sha256,
+        DigestAlgorithm::Sha384,
+        DigestAlgorithm::Sha512,
+    ] {
+        match read(hash) {
+            Ok(found) => {
+                let data = parse_signed_data(cms(&found))?;
+                let signer = data.signer_infos.0.as_slice().first();
+                if crate::hash::named(&signer.ok_or(Error::Certificate)?.digest_alg)? == hash {
+                    return Ok((hash, found));
+                }
+            }
+            Err(error) => why = error,
+        }
+    }
+    Err(why)
+}
 /// Cryptographically verifies a detached CMS signature over `artifact` against pinned `anchors`.
 pub fn verify_detached_cms(
     artifact: &[u8],
@@ -441,6 +475,7 @@ pub fn verify_detached_cms_with(
     verify_cms_core(
         &data,
         OID_DATA,
+        DigestAlgorithm::Sha256,
         &digest,
         anchors,
         at,
@@ -468,10 +503,14 @@ pub fn verify_powershell_with(
     at: u64,
     opts: &VerifyOptions<'_>,
 ) -> Result<VerifiedSignature> {
-    let (expected_digest, cms_der) = authenticode::extract_signed_script(comments, script)?;
+    let (hash, (expected_digest, cms_der)) = as_signed(
+        |hash| authenticode::extract_signed_script(comments, script, hash),
+        |(_, cms)| cms,
+    )?;
     let file_hash = hex(&Sha256::digest(script));
     verify_authenticode_cms(
         &cms_der,
+        hash,
         &expected_digest,
         false,
         anchors,
@@ -505,6 +544,7 @@ pub fn verify_office_macro_with(
     let file_hash = hex(&Sha256::digest(file));
     verify_authenticode_cms(
         &cms_der,
+        DigestAlgorithm::Sha256,
         &expected_digest,
         true,
         anchors,
@@ -533,10 +573,14 @@ pub fn verify_program_with(
     at: u64,
     opts: &VerifyOptions<'_>,
 ) -> Result<VerifiedSignature> {
-    let (is_msi, expected_digest, cms_der) = program::extract_signed(name, file)?;
+    let (hash, (is_msi, expected_digest, cms_der)) = as_signed(
+        |hash| program::extract_signed(name, file, hash),
+        |(_, _, cms)| cms,
+    )?;
     let file_hash = hex(&Sha256::digest(file));
     verify_authenticode_cms(
         &cms_der,
+        hash,
         &expected_digest,
         false,
         anchors,
@@ -559,7 +603,7 @@ mod tests {
         office::sample::Sample as OfficeSample,
         program::sample::{Installer, Program},
         software::Software,
-        DigestAlgorithm, Key, KeyBackend,
+        Key, KeyBackend,
     };
     use brigalow_core::Purpose;
     use std::{path::Path, process::Command};
@@ -677,11 +721,19 @@ mod tests {
 
         // 2. PowerShell Authenticode
         let ps = b"Get-Service | Select-Object Name\r\n";
-        let ps_digest = authenticode::digest(Comments::Hash, ps).unwrap();
+        let ps_digest = authenticode::digest(Comments::Hash, ps, DigestAlgorithm::Sha256).unwrap();
         let ps_sig = backend
             .sign_digest(&key, DigestAlgorithm::Sha256, &ps_digest)
             .unwrap();
-        let signed_ps = authenticode::embed(Comments::Hash, ps, &chain, &ps_sig, None).unwrap();
+        let signed_ps = authenticode::embed(
+            Comments::Hash,
+            ps,
+            &chain,
+            &ps_sig,
+            None,
+            DigestAlgorithm::Sha256,
+        )
+        .unwrap();
         let v = verify_powershell(Comments::Hash, &signed_ps, &anchors, now).unwrap();
         assert_eq!(v.kind, VerifiedKind::PowerShellAuthenticode);
         assert!(v.subject.contains("Brigalow Test Signer"));
@@ -693,13 +745,25 @@ mod tests {
             );
         }
         // A signature says what kind of file it was made for, and can't be moved to another kind.
-        let (ps_hash, ps_cms) =
-            authenticode::extract_signed_script(Comments::Hash, &signed_ps).unwrap();
+        let (ps_hash, ps_cms) = authenticode::extract_signed_script(
+            Comments::Hash,
+            &signed_ps,
+            DigestAlgorithm::Sha256,
+        )
+        .unwrap();
         let as_kind = |kind| {
             let options = VerifyOptions::default();
             let hash = String::new();
             verify_authenticode_cms(
-                &ps_cms, &ps_hash, false, &anchors, now, &options, kind, hash,
+                &ps_cms,
+                DigestAlgorithm::Sha256,
+                &ps_hash,
+                false,
+                &anchors,
+                now,
+                &options,
+                kind,
+                hash,
             )
         };
         assert!(as_kind(VerifiedKind::PowerShellAuthenticode).is_ok());
@@ -726,11 +790,19 @@ mod tests {
 
         // 4. Windows PE (.exe) Authenticode
         let pe_raw = Program::default().build();
-        let pe_digest = program::digest("tool.exe", &pe_raw).unwrap();
+        let pe_digest = program::digest("tool.exe", &pe_raw, DigestAlgorithm::Sha256).unwrap();
         let pe_sig = backend
             .sign_digest(&key, DigestAlgorithm::Sha256, &pe_digest)
             .unwrap();
-        let signed_pe = program::embed("tool.exe", &pe_raw, &chain, &pe_sig, None).unwrap();
+        let signed_pe = program::embed(
+            "tool.exe",
+            &pe_raw,
+            &chain,
+            &pe_sig,
+            None,
+            DigestAlgorithm::Sha256,
+        )
+        .unwrap();
         let v = verify_program("tool.exe", &signed_pe, &anchors, now).unwrap();
         assert_eq!(v.kind, VerifiedKind::PeAuthenticode);
         let mut tampered_pe = signed_pe.clone();
@@ -763,11 +835,19 @@ mod tests {
             ..Default::default()
         }
         .build();
-        let ocx_digest = program::digest("control.ocx", &ocx_raw).unwrap();
+        let ocx_digest = program::digest("control.ocx", &ocx_raw, DigestAlgorithm::Sha256).unwrap();
         let ocx_sig = backend
             .sign_digest(&key, DigestAlgorithm::Sha256, &ocx_digest)
             .unwrap();
-        let signed_ocx = program::embed("control.ocx", &ocx_raw, &chain, &ocx_sig, None).unwrap();
+        let signed_ocx = program::embed(
+            "control.ocx",
+            &ocx_raw,
+            &chain,
+            &ocx_sig,
+            None,
+            DigestAlgorithm::Sha256,
+        )
+        .unwrap();
         let v = verify_program("control.ocx", &signed_ocx, &anchors, now).unwrap();
         assert_eq!(v.kind, VerifiedKind::PeAuthenticode);
         assert!(verify_program("control.exe", &signed_ocx, &anchors, now).is_err());
@@ -775,11 +855,19 @@ mod tests {
 
         // 5. Windows MSI Authenticode
         let msi_raw = Installer::default().build();
-        let msi_digest = program::digest("setup.msi", &msi_raw).unwrap();
+        let msi_digest = program::digest("setup.msi", &msi_raw, DigestAlgorithm::Sha256).unwrap();
         let msi_sig = backend
             .sign_digest(&key, DigestAlgorithm::Sha256, &msi_digest)
             .unwrap();
-        let signed_msi = program::embed("setup.msi", &msi_raw, &chain, &msi_sig, None).unwrap();
+        let signed_msi = program::embed(
+            "setup.msi",
+            &msi_raw,
+            &chain,
+            &msi_sig,
+            None,
+            DigestAlgorithm::Sha256,
+        )
+        .unwrap();
         let v = verify_program("setup.msi", &signed_msi, &anchors, now).unwrap();
         assert_eq!(v.kind, VerifiedKind::MsiAuthenticode);
         assert!(verify_program("setup.msi", &signed_msi, &wrong_anchors, now).is_err());
@@ -793,5 +881,61 @@ mod tests {
         file.remove_stream("/\u{5}MsiDigitalSignatureEx").unwrap();
         let partly = file.into_inner().into_inner();
         assert!(verify_program("setup.msi", &partly, &anchors, now).is_err());
+    }
+    #[test]
+    fn each_hash_is_checked_as_the_one_it_says_it_is() {
+        let temp = tempfile::tempdir().unwrap();
+        let (backend, key, chain, ca) =
+            test_publisher(temp.path(), "Brigalow Test Signer", Algorithm::Rsa3072);
+        let anchors = parse_anchors(&ca).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let files: [(&str, Vec<u8>); 3] = [
+            ("a.ps1", b"Write-Output 'hello'\r\n".to_vec()),
+            ("tool.exe", Program::default().build()),
+            (
+                "setup.msi",
+                Installer {
+                    actions: vec![("Hello", 38, "", "MsgBox 1")],
+                    ..Default::default()
+                }
+                .build(),
+            ),
+        ];
+        for (name, file) in &files {
+            let check = |signed: &[u8]| match *name {
+                "a.ps1" => verify_powershell(Comments::Hash, signed, &anchors, now),
+                _ => verify_program(name, signed, &anchors, now),
+            };
+            for hash in [
+                DigestAlgorithm::Sha256,
+                DigestAlgorithm::Sha384,
+                DigestAlgorithm::Sha512,
+            ] {
+                let digest = crate::artifact::digest(name, file, hash).unwrap();
+                let signature = backend.sign_digest(&key, hash, &digest).unwrap();
+                let signed =
+                    crate::artifact::embed(name, file, &chain, &signature, None, hash).unwrap();
+                assert_eq!(check(&signed).unwrap().hash, hash, "{name}");
+                let mut changed = signed.clone();
+                // Something the file holds. An installer also has bytes that mean nothing, and Windows leaves those out too.
+                let at = match *name {
+                    "a.ps1" => 14,
+                    "setup.msi" => signed.windows(6).position(|w| w == b"MsgBox").unwrap(),
+                    _ => 0x401,
+                };
+                changed[at] ^= 1;
+                assert!(check(&changed).is_err(), "{name}");
+            }
+        }
+        // A digest of the wrong length never reaches the key, and macros keep the hash that Office is known to read.
+        let short = backend.sign_digest(&key, DigestAlgorithm::Sha384, &[7; 32]);
+        assert!(short.is_err());
+        let macros = OfficeSample::new("xlsm", "Sub A()\r\nEnd Sub\r\n").build();
+        assert!(crate::artifact::digest("a.xlsm", &macros, DigestAlgorithm::Sha384).is_err());
+        let used = crate::artifact::hash_for("a.xlsm", DigestAlgorithm::Sha384);
+        assert_eq!(used, DigestAlgorithm::Sha256);
     }
 }

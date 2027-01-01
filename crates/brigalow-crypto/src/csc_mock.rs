@@ -222,13 +222,11 @@ impl KeyBackend for CscMock {
     fn public_key(&self, key: &Key) -> Result<Vec<u8>> {
         Ok(self.record(key)?.public.clone())
     }
-    fn sign_digest(
-        &self,
-        key: &Key,
-        _algorithm: DigestAlgorithm,
-        digest: &[u8],
-    ) -> Result<Vec<u8>> {
-        crate::check_digest(digest)?;
+    fn sign_digest(&self, key: &Key, hash: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>> {
+        if !hash.is_usual() {
+            return Err(Error::Algorithm);
+        }
+        crate::check_digest(hash, digest)?;
         let record = self.record(key)?;
         crate::certificates::validate_chain(
             &record.public,

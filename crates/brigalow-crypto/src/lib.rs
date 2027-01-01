@@ -8,6 +8,7 @@ pub mod azure;
 pub mod certificates;
 pub mod cms;
 pub mod csc_mock;
+mod hash;
 pub mod office;
 pub mod pkcs11;
 pub mod private_ca;
@@ -83,8 +84,8 @@ pub trait KeyBackend: Send + Sync {
     }
     fn is_lab(&self) -> bool;
 }
-pub fn check_digest(digest: &[u8]) -> Result<()> {
-    if digest.len() != 32 {
+pub fn check_digest(hash: DigestAlgorithm, digest: &[u8]) -> Result<()> {
+    if digest.len() != hash.length() {
         Err(Error::Algorithm)
     } else {
         Ok(())
@@ -107,13 +108,10 @@ struct DigestInfo {
     algorithm: AlgorithmIdentifierOwned,
     digest: OctetString,
 }
-pub(crate) fn digest_info(digest: &[u8]) -> Result<Vec<u8>> {
-    check_digest(digest)?;
+pub(crate) fn digest_info(hash: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>> {
+    check_digest(hash, digest)?;
     DigestInfo {
-        algorithm: AlgorithmIdentifierOwned {
-            oid: "2.16.840.1.101.3.4.2.1".parse().unwrap(),
-            parameters: Some(Any::null()),
-        },
+        algorithm: hash::identifier(hash),
         digest: OctetString::new(digest).map_err(|_| Error::Algorithm)?,
     }
     .to_der()

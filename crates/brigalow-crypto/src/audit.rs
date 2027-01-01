@@ -45,14 +45,32 @@ pub fn verify_message(
         Err(Error::Certificate)
     }
 }
+pub(crate) fn rsa_matches(
+    key: &rsa::PublicKey,
+    hash: crate::DigestAlgorithm,
+    digest: &[u8],
+    sig: &[u8],
+) -> bool {
+    use rsa::sha2::{Sha256, Sha384, Sha512};
+    match hash {
+        crate::DigestAlgorithm::Sha256 => key.pkcs1v15_verify_prehash::<Sha256>(digest, sig),
+        crate::DigestAlgorithm::Sha384 => key.pkcs1v15_verify_prehash::<Sha384>(digest, sig),
+        crate::DigestAlgorithm::Sha512 => key.pkcs1v15_verify_prehash::<Sha512>(digest, sig),
+    }
+    .is_ok()
+}
 /// Vetted pre-hashed digest signature verification (used to self-check backend signatures).
 pub(crate) fn verify_digest(
     algorithm: crate::Algorithm,
+    hash: crate::DigestAlgorithm,
     public: &[u8],
     digest: &[u8],
     sig: &[u8],
 ) -> Result<()> {
-    crate::check_digest(digest)?;
+    crate::check_digest(hash, digest)?;
+    if !hash.suits(algorithm) {
+        return Err(Error::Algorithm);
+    }
     let valid = match algorithm {
         crate::Algorithm::Rsa3072 => {
             use rsa::traits::PublicKeyParts;
@@ -61,8 +79,7 @@ pub(crate) fn verify_digest(
             if key.n().bit_width() != 3072 {
                 return Err(Error::Algorithm);
             }
-            key.pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(digest, sig)
-                .is_ok()
+            rsa_matches(&key, hash, digest, sig)
         }
         crate::Algorithm::P256 => {
             use p256::ecdsa::signature::hazmat::PrehashVerifier;
@@ -136,11 +153,27 @@ mod tests {
             let sig = backend
                 .sign_digest(&key, DigestAlgorithm::Sha256, &digest)
                 .unwrap();
-            assert!(verify_digest(algorithm, &public, &digest, &sig).is_ok());
-            assert!(verify_digest(algorithm, &public, &wrong_digest, &sig).is_err());
+            assert!(
+                verify_digest(algorithm, DigestAlgorithm::Sha256, &public, &digest, &sig).is_ok()
+            );
+            assert!(verify_digest(
+                algorithm,
+                DigestAlgorithm::Sha256,
+                &public,
+                &wrong_digest,
+                &sig
+            )
+            .is_err());
             let mut tampered = sig.clone();
             *tampered.last_mut().unwrap() ^= 1;
-            assert!(verify_digest(algorithm, &public, &digest, &tampered).is_err());
+            assert!(verify_digest(
+                algorithm,
+                DigestAlgorithm::Sha256,
+                &public,
+                &digest,
+                &tampered
+            )
+            .is_err());
 
             let checkpoint = Checkpoint {
                 version: 1,

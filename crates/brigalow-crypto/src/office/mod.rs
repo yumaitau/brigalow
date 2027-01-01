@@ -12,7 +12,7 @@ mod vba;
 use crate::{
     authenticode::{signed_data, to_sign, DigestInfo},
     cms::{oid, sha256_algorithm},
-    Error,
+    DigestAlgorithm, Error,
 };
 use brigalow_core::intake::{Finding, Severity};
 use der::{
@@ -539,7 +539,9 @@ fn blob(signature: &[u8], leaf: &[u8]) -> crate::Result<Vec<u8>> {
 /// The only value the signing key ever sees for this file.
 pub fn digest(name: &str, file: &[u8]) -> crate::Result<[u8; 32]> {
     let opened = open(name, file).map_err(|_| Error::Algorithm)?;
-    to_sign(&content(&opened.project)?, None)
+    let usual = DigestAlgorithm::Sha256;
+    let digest = to_sign(&content(&opened.project)?, None, usual)?;
+    digest.try_into().map_err(|_| Error::Algorithm)
 }
 /// The signed file. Refuses any signature that doesn't verify for these macros.
 pub fn embed(
@@ -550,7 +552,14 @@ pub fn embed(
     timestamp: Option<&[u8]>,
 ) -> crate::Result<Vec<u8>> {
     let mut opened = open(name, file).map_err(|_| Error::Algorithm)?;
-    let signed = signed_data(content(&opened.project)?, None, chain, signature, timestamp)?;
+    let signed = signed_data(
+        content(&opened.project)?,
+        None,
+        chain,
+        signature,
+        timestamp,
+        DigestAlgorithm::Sha256,
+    )?;
     let blob = blob(&signed, chain.first().ok_or(Error::Certificate)?)?;
     opened.write(blob).map_err(|_| Error::Algorithm)
 }

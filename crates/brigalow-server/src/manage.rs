@@ -16,7 +16,7 @@ use axum::{
 };
 use brigalow_core::{
     approvals::{Rule as ApprovalRule, ANY_REVIEWER},
-    keys::{Algorithm, KeyRecord, KeyState},
+    keys::{Algorithm, DigestAlgorithm, KeyRecord, KeyState},
     policy::{Policy, Timestamp},
     rbac::{Action, Principal, Role},
     windows::ReleaseWindow,
@@ -444,6 +444,8 @@ pub(crate) struct PolicyRow {
     pub key_note_tone: &'static str,
     pub key_note: String,
     pub timestamp: &'static str,
+    /// Only said when it isn't SHA-256.
+    pub digest: Option<&'static str>,
     pub approval: String,
     /// What uploads use it for, if it's a policy for uploads.
     pub uploads: Option<&'static str>,
@@ -490,7 +492,7 @@ pub(crate) struct Waiting {
     pub at: When,
     /// The person looking proposed it, so they can't confirm it.
     pub yours: bool,
-    pub algorithms: Vec<&'static str>,
+    pub algorithms: Vec<String>,
     pub attestation_key: Option<Uuid>,
 }
 #[derive(Template)]
@@ -1024,6 +1026,7 @@ fn policy_row(
         key_note_tone,
         key_note,
         timestamp,
+        digest: (!p.digest.is_usual()).then(|| p.digest.name()),
         approval,
         uploads,
         claims: p
@@ -2358,7 +2361,13 @@ pub(crate) async fn policies_page(
             .policy
             .algorithms
             .iter()
-            .map(|a| algorithm_label(*a))
+            .map(|a| {
+                format!(
+                    "{} with {}",
+                    algorithm_label(*a),
+                    proposal.policy.digest.name()
+                )
+            })
             .collect(),
         attestation_key: proposal.policy.attestation_key,
     });
@@ -2551,6 +2560,22 @@ pub async fn create_policy_form(
     if purpose == Purpose::Release && !(missing.is_empty() && protected) {
         return render_err("A release policy must say which pipelines can use it. Under Only these pipelines, add lines for repository, ref and environment, and the line ref_protected=true.".into()).await;
     }
+    let digest = match one("digest") {
+        "" | "sha256" => DigestAlgorithm::Sha256,
+        "sha384" => DigestAlgorithm::Sha384,
+        "sha512" => DigestAlgorithm::Sha512,
+        _ => return render_err("Choose a hash from the list.".into()).await,
+    };
+    if !digest.is_usual() && purpose != Purpose::Intake {
+        return render_err("Only a policy for uploaded files can use SHA-384 or SHA-512.".into())
+            .await;
+    }
+    if !digest.is_usual() && attestation_key.is_some() {
+        return render_err("A policy that keeps a build record has to use SHA-256.".into()).await;
+    }
+    if !digest.suits(key_record.key.algorithm) {
+        return render_err("Only an RSA key can use SHA-384 or SHA-512.".into()).await;
+    }
     let Some(backend) = state.keys.as_ref() else {
         return render_err(
             "This server has nowhere to keep keys yet. Whoever runs it needs to connect an HSM."
@@ -2572,7 +2597,11 @@ pub async fn create_policy_form(
         gates,
         attestation: attestation_key.is_some(),
         attestation_key,
+        digest,
     };
+    if !digest.is_usual() && backend.backend.managed(&key_record.key) {
+        return render_err("Azure Artifact Signing only signs with SHA-256 here.".into()).await;
+    }
     let lab = state.mode == crate::config::Mode::Lab || backend.backend.is_lab();
     let actor = &credential.principal.actor;
     match crate::second::save(&state, &tenant, actor, &policy, lab).await {
@@ -3090,6 +3119,7 @@ pub(crate) mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            digest: Default::default(),
         }
     }
 

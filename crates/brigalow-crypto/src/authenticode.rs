@@ -1,8 +1,9 @@
 //! Authenticode encoding for PowerShell's own files. ASN.1 and text framing only: hashing is
 //! SHA-256 from RustCrypto and the signature always comes from a KeyBackend.
 use crate::{
-    cms::{attribute, oid, sha256_algorithm},
-    Error, Result,
+    cms::{attribute, oid},
+    hash::{self, identifier, Hasher},
+    DigestAlgorithm, Error, Result,
 };
 use ::cms::{
     cert::{CertificateChoices, IssuerAndSerialNumber},
@@ -18,7 +19,6 @@ use der::{
     Any, Decode, Encode, Sequence,
 };
 use rsa::pkcs8::DecodePublicKey;
-use sha2::{Digest, Sha256};
 use spki::AlgorithmIdentifierOwned;
 use x509_cert::{attr::Attributes, Certificate};
 
@@ -95,12 +95,13 @@ fn decode_text(script: &[u8]) -> std::result::Result<Text, ScriptError> {
     Ok(text)
 }
 
-/// Extracts the UTF-16LE Authenticode SHA-256 hash over the script body before the signature
+/// Extracts the UTF-16LE Authenticode hash over the script body before the signature
 /// block, together with the decoded CMS SignedData DER bytes from the signature block.
 pub(crate) fn extract_signed_script(
     comments: Comments,
     script: &[u8],
-) -> Result<([u8; 32], Vec<u8>)> {
+    hash: DigestAlgorithm,
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let (begin, end) = (comments.line(BEGIN), comments.line(END));
     let (Text::Bytes(body) | Text::Utf16(body)) =
         decode_text(script).map_err(|_| Error::Algorithm)?;
@@ -131,11 +132,11 @@ pub(crate) fn extract_signed_script(
         return Err(Error::Certificate);
     }
     let cms_der = STANDARD.decode(&b64).map_err(|_| Error::Certificate)?;
-    let mut hash = Sha256::new();
+    let mut hash = Hasher::new(hash);
     for unit in head.encode_utf16() {
         hash.update(unit.to_le_bytes());
     }
-    Ok((hash.finalize().into(), cms_der))
+    Ok((hash.finish(), cms_der))
 }
 
 #[derive(Sequence)]
@@ -242,18 +243,21 @@ pub fn check(comments: Comments, script: &[u8]) -> std::result::Result<(), Scrip
     text(comments, script).map(|_| ())
 }
 /// The script's own hash, as Windows works it out: over its text, without any signature.
-fn hash(parsed: &Text) -> [u8; 32] {
+fn hash(parsed: &Text, hash: DigestAlgorithm) -> Vec<u8> {
     let (Text::Bytes(body) | Text::Utf16(body)) = parsed;
-    let mut hash = Sha256::new();
+    let mut hash = Hasher::new(hash);
     for unit in body.encode_utf16() {
         hash.update(unit.to_le_bytes());
     }
-    hash.finalize().into()
+    hash.finish()
 }
+/// Always SHA-256, whatever the signature uses, because App Control's lists do.
 pub(crate) fn fingerprint(comments: Comments, script: &[u8]) -> Result<[u8; 32]> {
-    Ok(hash(&text(comments, script).map_err(|_| Error::Algorithm)?))
+    let text = text(comments, script).map_err(|_| Error::Algorithm)?;
+    let hash = hash(&text, DigestAlgorithm::Sha256);
+    hash.try_into().map_err(|_| Error::Algorithm)
 }
-fn content_for(parsed: &Text) -> Result<IndirectData> {
+fn content_for(parsed: &Text, kind: DigestAlgorithm) -> Result<IndirectData> {
     Ok(IndirectData {
         data: SipAttribute {
             kind: oid("1.3.6.1.4.1.311.2.1.30"),
@@ -268,13 +272,13 @@ fn content_for(parsed: &Text) -> Result<IndirectData> {
             },
         },
         digest: DigestInfo {
-            algorithm: sha256_algorithm(),
-            digest: OctetString::new(hash(parsed).to_vec()).map_err(|_| Error::Certificate)?,
+            algorithm: identifier(kind),
+            digest: OctetString::new(hash(parsed, kind)).map_err(|_| Error::Certificate)?,
         },
     })
 }
-fn content(comments: Comments, script: &[u8]) -> Result<IndirectData> {
-    content_for(&text(comments, script).map_err(|_| Error::Algorithm)?)
+fn content(comments: Comments, script: &[u8], hash: DigestAlgorithm) -> Result<IndirectData> {
+    content_for(&text(comments, script).map_err(|_| Error::Algorithm)?, hash)
 }
 /// SpcSpOpusInfo: the name Windows shows when it asks an administrator to allow the file, if there is one.
 fn described(name: Option<&str>) -> der::Result<Any> {
@@ -289,7 +293,7 @@ fn described(name: Option<&str>) -> der::Result<Any> {
     let text = Any::new(tag(false), units)?.to_der()?;
     Any::new(der::Tag::Sequence, Any::new(tag(true), text)?.to_der()?)
 }
-fn attributes(content: &Any, name: Option<&str>) -> Result<Attributes> {
+fn attributes(content: &Any, name: Option<&str>, hash: DigestAlgorithm) -> Result<Attributes> {
     let any = |v: std::result::Result<Any, der::Error>| v.map_err(|_| Error::Certificate);
     SetOfVec::try_from(vec![
         attribute(
@@ -307,24 +311,25 @@ fn attributes(content: &Any, name: Option<&str>) -> Result<Attributes> {
             "1.2.840.113549.1.9.4",
             // PKCS#7 hashes the content value without its outer tag and length.
             any(Any::encode_from(
-                &OctetString::new(Sha256::digest(content.value()).to_vec())
+                &OctetString::new(hash::of(hash, content.value()))
                     .map_err(|_| Error::Certificate)?,
             ))?,
         )?,
     ])
     .map_err(|_| Error::Certificate)
 }
-/// SHA-256 of the DER signed attributes: the only value the signing key ever sees.
-pub(crate) fn to_sign(content: &Any, name: Option<&str>) -> Result<[u8; 32]> {
-    let attributes = attributes(content, name)?
+/// The hash of the DER signed attributes: the only value the signing key ever sees.
+pub(crate) fn to_sign(content: &Any, name: Option<&str>, hash: DigestAlgorithm) -> Result<Vec<u8>> {
+    let attributes = attributes(content, name, hash)?
         .to_der()
         .map_err(|_| Error::Certificate)?;
-    Ok(Sha256::digest(attributes).into())
+    Ok(hash::of(hash, attributes))
 }
-pub fn digest(comments: Comments, script: &[u8]) -> Result<[u8; 32]> {
+pub fn digest(comments: Comments, script: &[u8], hash: DigestAlgorithm) -> Result<Vec<u8>> {
     to_sign(
-        &Any::encode_from(&content(comments, script)?).map_err(|_| Error::Certificate)?,
+        &Any::encode_from(&content(comments, script, hash)?).map_err(|_| Error::Certificate)?,
         None,
+        hash,
     )
 }
 /// A complete signature over `content`, refusing any that doesn't verify.
@@ -334,6 +339,7 @@ pub(crate) fn signed_data(
     chain: &[Vec<u8>],
     signature: &[u8],
     timestamp: Option<&[u8]>,
+    hash: DigestAlgorithm,
 ) -> Result<Vec<u8>> {
     let error = |_| Error::Certificate;
     let leaf = Certificate::from_der(chain.first().ok_or(Error::Certificate)?).map_err(error)?;
@@ -342,19 +348,19 @@ pub(crate) fn signed_data(
         .subject_public_key_info
         .to_der()
         .map_err(error)?;
-    let attrs = attributes(&content, name)?;
-    let digest: [u8; 32] = Sha256::digest(attrs.to_der().map_err(error)?).into();
-    rsa::PublicKey::from_public_key_der(&public)
-        .map_err(|_| Error::Algorithm)?
-        .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(&digest, signature)
-        .map_err(|_| Error::Backend)?;
+    let attrs = attributes(&content, name, hash)?;
+    let digest = hash::of(hash, attrs.to_der().map_err(error)?);
+    let public = rsa::PublicKey::from_public_key_der(&public).map_err(|_| Error::Algorithm)?;
+    if !crate::audit::rsa_matches(&public, hash, &digest, signature) {
+        return Err(Error::Backend);
+    }
     let signer = SignerInfo {
         version: CmsVersion::V1,
         sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
             issuer: leaf.tbs_certificate.issuer,
             serial_number: leaf.tbs_certificate.serial_number,
         }),
-        digest_alg: sha256_algorithm(),
+        digest_alg: identifier(hash),
         signed_attrs: Some(attrs),
         signature_algorithm: AlgorithmIdentifierOwned {
             oid: oid("1.2.840.113549.1.1.1"),
@@ -373,7 +379,7 @@ pub(crate) fn signed_data(
         .collect::<Result<Vec<_>>>()?;
     let mut data = SignedData {
         version: CmsVersion::V1,
-        digest_algorithms: SetOfVec::try_from(vec![sha256_algorithm()]).map_err(error)?,
+        digest_algorithms: SetOfVec::try_from(vec![identifier(hash)]).map_err(error)?,
         encap_content_info: EncapsulatedContentInfo {
             econtent_type: oid(INDIRECT_DATA),
             econtent: Some(content),
@@ -414,10 +420,12 @@ pub fn embed(
     chain: &[Vec<u8>],
     signature: &[u8],
     timestamp: Option<&[u8]>,
+    hash: DigestAlgorithm,
 ) -> Result<Vec<u8>> {
     let parsed = text(comments, script).map_err(|_| Error::Algorithm)?;
-    let content = Any::encode_from(&content_for(&parsed)?).map_err(|_| Error::Certificate)?;
-    let der = signed_data(content, None, chain, signature, timestamp)?;
+    let content = content_for(&parsed, hash)?;
+    let content = Any::encode_from(&content).map_err(|_| Error::Certificate)?;
+    let der = signed_data(content, None, chain, signature, timestamp, hash)?;
     let encoded = STANDARD.encode(der);
     let mut block = format!("\r\n{}\r\n", comments.line(BEGIN));
     for line in encoded.as_bytes().chunks(64) {
@@ -502,8 +510,8 @@ mod tests {
         assert_eq!(xml(&signed), Err(ScriptError::AlreadySigned));
         // The hash is the same whatever kind of comment the signature goes in.
         assert_eq!(
-            digest(Comments::Xml, good.as_bytes()).unwrap(),
-            digest(Comments::Hash, good.as_bytes()).unwrap()
+            digest(Comments::Xml, good.as_bytes(), DigestAlgorithm::Sha256).unwrap(),
+            digest(Comments::Hash, good.as_bytes(), DigestAlgorithm::Sha256).unwrap()
         );
         assert_eq!(Comments::of("Report.Format.PS1XML"), Comments::Xml);
         assert_eq!(Comments::of("Report.psm1"), Comments::Hash);
@@ -511,8 +519,8 @@ mod tests {
     #[test]
     fn digest_covers_every_byte_including_the_byte_order_mark() {
         assert_ne!(
-            digest(Comments::Hash, b"a\n").unwrap(),
-            digest(Comments::Hash, b"a\r\n").unwrap()
+            digest(Comments::Hash, b"a\n", DigestAlgorithm::Sha256).unwrap(),
+            digest(Comments::Hash, b"a\r\n", DigestAlgorithm::Sha256).unwrap()
         );
         let utf16: Vec<u8> = "\u{feff}a\n"
             .encode_utf16()
@@ -520,12 +528,12 @@ mod tests {
             .collect();
         let utf8 = "\u{feff}a\n".as_bytes();
         assert_eq!(
-            digest(Comments::Hash, utf8).unwrap(),
-            digest(Comments::Hash, &utf16).unwrap()
+            digest(Comments::Hash, utf8, DigestAlgorithm::Sha256).unwrap(),
+            digest(Comments::Hash, &utf16, DigestAlgorithm::Sha256).unwrap()
         );
         assert_ne!(
-            digest(Comments::Hash, utf8).unwrap(),
-            digest(Comments::Hash, b"a\n").unwrap()
+            digest(Comments::Hash, utf8, DigestAlgorithm::Sha256).unwrap(),
+            digest(Comments::Hash, b"a\n", DigestAlgorithm::Sha256).unwrap()
         );
     }
     #[test]
@@ -546,12 +554,15 @@ mod tests {
             let with_bom = format!("\u{feff}{body}");
             let utf8 = with_bom.as_bytes();
             let utf16: Vec<u8> = with_bom.encode_utf16().flat_map(u16::to_le_bytes).collect();
-            let d8 = digest(Comments::Hash, utf8).unwrap();
-            let d16 = digest(Comments::Hash, &utf16).unwrap();
+            let d8 = digest(Comments::Hash, utf8, DigestAlgorithm::Sha256).unwrap();
+            let d16 = digest(Comments::Hash, &utf16, DigestAlgorithm::Sha256).unwrap();
             assert_eq!(d8, d16);
             // Appending a single character always changes the Authenticode digest.
             let tampered = format!("{with_bom} ");
-            assert_ne!(d8, digest(Comments::Hash, tampered.as_bytes()).unwrap());
+            assert_ne!(
+                d8,
+                digest(Comments::Hash, tampered.as_bytes(), DigestAlgorithm::Sha256).unwrap()
+            );
         }
     }
 }

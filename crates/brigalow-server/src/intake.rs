@@ -20,7 +20,7 @@ use axum::{
 };
 use brigalow_core::{
     intake::{self, Intake, Kind, Route, Verdict, WithoutReview, MAX_PROGRAM_BYTES},
-    keys::{DigestAlgorithm, KeyState},
+    keys::KeyState,
     policy::{Format, Policy, RequestState, Submission},
     rbac::{Action, Principal, Role, Scope},
     similar::{self, Code},
@@ -1474,15 +1474,16 @@ async fn submit(
         }
     }
     let (name_for_digest, bytes_for_digest) = (record.name.clone(), content.to_vec());
-    let digest =
-        tokio::task::spawn_blocking(move || artifact::digest(&name_for_digest, &bytes_for_digest))
-            .await
-            .map_err(|_| "script_encoding")?
-            .map_err(|_| "script_encoding")?;
+    let hash = artifact::hash_for(&record.name, policy.digest);
+    let work = move || artifact::digest(&name_for_digest, &bytes_for_digest, hash);
+    let digest = tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| "script_encoding")?
+        .map_err(|_| "script_encoding")?;
     let submission = Submission {
         request_id: record.id,
         policy: policy.id,
-        digest_alg: DigestAlgorithm::Sha256,
+        digest_alg: hash,
         digest,
         artifact_name: record.name.clone(),
         format: Format::Raw,
@@ -1571,7 +1572,8 @@ pub(crate) async fn signed(
     let name = listed.intake.name.clone();
     let bytes = tokio::task::spawn_blocking(move || {
         let timestamp = request.timestamp.as_deref();
-        artifact::embed(&name, &content, &key.chain, &output, timestamp)
+        let hash = request.submission.digest_alg;
+        artifact::embed(&name, &content, &key.chain, &output, timestamp, hash)
     })
     .await
     .ok()

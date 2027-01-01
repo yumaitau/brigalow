@@ -49,6 +49,9 @@ pub struct PolicyInput {
     pub attestation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation_key: Option<Uuid>,
+    /// The hash in the signatures of uploaded files. SHA-256 if it's left out.
+    #[serde(default)]
+    pub digest: brigalow_core::keys::DigestAlgorithm,
 }
 pub async fn create_policy(
     State(state): State<AppState>,
@@ -80,6 +83,7 @@ pub async fn create_policy(
         gates: input.gates,
         attestation: input.attestation,
         attestation_key: input.attestation_key,
+        digest: input.digest,
     };
     if !state.gates.configured(org, &policy.gates) {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
@@ -88,6 +92,13 @@ pub async fn create_policy(
         .keys
         .as_ref()
         .ok_or(WebError(StatusCode::SERVICE_UNAVAILABLE))?;
+    if !policy.digest.is_usual() {
+        // Microsoft's service only gets asked for SHA-256. Anything else the store refuses by itself.
+        let key = tenant.key(policy.key).await?;
+        if key.is_some_and(|k| backend.backend.managed(&k.key)) {
+            return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+        }
+    }
     let lab = state.mode == crate::config::Mode::Lab || backend.backend.is_lab();
     let waits = crate::second::save(&state, &tenant, &p.actor, &policy, lab).await?;
     // Accepted, and not created: a second administrator has to confirm it on the Policies page.
@@ -715,9 +726,14 @@ async fn unchanged(
             return Ok(Still::Changed);
         };
         let name = listed.intake.name;
-        let digest =
-            tokio::task::spawn_blocking(move || brigalow_crypto::artifact::digest(&name, &content))
-                .await;
+        let hash = brigalow_crypto::artifact::hash_for(&name, policy.digest);
+        if request.submission.digest_alg != hash {
+            return Ok(Still::Changed);
+        }
+        let digest = tokio::task::spawn_blocking(move || {
+            brigalow_crypto::artifact::digest(&name, &content, hash)
+        })
+        .await;
         let same =
             matches!(digest, Ok(Ok(d)) if d.as_slice() == request.submission.digest.as_slice());
         if !same {

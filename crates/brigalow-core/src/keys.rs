@@ -9,10 +9,38 @@ pub enum Algorithm {
     P256,
     Ed25519,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The hash inside a signature. Requests and policies from before version 1.115 say nothing or SHA-256.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DigestAlgorithm {
+    #[default]
     Sha256,
+    Sha384,
+    Sha512,
+}
+impl DigestAlgorithm {
+    /// In bytes.
+    pub fn length(self) -> usize {
+        match self {
+            Self::Sha256 => 32,
+            Self::Sha384 => 48,
+            Self::Sha512 => 64,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sha256 => "SHA-256",
+            Self::Sha384 => "SHA-384",
+            Self::Sha512 => "SHA-512",
+        }
+    }
+    pub fn is_usual(&self) -> bool {
+        *self == Self::Sha256
+    }
+    /// An RSA signature can have any of them. The others are made for one.
+    pub fn suits(self, algorithm: Algorithm) -> bool {
+        self.is_usual() || algorithm == Algorithm::Rsa3072
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

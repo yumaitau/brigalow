@@ -1,10 +1,10 @@
 //! Windows' format for programs and libraries. Every number in the file is checked before it's used.
 use super::{signer, tidy, Listing, ProgramError, Read};
+use crate::{hash::Hasher, DigestAlgorithm};
 use brigalow_core::{
     intake::{Finding, Severity},
     programs,
 };
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const DAMAGED: ProgramError = ProgramError::Damaged;
@@ -52,7 +52,11 @@ fn text_at(d: &[u8], at: usize, most: usize) -> Option<String> {
 impl<'a> Image<'a> {
     /// Extracts the Authenticode PE SHA-256 digest and embedded PKCS#7 DER from a signed PE image.
     /// Rejects unsigned images, drivers, or trailing unhashed bytes after the certificate table.
-    pub fn extract_signed(file: &'a [u8], expect_library: bool) -> Read<([u8; 32], Vec<u8>)> {
+    pub fn extract_signed(
+        file: &'a [u8],
+        expect_library: bool,
+        hash: DigestAlgorithm,
+    ) -> Read<(Vec<u8>, Vec<u8>)> {
         let pe = u32_at(file, 0x3c)?;
         if pe < 0x40
             || !pe.is_multiple_of(4)
@@ -111,11 +115,11 @@ impl<'a> Image<'a> {
             return Err(DAMAGED);
         }
         let checksum = start + 64;
-        let mut hash = Sha256::new();
+        let mut hash = Hasher::new(hash);
         hash.update(&file[..checksum]);
         hash.update(&file[checksum + 4..cert_dir]);
         hash.update(&file[cert_dir + 8..at]);
-        Ok((hash.finalize().into(), cms_der))
+        Ok((hash.finish(), cms_der))
     }
 
     pub fn open(file: &'a [u8]) -> Read<Self> {
@@ -207,14 +211,14 @@ impl<'a> Image<'a> {
         })
     }
     /// Windows' hash of a program: all of it, except the checksum and where the signature goes.
-    pub fn hash(&self) -> [u8; 32] {
+    pub fn hash(&self, hash: DigestAlgorithm) -> Vec<u8> {
         let (file, checksum, certificates) = (self.file, self.checksum, self.certificates);
-        let mut hash = Sha256::new();
+        let mut hash = Hasher::new(hash);
         hash.update(&file[..checksum]);
         hash.update(&file[checksum + 4..certificates]);
         hash.update(&file[certificates + 8..]);
         hash.update(&[0; 8][..padding(file.len())]);
-        hash.finalize().into()
+        hash.finish()
     }
     pub fn signed(&self, signature: &[u8]) -> Read<Vec<u8>> {
         if signature.is_empty() {

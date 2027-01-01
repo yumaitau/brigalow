@@ -339,8 +339,13 @@ impl KeyBackend for KeyVault {
     fn public_key(&self, key: &Key) -> Result<Vec<u8>> {
         Ok(self.record(key)?.public.clone())
     }
-    fn sign_digest(&self, key: &Key, _: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>> {
-        crate::check_digest(digest)?;
+    fn sign_digest(&self, key: &Key, hash: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>> {
+        crate::check_digest(hash, digest)?;
+        let algorithm = match hash {
+            DigestAlgorithm::Sha256 => "RS256",
+            DigestAlgorithm::Sha384 => "RS384",
+            DigestAlgorithm::Sha512 => "RS512",
+        };
         let record = self.record(key)?;
         let body = json_body(
             self.client
@@ -349,18 +354,18 @@ impl KeyBackend for KeyVault {
                     self.origin, record.binding.key_name, record.binding.key_version
                 ))
                 .bearer_auth(self.identity.token()?.as_str())
-                .json(&json!({"alg":"RS256","value":URL_SAFE_NO_PAD.encode(digest)}))
+                .json(&json!({"alg":algorithm,"value":URL_SAFE_NO_PAD.encode(digest)}))
                 .send()
                 .map_err(|_| Error::Backend)?,
         )?;
         let signature = URL_SAFE_NO_PAD
             .decode(body["value"].as_str().ok_or(Error::Backend)?)
             .map_err(|_| Error::Backend)?;
-        PublicKey::from_public_key_der(&record.public)
-            .map_err(|_| Error::Backend)?
-            .pkcs1v15_verify_prehash::<rsa::sha2::Sha256>(digest, &signature)
-            .map_err(|_| Error::Backend)?;
-        Ok(signature)
+        let public = PublicKey::from_public_key_der(&record.public).map_err(|_| Error::Backend)?;
+        match crate::audit::rsa_matches(&public, hash, digest, &signature) {
+            true => Ok(signature),
+            false => Err(Error::Backend),
+        }
     }
     /// `new` refuses a key that's turned off, so Brigalow has to be disconnected from it first.
     fn stays_on(&self, key: &Key) -> Option<String> {

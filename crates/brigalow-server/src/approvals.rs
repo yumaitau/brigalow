@@ -1194,13 +1194,14 @@ mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            digest: Default::default(),
         };
         let mut req = SignRequest {
             submission: Submission {
                 request_id: Uuid::from_u128(4),
                 policy: Uuid::from_u128(3),
                 digest_alg: DigestAlgorithm::Sha256,
-                digest: [0; 32],
+                digest: vec![0; 32],
                 artifact_name: "Check.ps1".into(),
                 format: Format::Raw,
                 metadata: BTreeMap::new(),

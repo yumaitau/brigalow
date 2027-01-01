@@ -1,6 +1,7 @@
 //! Windows' format for installers: a compound file holding a small database. Only a few of its tables are read,
 //! to say what the installer would do.
 use super::{signer, tidy, Listing, ProgramError, Read};
+use crate::{hash::Hasher, DigestAlgorithm};
 use brigalow_core::{
     intake::{Finding, Severity},
     macros, programs,
@@ -187,7 +188,7 @@ fn loose_end(file: &[u8]) -> bool {
 }
 impl Installer {
     /// Extracts the MSI Authenticode SHA-256 hash and embedded DigitalSignature PKCS#7 DER.
-    pub fn extract_signed(file: &[u8]) -> Read<([u8; 32], Vec<u8>)> {
+    pub fn extract_signed(file: &[u8], hash: DigestAlgorithm) -> Read<(Vec<u8>, Vec<u8>)> {
         if loose_end(file) {
             return Err(DAMAGED);
         }
@@ -218,8 +219,8 @@ impl Installer {
             tables: HashMap::new(),
             places: HashMap::new(),
         };
-        let mut hash = Sha256::new();
-        let expected = inst.details_hash()?;
+        let expected = inst.details_hash(hash)?;
+        let mut hash = Hasher::new(hash);
         if details.as_slice() != expected.as_slice() {
             return Err(DAMAGED);
         }
@@ -233,7 +234,7 @@ impl Installer {
             &mut entries_left,
             &mut bytes_left,
         )?;
-        Ok((hash.finalize().into(), cms_der))
+        Ok((hash.finish(), cms_der))
     }
 
     pub fn open(file: &[u8]) -> Read<Self> {
@@ -369,7 +370,7 @@ impl Installer {
     fn contents(
         &mut self,
         folder: &Path,
-        hash: &mut Sha256,
+        hash: &mut Hasher,
         depth: usize,
         entries_left: &mut usize,
         bytes_left: &mut u64,
@@ -411,14 +412,14 @@ impl Installer {
     fn details(
         &self,
         folder: &cfb::Entry,
-        hash: &mut Sha256,
+        hash: &mut Hasher,
         depth: usize,
         entries_left: &mut usize,
     ) -> Read<()> {
         if depth > MAX_DEPTH {
             return Err(DAMAGED);
         }
-        let one = |e: &cfb::Entry, hash: &mut Sha256| -> Read<()> {
+        let one = |e: &cfb::Entry, hash: &mut Hasher| -> Read<()> {
             if !e.is_root() {
                 hash.update(bytes(e.name()));
             }
@@ -445,16 +446,16 @@ impl Installer {
         }
         Ok(())
     }
-    fn details_hash(&self) -> Read<[u8; 32]> {
-        let mut hash = Sha256::new();
+    fn details_hash(&self, hash: DigestAlgorithm) -> Read<Vec<u8>> {
+        let mut hash = Hasher::new(hash);
         let mut entries_left = MAX_ENTRIES;
         self.details(&self.file.root_entry(), &mut hash, 0, &mut entries_left)?;
-        Ok(hash.finalize().into())
+        Ok(hash.finish())
     }
     /// Windows' hash of an installer, including its names, sizes and times.
-    pub fn hash(&mut self) -> Read<[u8; 32]> {
-        let mut hash = Sha256::new();
-        hash.update(self.details_hash()?);
+    pub fn hash(&mut self, kind: DigestAlgorithm) -> Read<Vec<u8>> {
+        let mut hash = Hasher::new(kind);
+        hash.update(self.details_hash(kind)?);
         let mut entries_left = MAX_ENTRIES;
         let mut bytes_left = self.file_len.saturating_add(65_536);
         self.contents(
@@ -464,10 +465,10 @@ impl Installer {
             &mut entries_left,
             &mut bytes_left,
         )?;
-        Ok(hash.finalize().into())
+        Ok(hash.finish())
     }
-    pub fn signed(mut self, signature: &[u8]) -> Read<Vec<u8>> {
-        let details = self.details_hash()?;
+    pub fn signed(mut self, signature: &[u8], hash: DigestAlgorithm) -> Read<Vec<u8>> {
+        let details = self.details_hash(hash)?;
         for (name, data) in [(SIGNATURE, signature), (SIGNATURE_EX, &details[..])] {
             let mut to = self
                 .file

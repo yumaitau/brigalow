@@ -121,7 +121,7 @@ impl ArtifactSigning {
             .ok_or(Error::Unavailable)
     }
     fn sign(&self, binding: &Binding, digest: &[u8]) -> Result<Certified> {
-        crate::check_digest(digest)?;
+        crate::check_digest(DigestAlgorithm::Sha256, digest)?;
         let profile = format!(
             "{}/codesigningaccounts/{}/certificateprofiles/{}",
             self.origin, binding.account, binding.profile

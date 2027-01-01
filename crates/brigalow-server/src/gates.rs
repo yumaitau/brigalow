@@ -30,7 +30,7 @@ pub struct Gates(Arc<BTreeMap<(Uuid, String), Endpoint>>);
 struct Reply {
     nonce: Uuid,
     request: Uuid,
-    digest: [u8; 32],
+    digest: Vec<u8>,
     pass: bool,
 }
 impl Gates {
@@ -124,7 +124,7 @@ impl Endpoint {
         let org = request.principal.as_ref().ok_or("identity")?.org_id;
         let body=serde_json::to_vec(&serde_json::json!({"version":1,"org":org,
             "request":request.submission.request_id,"project":request.project,"policy":request.submission.policy,
-            "digest":request.submission.digest,"digest_alg":"sha256","nonce":nonce,"at":crate::auth::now(),
+            "digest":request.submission.digest,"digest_alg":request.submission.digest_alg,"nonce":nonce,"at":crate::auth::now(),
             "verified_claims":request.verified_claims})).map_err(|_|"encoding")?;
         let mut mac =
             Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()).map_err(|_| "secret")?;

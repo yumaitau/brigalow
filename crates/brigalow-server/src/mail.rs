@@ -2523,6 +2523,7 @@ mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            digest: Default::default(),
         };
         let make_key = |id: Uuid| KeyRecord {
             key: Key {
@@ -2546,7 +2547,7 @@ mod tests {
                 request_id: Uuid::from_u128(40),
                 policy: policy_id,
                 digest_alg: DigestAlgorithm::Sha256,
-                digest: [1; 32],
+                digest: vec![1; 32],
                 artifact_name: "Test.ps1".into(),
                 format: Format::Raw,
                 metadata: BTreeMap::new(),

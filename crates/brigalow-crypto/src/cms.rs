@@ -20,10 +20,7 @@ pub(crate) fn oid(value: &str) -> ObjectIdentifier {
     value.parse().expect("fixed OID")
 }
 pub(crate) fn sha256_algorithm() -> AlgorithmIdentifierOwned {
-    AlgorithmIdentifierOwned {
-        oid: oid("2.16.840.1.101.3.4.2.1"),
-        parameters: Some(Any::null()),
-    }
+    crate::hash::identifier(DigestAlgorithm::Sha256)
 }
 pub(crate) fn attribute(oid_value: &str, value: Any) -> Result<Attribute> {
     Ok(Attribute {
@@ -33,7 +30,7 @@ pub(crate) fn attribute(oid_value: &str, value: Any) -> Result<Attribute> {
 }
 /// Signed attributes bind the digest to the detached data content type.
 pub fn signed_attributes(digest: &[u8]) -> Result<Attributes> {
-    check_digest(digest)?;
+    check_digest(DigestAlgorithm::Sha256, digest)?;
     SetOfVec::try_from(vec![
         attribute(
             "1.2.840.113549.1.9.3",

@@ -1,6 +1,7 @@
 //! Files damaged in ways a single changed byte never reaches: whole numbers pushed to their limits, blocks moved, repeated
 //! or cut out. Nothing may crash, and what's still accepted has to be readable and hash the same twice.
 #![cfg(feature = "samples")]
+use brigalow_crypto::DigestAlgorithm;
 use brigalow_crypto::{
     artifact,
     office::{sample::Sample, Kind},
@@ -117,7 +118,7 @@ fn files_damaged_in_bigger_ways_are_read_quickly_or_refused() {
             let start = Instant::now();
             let accepted = artifact::check(name, &bad).is_ok();
             let _ = artifact::source(name, &bad);
-            let first = artifact::digest(name, &bad);
+            let first = artifact::digest(name, &bad, DigestAlgorithm::Sha256);
             slow = slow.max(start.elapsed());
             if accepted {
                 taken += 1;
@@ -126,7 +127,7 @@ fn files_damaged_in_bigger_ways_are_read_quickly_or_refused() {
                 });
                 assert_eq!(
                     first,
-                    artifact::digest(name, &bad).unwrap(),
+                    artifact::digest(name, &bad, DigestAlgorithm::Sha256).unwrap(),
                     "{name} {round}"
                 );
                 assert!(

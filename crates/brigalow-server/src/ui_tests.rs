@@ -3281,7 +3281,7 @@ fn pages() -> Vec<(&'static str, String)> {
                     vec!["Alex Nguyen".into(), "Jo Campbell".into(), "Sam Riley".into()]
                 },
                 by: if yours { "You" } else { "Priya Shah" }.into(),
-                algorithms: vec!["RSA-3072"],
+                algorithms: vec!["RSA-3072 with SHA-256".into()],
                 attestation_key: None,
                 at: When(NOW - 3600),
                 yours,
@@ -3465,6 +3465,7 @@ fn upload_policy(id: u128, name: &str, key: &KeyRecord) -> brigalow_core::policy
         gates: vec![],
         attestation: false,
         attestation_key: None,
+        digest: Default::default(),
     }
 }
 /// The Policies page. If `off`, the key that uploads need has been turned off.
@@ -3512,6 +3513,7 @@ fn policies_template(off: bool, automatic: &str) -> crate::manage::PoliciesTempl
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            digest: Default::default(),
         };
     let rule = |approvers: &[&str], required| {
         Some(Rule {

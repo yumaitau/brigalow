@@ -40,6 +40,19 @@ fn hash_of(dir: &Path, name: &str, bytes: &[u8]) -> String {
     let line = line.unwrap_or_else(|| panic!("{said}"));
     line.rsplit(':').next().unwrap().trim().to_string()
 }
+const EVERY: [DigestAlgorithm; 3] = [
+    DigestAlgorithm::Sha256,
+    DigestAlgorithm::Sha384,
+    DigestAlgorithm::Sha512,
+];
+/// Each of these with each hash.
+fn each<T: Clone>(items: impl IntoIterator<Item = T>) -> Vec<(DigestAlgorithm, T)> {
+    let items: Vec<T> = items.into_iter().collect();
+    let all = EVERY
+        .iter()
+        .flat_map(|h| items.iter().map(|i| (*h, i.clone())));
+    all.collect()
+}
 fn fingerprint(name: &str, content: &[u8]) -> String {
     let hash = artifact::fingerprint(name, content).unwrap();
     hash.map(|b| format!("{b:02x}")).concat()
@@ -131,17 +144,16 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
         ),
         ("utf-16", utf16),
     ];
-    for (name, script) in scripts {
-        let digest = authenticode::digest(authenticode::Comments::Hash, &script).unwrap();
-        let signature = backend
-            .sign_digest(&key, DigestAlgorithm::Sha256, &digest)
-            .unwrap();
+    for (hash, (name, script)) in each(scripts) {
+        let digest = authenticode::digest(authenticode::Comments::Hash, &script, hash).unwrap();
+        let signature = backend.sign_digest(&key, hash, &digest).unwrap();
         let signed = authenticode::embed(
             authenticode::Comments::Hash,
             &script,
             &chain,
             &signature,
             None,
+            hash,
         )
         .unwrap();
         assert!(signed.starts_with(&script), "{name}: content changed");
@@ -150,9 +162,9 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
             "{name}: independent verification"
         );
         // The block list names it by this, so that Windows recognises it.
-        assert_eq!(
-            fingerprint("signed.ps1", &script),
-            hash_of(dir, "signed.ps1", &signed),
+        assert!(
+            !hash.is_usual()
+                || fingerprint("signed.ps1", &script) == hash_of(dir, "signed.ps1", &signed),
             "{name}"
         );
         let mut tampered = signed.clone();
@@ -169,9 +181,17 @@ fn at_scr_01_signed_scripts_verify_independently_and_tampering_fails() {
             &other,
             &chain,
             &signature,
-            None
+            None,
+            hash
         )
         .is_err());
+        // Nor can it say that it used another hash than it did.
+        for wrong in EVERY.into_iter().filter(|h| *h != hash) {
+            let comments = authenticode::Comments::Hash;
+            assert!(
+                authenticode::embed(comments, &script, &chain, &signature, None, wrong).is_err()
+            );
+        }
     }
 }
 /// AT-SCR-20: formatting files. Set BRIGALOW_WRITE_MODULE to a folder to keep a signed module, for trying on Windows.
@@ -185,25 +205,22 @@ fn at_scr_20_signed_formatting_files_verify_independently_and_tampering_fails() 
     let module = "function Get-Demo { [pscustomobject]@{ PSTypeName='Demo.Thing'; Name='one'; Size=5 } }\r\nExport-ModuleMember -Function Get-Demo\r\n";
     let manifest = "@{ RootModule='Demo.psm1'; ModuleVersion='1.0'; FormatsToProcess='Demo.format.ps1xml'; TypesToProcess='Demo.types.ps1xml'; FunctionsToExport='Get-Demo' }\r\n";
     let keep = std::env::var_os("BRIGALOW_WRITE_MODULE");
-    for (name, file) in [
+    for (hash, (name, file)) in each([
         ("Demo.format.ps1xml", format),
         ("Demo.types.ps1xml", types),
         ("Demo.psm1", module),
         ("Demo.psd1", manifest),
-    ] {
+    ]) {
         let file = file.as_bytes();
-        let digest = artifact::digest(name, file).unwrap();
-        let signature = backend
-            .sign_digest(&key, DigestAlgorithm::Sha256, &digest)
-            .unwrap();
-        let signed = artifact::embed(name, file, &chain, &signature, None).unwrap();
+        let digest = artifact::digest(name, file, hash).unwrap();
+        let signature = backend.sign_digest(&key, hash, &digest).unwrap();
+        let signed = artifact::embed(name, file, &chain, &signature, None, hash).unwrap();
         assert!(
             signed.starts_with(file) && verifies(dir, name, &signed),
             "{name}"
         );
-        assert_eq!(
-            fingerprint(name, file),
-            hash_of(dir, name, &signed),
+        assert!(
+            !hash.is_usual() || fingerprint(name, file) == hash_of(dir, name, &signed),
             "{name}"
         );
         assert!(artifact::check(name, &signed)
@@ -222,10 +239,18 @@ fn at_scr_20_signed_formatting_files_verify_independently_and_tampering_fails() 
         .sign_digest(
             &key,
             DigestAlgorithm::Sha256,
-            &artifact::digest("a.ps1xml", types.as_bytes()).unwrap(),
+            &artifact::digest("a.ps1xml", types.as_bytes(), DigestAlgorithm::Sha256).unwrap(),
         )
         .unwrap();
-    let signed = artifact::embed("a.ps1xml", types.as_bytes(), &chain, &signature, None).unwrap();
+    let signed = artifact::embed(
+        "a.ps1xml",
+        types.as_bytes(),
+        &chain,
+        &signature,
+        None,
+        DigestAlgorithm::Sha256,
+    )
+    .unwrap();
     let text = String::from_utf8(signed).unwrap();
     let block = text.strip_prefix(types).unwrap();
     assert!(block
@@ -259,25 +284,22 @@ fn at_prg_01_signed_programs_verify_independently_and_tampering_fails() {
         library: true,
         ..Default::default()
     };
-    for (name, file) in [
+    for (hash, (name, file)) in each([
         ("Tool.exe", Program::default().build()),
         ("Odd.exe", odd.build()),
         ("Tool.dll", library.build()),
         ("Control.ocx", library.build()),
         ("Setup.msi", installer.build()),
-    ] {
-        let digest = artifact::digest(name, &file).unwrap();
-        let signature = backend
-            .sign_digest(&key, DigestAlgorithm::Sha256, &digest)
-            .unwrap();
-        let signed = artifact::embed(name, &file, &chain, &signature, None).unwrap();
+    ]) {
+        let digest = artifact::digest(name, &file, hash).unwrap();
+        let signature = backend.sign_digest(&key, hash, &digest).unwrap();
+        let signed = artifact::embed(name, &file, &chain, &signature, None, hash).unwrap();
         assert!(
             verifies(dir, name, &signed),
             "{name}: independent verification"
         );
-        assert_eq!(
-            fingerprint(name, &file),
-            hash_of(dir, name, &signed),
+        assert!(
+            !hash.is_usual() || fingerprint(name, &file) == hash_of(dir, name, &signed),
             "{name}"
         );
         // Windows shows an administrator the name in an installer's signature, not the file's own.
@@ -312,7 +334,7 @@ fn at_prg_01_signed_programs_verify_independently_and_tampering_fails() {
         };
         other[at] ^= 1;
         assert!(
-            artifact::embed(name, &other, &chain, &signature, None).is_err(),
+            artifact::embed(name, &other, &chain, &signature, None, hash).is_err(),
             "{name}"
         );
     }

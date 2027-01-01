@@ -222,18 +222,16 @@ impl KeyBackend for Hsm {
         let s = self.session.lock().map_err(|_| Error::Backend)?;
         Self::public_key_in(&s, key)
     }
-    fn sign_digest(
-        &self,
-        key: &Key,
-        _algorithm: DigestAlgorithm,
-        digest: &[u8],
-    ) -> Result<Vec<u8>> {
-        check_digest(digest)?;
+    fn sign_digest(&self, key: &Key, hash: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>> {
+        check_digest(hash, digest)?;
+        if !hash.suits(key.algorithm) {
+            return Err(Error::Algorithm);
+        }
         let s = self.session.lock().map_err(|_| Error::Backend)?;
         let object = Self::find(&s, key, ObjectClass::PRIVATE_KEY)?;
         let signature = match key.algorithm {
             Algorithm::Rsa3072 => s
-                .sign(&Mechanism::RsaPkcs, object, &digest_info(digest)?)
+                .sign(&Mechanism::RsaPkcs, object, &digest_info(hash, digest)?)
                 .map_err(|_| Error::Backend)?,
             Algorithm::P256 => {
                 let raw = s
@@ -249,7 +247,7 @@ impl KeyBackend for Hsm {
         };
         // Self-verify before returning so a faulty HSM signature (e.g. RSA CRT fault) never leaves the boundary.
         let public = Self::public_key_in(&s, key)?;
-        crate::audit::verify_digest(key.algorithm, &public, digest, &signature)
+        crate::audit::verify_digest(key.algorithm, hash, &public, digest, &signature)
             .map_err(|_| Error::Backend)?;
         Ok(signature)
     }

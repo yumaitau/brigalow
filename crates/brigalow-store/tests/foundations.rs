@@ -887,6 +887,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         gates: vec![],
         attestation: false,
         attestation_key: None,
+        digest: Default::default(),
     };
     let windowed_policy = Policy {
         id: Uuid::new_v4(),
@@ -937,7 +938,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         request_id,
         policy,
         digest_alg: DigestAlgorithm::Sha256,
-        digest: [0xab; 32],
+        digest: vec![0xab; 32],
         artifact_name: "app.ps1".into(),
         format: Format::Raw,
         metadata: Default::default(),

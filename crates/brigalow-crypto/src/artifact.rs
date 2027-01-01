@@ -1,7 +1,7 @@
 //! One way in for everything the portal signs. The file's name says which kind it is.
 use crate::{
     authenticode::{self, Comments},
-    office, program, Result,
+    office, program, DigestAlgorithm, Error, Result,
 };
 use brigalow_core::intake::{kind, Kind};
 use sha2::{Digest, Sha256};
@@ -28,12 +28,21 @@ pub fn source(name: &str, content: &[u8]) -> Option<String> {
         Kind::Program => program::inspect(name, content).ok().map(|l| l.text),
     }
 }
-/// The only value the signing key ever sees for this file.
-pub fn digest(name: &str, content: &[u8]) -> Result<[u8; 32]> {
+/// The hash that a file is really signed with, when a policy asks for this one. Macros always have SHA-256: nobody has
+/// shown that Office reads another.
+pub fn hash_for(name: &str, asked: DigestAlgorithm) -> DigestAlgorithm {
     match kind(name) {
-        Kind::Script => authenticode::digest(Comments::of(name), content),
-        Kind::Macros => office::digest(name, content),
-        Kind::Program => program::digest(name, content),
+        Kind::Macros => DigestAlgorithm::Sha256,
+        Kind::Script | Kind::Program => asked,
+    }
+}
+/// The only value the signing key ever sees for this file.
+pub fn digest(name: &str, content: &[u8], hash: DigestAlgorithm) -> Result<Vec<u8>> {
+    match kind(name) {
+        Kind::Script => authenticode::digest(Comments::of(name), content, hash),
+        Kind::Macros if !hash.is_usual() => Err(Error::Algorithm),
+        Kind::Macros => office::digest(name, content).map(|d| d.to_vec()),
+        Kind::Program => program::digest(name, content, hash),
     }
 }
 /// What a file is known by after it's signed. For a script, program or installer, it's the hash Windows works out, which
@@ -53,13 +62,16 @@ pub fn embed(
     chain: &[Vec<u8>],
     signature: &[u8],
     timestamp: Option<&[u8]>,
+    hash: DigestAlgorithm,
 ) -> Result<Vec<u8>> {
     match kind(name) {
         Kind::Script => {
-            authenticode::embed(Comments::of(name), content, chain, signature, timestamp)
+            let comments = Comments::of(name);
+            authenticode::embed(comments, content, chain, signature, timestamp, hash)
         }
+        Kind::Macros if !hash.is_usual() => Err(Error::Algorithm),
         Kind::Macros => office::embed(name, content, chain, signature, timestamp),
-        Kind::Program => program::embed(name, content, chain, signature, timestamp),
+        Kind::Program => program::embed(name, content, chain, signature, timestamp, hash),
     }
 }
 
@@ -78,11 +90,14 @@ mod tests {
             .collect();
         let known = fingerprint("a.ps1", b"Get-Date\r\n").unwrap();
         assert_eq!(known, <[u8; 32]>::from(Sha256::digest(wide)));
-        assert_ne!(known, digest("a.ps1", b"Get-Date\r\n").unwrap());
+        assert_ne!(
+            known.to_vec(),
+            digest("a.ps1", b"Get-Date\r\n", DigestAlgorithm::Sha256).unwrap()
+        );
         let program = Program::default().build();
         assert_ne!(
-            fingerprint("a.exe", &program).unwrap(),
-            digest("a.exe", &program).unwrap()
+            fingerprint("a.exe", &program).unwrap().to_vec(),
+            digest("a.exe", &program, DigestAlgorithm::Sha256).unwrap()
         );
     }
     /// Brigalow keeps the signature and puts the signed file together again for each download. If what gets signed
@@ -91,7 +106,7 @@ mod tests {
     #[test]
     fn what_gets_signed_never_changes() {
         let hex = |name: &str, file: &[u8]| -> String {
-            let digest = digest(name, file).unwrap();
+            let digest = digest(name, file, DigestAlgorithm::Sha256).unwrap();
             digest.iter().map(|b| format!("{b:02x}")).collect()
         };
         let library = Program {

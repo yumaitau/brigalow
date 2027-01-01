@@ -162,12 +162,24 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
 
     // 2. Embedded PowerShell Authenticode verification
     let script = b"Write-Output 'verified'\r\n";
-    let ps_digest = authenticode::digest(authenticode::Comments::Hash, script).unwrap();
+    let ps_digest = authenticode::digest(
+        authenticode::Comments::Hash,
+        script,
+        DigestAlgorithm::Sha256,
+    )
+    .unwrap();
     let ps_sig = backend
         .sign_digest(&key, DigestAlgorithm::Sha256, &ps_digest)
         .unwrap();
-    let signed_ps =
-        authenticode::embed(authenticode::Comments::Hash, script, &chain, &ps_sig, None).unwrap();
+    let signed_ps = authenticode::embed(
+        authenticode::Comments::Hash,
+        script,
+        &chain,
+        &ps_sig,
+        None,
+        DigestAlgorithm::Sha256,
+    )
+    .unwrap();
     std::fs::write(d.join("Check-Host.ps1"), &signed_ps).unwrap();
 
     let ps_ok = Command::new(env!("CARGO_BIN_EXE_brig"))
@@ -301,6 +313,7 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
         &chain,
         &ps_sig,
         Some(&ps_tst),
+        DigestAlgorithm::Sha256,
     )
     .unwrap();
     std::fs::write(d.join("Check-Timestamped.ps1"), &ts_signed_ps).unwrap();
@@ -462,6 +475,7 @@ fn brig_verify_verifies_detached_cms_and_powershell_and_rejects_tampering_or_wro
         &lifetime,
         &ps_sig,
         Some(&ps_tst),
+        DigestAlgorithm::Sha256,
     )
     .unwrap();
     let at = |time| {

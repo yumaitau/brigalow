@@ -208,7 +208,7 @@ impl Remote {
             request_id: Uuid::new_v4(),
             policy: self.config.policy,
             digest_alg: brigalow_core::keys::DigestAlgorithm::Sha256,
-            digest,
+            digest: digest.to_vec(),
             artifact_name: "PKCS11 digest".into(),
             format: Format::Raw,
             metadata: Default::default(),

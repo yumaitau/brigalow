@@ -39,6 +39,10 @@ pub struct Policy {
     pub attestation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation_key: Option<Uuid>,
+    /// The hash in the signatures it allows. Left out when it's SHA-256, so that older versions can read the policy. They
+    /// refuse one that has it, instead of signing with another hash.
+    #[serde(default, skip_serializing_if = "DigestAlgorithm::is_usual")]
+    pub digest: DigestAlgorithm,
 }
 impl Policy {
     pub fn valid(&self) -> bool {
@@ -66,6 +70,11 @@ impl Policy {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             && !self.algorithms.is_empty()
+            // Only for uploads, where Brigalow works the hash out itself, and only without a build record.
+            && (self.digest.is_usual()
+                || self.purpose == Purpose::Intake
+                    && !self.attestation
+                    && self.algorithms.iter().all(|a| self.digest.suits(*a)))
             && self.algorithms.len() <= 3
             && self
                 .algorithms
@@ -133,7 +142,7 @@ pub struct Submission {
     pub request_id: Uuid,
     pub policy: Uuid,
     pub digest_alg: DigestAlgorithm,
-    pub digest: [u8; 32],
+    pub digest: Vec<u8>,
     pub artifact_name: String,
     pub format: Format,
     #[serde(default)]
@@ -141,7 +150,8 @@ pub struct Submission {
 }
 impl Submission {
     pub fn valid(&self) -> bool {
-        !self.artifact_name.trim().is_empty()
+        self.digest.len() == self.digest_alg.length()
+            && !self.artifact_name.trim().is_empty()
             && self.artifact_name.chars().count() <= 200
             && !self.artifact_name.chars().any(char::is_control)
             && self.metadata.len() <= 16
@@ -237,6 +247,7 @@ mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            digest: Default::default(),
         };
         assert!(!policy.valid());
         policy.algorithms = vec![Algorithm::P256, Algorithm::Rsa3072];
@@ -246,7 +257,7 @@ mod tests {
             request_id: Uuid::new_v4(),
             policy: policy.id,
             digest_alg: DigestAlgorithm::Sha256,
-            digest: [0; 32],
+            digest: vec![0; 32],
             artifact_name: "artifact.bin".into(),
             format: Format::Raw,
             metadata: BTreeMap::from([("".into(), "v".into())]),

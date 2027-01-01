@@ -94,17 +94,18 @@ impl KeyBackend for Software {
                 .map_err(|_| Error::Backend),
         })
     }
-    fn sign_digest(
-        &self,
-        key: &Key,
-        _algorithm: DigestAlgorithm,
-        digest: &[u8],
-    ) -> Result<Vec<u8>> {
-        check_digest(digest)?;
+    fn sign_digest(&self, key: &Key, hash: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>> {
+        check_digest(hash, digest)?;
+        if !hash.suits(key.algorithm) {
+            return Err(Error::Algorithm);
+        }
         let signature = self.with(key, |s| match &s.material {
-            Material::Rsa(k) => k
-                .pkcs1v15_sign_prehash::<rsa::sha2::Sha256>(digest)
-                .map_err(|_| Error::Backend),
+            Material::Rsa(k) => match hash {
+                DigestAlgorithm::Sha256 => k.pkcs1v15_sign_prehash::<rsa::sha2::Sha256>(digest),
+                DigestAlgorithm::Sha384 => k.pkcs1v15_sign_prehash::<rsa::sha2::Sha384>(digest),
+                DigestAlgorithm::Sha512 => k.pkcs1v15_sign_prehash::<rsa::sha2::Sha512>(digest),
+            }
+            .map_err(|_| Error::Backend),
             Material::Ec(k) => {
                 let signature: Signature = k.sign_prehash(digest).map_err(|_| Error::Backend)?;
                 Ok(signature.to_der().as_bytes().to_vec())
@@ -112,7 +113,7 @@ impl KeyBackend for Software {
             Material::Ed(k) => Ok(k.sign(digest).to_bytes().to_vec()),
         })?;
         let public = self.public_key(key)?;
-        crate::audit::verify_digest(key.algorithm, &public, digest, &signature)
+        crate::audit::verify_digest(key.algorithm, hash, &public, digest, &signature)
             .map_err(|_| Error::Backend)?;
         Ok(signature)
     }

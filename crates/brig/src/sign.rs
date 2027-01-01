@@ -632,7 +632,7 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
         request_id: earlier.unwrap_or_else(Uuid::new_v4),
         policy: policy.id,
         digest_alg: brigalow_core::keys::DigestAlgorithm::Sha256,
-        digest: hash.finalize().into(),
+        digest: hash.finalize().to_vec(),
         artifact_name: name,
         format,
         metadata: Default::default(),

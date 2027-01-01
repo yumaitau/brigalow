@@ -10,8 +10,7 @@ pub mod sample;
 
 use crate::{
     authenticode::{signed_data, to_sign, DigestInfo},
-    cms::sha256_algorithm,
-    Error,
+    DigestAlgorithm, Error,
 };
 use brigalow_core::intake::Finding;
 use der::{
@@ -171,7 +170,11 @@ fn open<'a>(name: &str, file: &'a [u8]) -> Read<File<'a>> {
     }
 }
 /// Extracts the Authenticode digest and CMS SignedData DER from a signed PE or MSI file.
-pub(crate) fn extract_signed(name: &str, file: &[u8]) -> crate::Result<(bool, [u8; 32], Vec<u8>)> {
+pub(crate) fn extract_signed(
+    name: &str,
+    file: &[u8],
+    kind: DigestAlgorithm,
+) -> crate::Result<(bool, Vec<u8>, Vec<u8>)> {
     let end = name
         .rsplit_once('.')
         .map_or("", |(_, end)| end)
@@ -180,12 +183,12 @@ pub(crate) fn extract_signed(name: &str, file: &[u8]) -> crate::Result<(bool, [u
     match end.as_str() {
         "msi" if is_msi => {
             let (hash, der) =
-                msi::Installer::extract_signed(file).map_err(|_| Error::Certificate)?;
+                msi::Installer::extract_signed(file, kind).map_err(|_| Error::Certificate)?;
             Ok((true, hash, der))
         }
         "exe" | "dll" | "ocx" if file.starts_with(b"MZ") => {
             let (hash, der) =
-                pe::Image::extract_signed(file, matches!(end.as_str(), "dll" | "ocx"))
+                pe::Image::extract_signed(file, matches!(end.as_str(), "dll" | "ocx"), kind)
                     .map_err(|_| Error::Certificate)?;
             Ok((false, hash, der))
         }
@@ -201,7 +204,7 @@ pub fn check(name: &str, file: &[u8]) -> Read<()> {
         // so now, not after the other checks.
         File::Msi(mut installer) => {
             installer.fits()?;
-            installer.hash()?;
+            installer.hash(DigestAlgorithm::Sha256)?;
             installer.inspect().map(|_| ())
         }
     }
@@ -224,7 +227,7 @@ struct IndirectData {
     digest: DigestInfo,
 }
 /// What a signature covers: the kind of file, and its hash.
-fn content(kind: &str, value: &[u8], hash: &[u8]) -> crate::Result<Any> {
+fn content(kind: &str, value: &[u8], with: DigestAlgorithm, hash: &[u8]) -> crate::Result<Any> {
     let error = |_| Error::Certificate;
     Any::encode_from(&IndirectData {
         data: Subject {
@@ -232,20 +235,21 @@ fn content(kind: &str, value: &[u8], hash: &[u8]) -> crate::Result<Any> {
             value: Any::from_der(value).map_err(error)?,
         },
         digest: DigestInfo {
-            algorithm: sha256_algorithm(),
+            algorithm: crate::hash::identifier(with),
             digest: OctetString::new(hash).map_err(error)?,
         },
     })
     .map_err(error)
 }
 impl File<'_> {
-    fn content(&mut self) -> crate::Result<Any> {
+    fn content(&mut self, with: DigestAlgorithm) -> crate::Result<Any> {
         match self {
             // SpcPeImageData: no flags, and an empty name for the file.
             Self::Pe(image) => content(
                 "1.3.6.1.4.1.311.2.1.15",
                 &[0x30, 9, 3, 1, 0, 0xa0, 4, 0xa2, 2, 0x80, 0],
-                &image.hash(),
+                with,
+                &image.hash(with),
             ),
             // SpcSipInfo, naming the part of Windows that checks installers.
             Self::Msi(installer) => content(
@@ -254,7 +258,8 @@ impl File<'_> {
                     0x30, 0x24, 2, 1, 1, 4, 0x10, 0xf1, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0,
                     0, 0, 0, 0x46, 2, 1, 0, 2, 1, 0, 2, 1, 0, 2, 1, 0, 2, 1, 0,
                 ],
-                &installer.hash().map_err(|_| Error::Algorithm)?,
+                with,
+                &installer.hash(with).map_err(|_| Error::Algorithm)?,
             ),
         }
     }
@@ -264,17 +269,20 @@ impl File<'_> {
 fn described(name: &str, file: &File) -> Option<String> {
     matches!(file, File::Msi(_)).then(|| tidy(name, 200))
 }
-/// The file's own hash, as Windows works it out: without any signature.
+/// The file's own hash, as Windows works it out: without any signature. Always SHA-256, because App Control's lists are.
 pub(crate) fn fingerprint(name: &str, file: &[u8]) -> crate::Result<[u8; 32]> {
-    match open(name, file).map_err(|_| Error::Algorithm)? {
-        File::Pe(image) => Ok(image.hash()),
-        File::Msi(mut installer) => installer.hash().map_err(|_| Error::Algorithm),
-    }
+    let kind = DigestAlgorithm::Sha256;
+    let hash = match open(name, file).map_err(|_| Error::Algorithm)? {
+        File::Pe(image) => image.hash(kind),
+        File::Msi(mut installer) => installer.hash(kind).map_err(|_| Error::Algorithm)?,
+    };
+    hash.try_into().map_err(|_| Error::Algorithm)
 }
 /// The only value the signing key ever sees for this file.
-pub fn digest(name: &str, file: &[u8]) -> crate::Result<[u8; 32]> {
+pub fn digest(name: &str, file: &[u8], hash: DigestAlgorithm) -> crate::Result<Vec<u8>> {
     let mut opened = open(name, file).map_err(|_| Error::Algorithm)?;
-    to_sign(&opened.content()?, described(name, &opened).as_deref())
+    let shown = described(name, &opened);
+    to_sign(&opened.content(hash)?, shown.as_deref(), hash)
 }
 /// The signed file. Refuses any signature that doesn't verify for this one.
 pub fn embed(
@@ -283,19 +291,21 @@ pub fn embed(
     chain: &[Vec<u8>],
     signature: &[u8],
     timestamp: Option<&[u8]>,
+    hash: DigestAlgorithm,
 ) -> crate::Result<Vec<u8>> {
     let mut opened = open(name, file).map_err(|_| Error::Algorithm)?;
     let shown = described(name, &opened);
     let signed = signed_data(
-        opened.content()?,
+        opened.content(hash)?,
         shown.as_deref(),
         chain,
         signature,
         timestamp,
+        hash,
     )?;
     match opened {
         File::Pe(image) => image.signed(&signed),
-        File::Msi(installer) => installer.signed(&signed),
+        File::Msi(installer) => installer.signed(&signed, hash),
     }
     .map_err(|_| Error::Algorithm)
 }
@@ -719,7 +729,7 @@ mod tests {
                     let mut bad = file.clone();
                     bad[at] = value;
                     let _ = inspect(name, &bad);
-                    let _ = digest(name, &bad);
+                    let _ = digest(name, &bad, DigestAlgorithm::Sha256);
                 }
             }
             for end in (0..file.len()).step_by(301) {
