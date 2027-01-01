@@ -1,6 +1,6 @@
 # Single-instance production reference
 
-This directory helps you run Brigalow on your own servers. For Azure, use [the Azure deployment](../azure/README.md) instead.
+This directory helps you run Brigalow on your own servers. For Azure, use [the Azure deployment](../azure/README.md) instead. If your servers have no internet access, start with [Install without internet access](../../docs/guides/offline.md).
 
 It supplies deployment configuration, not a running production service. Use the exact tested revision, an operator-reviewed image including your vendor PKCS#11 provider, external PostgreSQL with verified TLS, a configured RS256 OIDC provider and operator-supplied TLS certificates. No CA purchase, cloud account or production deployment is performed by these files or tests.
 
@@ -96,6 +96,43 @@ The config directory contains `config.toml`, `identity.json`, DB CA certificate,
 Use `python3 scripts/production.py --context <context> config --quiet` before an operator-authorised rollout, then the same checked entry point with `up -d`. It rejects mutable image tags, missing files, symlinks and permissive directory/file modes and ownership mismatching each container UID. The bind-mount reference assumes ordinary Linux Docker UID mapping; user namespaces or desktop file sharing require separate ownership qualification. Direct Compose invocation bypasses these input guards and is not the supported entry point. The default host binding is loopback port 8443; selecting another bind address is an explicit operator network decision. The backend HTTP port is never published. The runtime mounts that private directory read-only; credential changes require a controlled server restart. Never place owner credentials in that directory.
 
 The proxy uses TLS 1.2/1.3, 64 KiB body limits (101 MB for the script portal's upload addresses), bounded headers/connections/timeouts, an IP budget and no automatic upstream retry. Request/error access logs are disabled because OIDC URLs can carry codes; application audit records provide business/security history. Use infrastructure metrics and health probes that do not capture credentials. Do not put an unconfigured proxy in front that lets clients choose their own source-IP identity; the reference ignores caller-supplied forwarding headers.
+
+## Back up and restore
+
+**Back up three things:** the database, the two private folders, and your HSM by its maker's own method. Brigalow can't give you the keys.
+
+The commands below are for a PostgreSQL server in a container called `postgres`. On your own server, leave out `docker exec postgres`. Both files hold what people uploaded, so keep them as safe as the site.
+
+```bash
+docker exec postgres pg_dumpall -U postgres --roles-only --no-role-passwords > roles.sql
+docker exec postgres pg_dump -U postgres --format=custom brigalow > brigalow.dump
+```
+
+**To restore,** stop Brigalow first. Then, on an empty server called `restored`:
+
+1. Put back the logins. It says that `postgres` is there already, and that's fine:
+
+   ```bash
+   docker exec -i restored psql -U postgres -q < roles.sql
+   docker exec restored createdb -U postgres brigalow
+   ```
+
+2. Put back the database, and give Brigalow's login its password again, because the copy doesn't have it. `\password` asks for it, so it isn't in your command history:
+
+   ```bash
+   docker exec -i restored pg_restore -U postgres -d brigalow --exit-on-error < brigalow.dump
+   docker exec -it restored psql -U postgres -d brigalow -c '\password brigalow_runtime'
+   ```
+
+3. Write the move in the audit log, with the owner's login, once for each organisation:
+
+   ```bash
+   brigalow-admin database-moved --org <organisation UUID>
+   ```
+
+4. Change `db_host` in `config.toml`, and start Brigalow. Check that `/healthz` says `ok`, that your last signed files are there, and that the HSM has every key that's **Active**.
+
+**What happened after the backup is lost.** Compare the audit log with your SIEM's copy, and block again anyone who was blocked since. `docs/operations.md` has the rest of the order. We do these steps for every change, with test data and a software HSM. We haven't done them with a real HSM or a large database.
 
 ## Helm
 

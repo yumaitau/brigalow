@@ -22,7 +22,8 @@ services:
     networks: [control-plane]
     # No published HTTP port. Only the TLS proxy reaches this container.
   proxy:
-    image: nginxinc/nginx-unprivileged:stable-bookworm@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
+    # Your own registry's copy of it, if this server can't reach Docker Hub.
+    image: ${BRIGALOW_PROXY_IMAGE:-nginxinc/nginx-unprivileged:stable-bookworm@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc}
     user: "101:101"
     entrypoint: ["nginx", "-g", "daemon off;"]
     depends_on:

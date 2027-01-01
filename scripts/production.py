@@ -9,8 +9,11 @@ import subprocess
 
 
 def validate(env):
-    if not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", env.get("BRIGALOW_IMAGE", "")):
+    exact = r"[^\s]+@sha256:[a-f0-9]{64}"
+    if not re.fullmatch(exact, env.get("BRIGALOW_IMAGE", "")):
         raise ValueError("BRIGALOW_IMAGE must use an immutable sha256 digest")
+    if env.get("BRIGALOW_PROXY_IMAGE") and not re.fullmatch(exact, env["BRIGALOW_PROXY_IMAGE"]):
+        raise ValueError("BRIGALOW_PROXY_IMAGE must use an immutable sha256 digest")
     for name, uid, required in [("BRIGALOW_CONFIG_DIR", 10001, ("config.toml", "identity.json")),
                                 ("BRIGALOW_TLS_DIR", 101, ("tls.crt", "tls.key"))]:
         path = Path(env.get(name, ""))
