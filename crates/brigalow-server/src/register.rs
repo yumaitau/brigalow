@@ -452,6 +452,23 @@ impl RegisterTemplate {
         self.read != "all" || !self.carry.is_empty()
     }
 }
+/// Leaves out what somebody said about another file that's the same, if this person can't open that one. Anything that lists signed
+/// files goes through this.
+async fn only_what_they_may_read(
+    state: &AppState,
+    p: &Principal,
+    files: &mut [SignedFile],
+) -> std::result::Result<(), brigalow_store::Error> {
+    let others: Vec<Uuid> = files.iter().filter_map(|f| f.copied_from).collect();
+    let seen = crate::again::can_open(state, p, &others).await?;
+    for file in files {
+        if file.copied_from.is_some_and(|other| !seen.contains(&other)) {
+            file.stopped = Some(brigalow_store::again::SAME_FILE.into());
+            file.read_since = None;
+        }
+    }
+    Ok(())
+}
 async fn people(
     state: &AppState,
     p: &Principal,
@@ -491,6 +508,7 @@ pub async fn page(
     let (total, _) = tenant.count_signed(&find).await?;
     let more = files.len() as i64 > PAGE;
     files.truncate(PAGE as usize);
+    only_what_they_may_read(&state, p, &mut files).await?;
     let people = people(&state, p, &p.actor, &files).await?;
     let asks = tenant.review_period().await?;
     let asks = asks.is_some_and(|r| r.months.is_some());
@@ -1011,10 +1029,12 @@ pub async fn export(
         move |(after, state, p, find, site, copies, known)| async move {
             let failed = || std::io::Error::other("the register is unavailable");
             let tenant = state.store.acting_for(&p);
-            let files = tenant
+            let mut files = tenant
                 .signed(&find, after, 500)
                 .await
                 .map_err(|_| failed())?;
+            let left_out = only_what_they_may_read(&state, &p, &mut files).await;
+            left_out.map_err(|_| failed())?;
             let Some(last) = files.last().map(|f| f.listed.intake.id) else {
                 return Ok(None);
             };

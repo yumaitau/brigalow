@@ -57,6 +57,12 @@ impl Since {
             .find(|s| s.as_str() == text)
     }
 }
+/// Why a file was stopped, and the other file that was said about.
+#[derive(serde::Deserialize)]
+struct Stop {
+    why: String,
+    of: Option<Uuid>,
+}
 pub struct SignedFile {
     pub listed: Listed,
     /// The key that signed it.
@@ -70,6 +76,8 @@ pub struct SignedFile {
     /// Who has read it since, if nobody had before, and why they said not to use it if they did.
     pub read_since: Option<String>,
     pub stopped: Option<String>,
+    /// The other file they said that about. See `LaterFile::copied_from`.
+    pub copied_from: Option<Uuid>,
     pub since: Option<Since>,
     /// When it was last checked again.
     pub again: Option<LastLook>,
@@ -526,7 +534,7 @@ impl Tenant {
             Option<String>,
             Option<Json<Later>>,
             Option<String>,
-            Option<String>,
+            Option<Json<Stop>>,
             Option<String>,
             Option<i64>,
             Option<bool>,
@@ -540,7 +548,7 @@ impl Tenant {
             "SELECT i.record, floor(extract(epoch FROM i.created_at))::bigint,
                     floor(extract(epoch FROM i.checked_at))::bigint, floor(extract(epoch FROM i.deleted_at))::bigint, ",
             progress!(),
-            ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, c.stopped_reason, s.since, ",
+            ", (r.record->'policy'->>'key')::uuid, i.folder_path, c.found, c.read_by, CASE WHEN c.stopped_reason IS NOT NULL THEN jsonb_build_object('why', c.stopped_reason, 'of', c.copied_from) END, s.since, ",
             last_look!(),
             ", f.id, f.name, ",
             crate::owners::care!(),
@@ -598,7 +606,8 @@ impl Tenant {
                 folder: folder.zip(folder_name),
                 later: later.map(|l| l.0),
                 read_since,
-                stopped,
+                copied_from: stopped.as_ref().and_then(|s| s.of),
+                stopped: stopped.map(|s| s.0.why),
                 since: since.as_deref().and_then(Since::parse),
                 again: LastLook::of(looked_at, finished),
                 care: care.0,

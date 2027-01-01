@@ -1390,17 +1390,16 @@ async fn stopped_before(
     crate::again::fingerprint(tenant, record.id, record.name.clone(), content.to_vec())
         .await
         .map_err(&failed)?;
-    let reason = tenant.stopped_before(record.id).await.map_err(&failed)?;
-    let found = reason.map(|reason| intake::Finding {
-        rule: "stopped-before".into(),
-        severity: intake::Severity::High,
-        detail: format!(
-            "This same file was signed before, and then someone stopped it. They said: {reason}"
-        ),
-        line: None,
-    });
-    if let Some(found) = found {
-        return Ok(vec![found]);
+    let same = tenant.stopped_before(record.id).await.map_err(&failed)?;
+    if same.is_some() {
+        // Kept with this file for good, so nothing that was said about the other one. Its page looks that up, for people who can
+        // open that one.
+        return Ok(vec![intake::Finding {
+            rule: "stopped-before".into(),
+            severity: intake::Severity::High,
+            detail: intake::STOPPED_BEFORE.into(),
+            line: None,
+        }]);
     }
     // Neither of these proves anything, so a person decides. They have to be told, because nothing else about the file does.
     // Whoever sent it reads these too, so they never say whose the other file was, what it was called or why it was stopped.
@@ -1412,10 +1411,8 @@ async fn stopped_before(
         line: None,
     };
     let mut found = vec![];
-    if let Some(like) = like_a_stopped_one(tenant, record, content)
-        .await
-        .map_err(&failed)?
-    {
+    let like = like_stopped_ones(tenant, record, content).await;
+    if let Some(like) = like.map_err(&failed)?.first() {
         let approved = tenant
             .approved_like_stopped(record.id)
             .await
@@ -1610,6 +1607,8 @@ pub(crate) struct Stopped {
     pub name: String,
     pub why: String,
     at: i64,
+    /// The file they really said that about, if this one was stopped because it's the same.
+    of: Option<Uuid>,
 }
 impl Stopped {
     #[cfg(test)]
@@ -1619,37 +1618,42 @@ impl Stopped {
             name: "Restart-Spooler.ps1".into(),
             why: "It restarts the spooler on every server".into(),
             at: 1_797_990_000,
+            of: None,
         }
     }
     pub fn when(&self) -> When {
         When(self.at)
     }
 }
-async fn like_a_stopped_one(
+/// The last one stopped comes first.
+async fn like_stopped_ones(
     tenant: &brigalow_store::Whole,
     record: &Intake,
     content: &[u8],
-) -> std::result::Result<Option<Stopped>, brigalow_store::Error> {
+) -> std::result::Result<Vec<Stopped>, brigalow_store::Error> {
     if intake::kind(&record.name) == Kind::Program {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let stopped = tenant.stopped_files(record.id).await?;
     if stopped.is_empty() {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let (name, content) = (record.name.clone(), content.to_vec());
     let compare = move || {
-        let new = code_in(&name, &content)?;
+        let Some(new) = code_in(&name, &content) else {
+            return vec![];
+        };
         let has = |s: &brigalow_store::again::StoppedFile| {
             code_in(&s.name, &s.content).is_some_and(|old| new.has_all_of(&old))
         };
-        let s = stopped.into_iter().find(has)?;
-        Some(Stopped {
+        let like = stopped.into_iter().filter(has).map(|s| Stopped {
             id: s.id,
             name: s.name,
             why: s.reason,
             at: s.at,
-        })
+            of: s.copied_from,
+        });
+        like.collect()
     };
     // If this can't be worked out, the checks didn't finish. It's never the same as finding nothing.
     tokio::task::spawn_blocking(compare)
@@ -2597,6 +2601,8 @@ pub(crate) struct PageTemplate {
     pub others: usize,
     /// For a reviewer: the stopped file that has the same code as this one.
     pub like: Option<Stopped>,
+    /// There's one like that, and the person looking can't open it.
+    pub like_elsewhere: bool,
     /// Who looks after it, once it's signed.
     pub care: Option<Box<crate::owners::View>>,
 }
@@ -2955,7 +2961,8 @@ fn history<'a>(
         Ok(())
     })
 }
-/// The stopped file that this one has all the code of, for a reviewer.
+/// The stopped file that this one has all the code of, for a reviewer. If they can't open it, they have to hear that it's there:
+/// finding nothing would read as if nothing was wrong.
 fn like<'a>(
     state: &'a AppState,
     p: &'a Principal,
@@ -2967,7 +2974,24 @@ fn like<'a>(
             return Ok(());
         };
         let all = state.store.whole(p.org_id, Why::SameBytes);
-        page.like = like_a_stopped_one(&all, &listed.intake, &bytes).await?;
+        let mut like = like_stopped_ones(&all, &listed.intake, &bytes).await?;
+        if like.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = like
+            .iter()
+            .flat_map(|s| s.of.into_iter().chain([s.id]))
+            .collect();
+        let seen = crate::again::can_open(state, p, &ids).await?;
+        like.retain(|s| seen.contains(&s.id));
+        // A copy in their own project was stopped with the other one. They may open that, and not read what was said about the other.
+        let may_read = |s: &Stopped| s.of.is_none_or(|other| seen.contains(&other));
+        let at = like.iter().position(may_read);
+        page.like = (!like.is_empty()).then(|| like.swap_remove(at.unwrap_or(0)));
+        if let Some(one) = page.like.as_mut().filter(|_| at.is_none()) {
+            one.why = brigalow_store::again::SAME_FILE.into();
+        }
+        page.like_elsewhere = page.like.is_none();
         Ok(())
     })
 }
@@ -2983,7 +3007,9 @@ async fn page(
     if !p.has_a_role() {
         return Err(WebError(StatusCode::FORBIDDEN));
     }
-    let listed = visible(&state, p, id).await?;
+    let mut listed = visible(&state, p, id).await?;
+    Box::pin(why_it_was_stopped(&state, p, &mut listed)).await?;
+    let listed = listed;
     // Whether they see what others sent for this project.
     let staff = p.sees_all_in(listed.intake.project);
     let people = people_in(&state, p, std::slice::from_ref(&listed)).await?;
@@ -3129,6 +3155,7 @@ async fn page(
         page.steps[1].again = Some((When(look.at), look.finished));
     }
     if let Some(file) = tenant.found_later(Which::One(id)).await?.pop() {
+        let file = crate::again::as_read_by(&state, p, file).await?;
         let by = file.read.iter().map(|(who, _)| who.as_str());
         let people = People::load(&tenant, &session.principal.actor, by).await?;
         let reviews = page.deleted.is_none()
@@ -3205,6 +3232,35 @@ async fn page(
     page.render()
         .map(Html)
         .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))
+}
+/// Adds what somebody said when they stopped the same file, if this person can open that one. It's never kept with this file.
+async fn why_it_was_stopped(state: &AppState, p: &Principal, listed: &mut Listed) -> Result<()> {
+    const RULE: &str = "stopped-before";
+    let found = listed.intake.verdict.iter().flat_map(|v| &v.reasons);
+    if !found.into_iter().any(|r| r.rule == RULE) {
+        return Ok(());
+    }
+    let all = state.store.whole(p.org_id, Why::SameBytes);
+    let Some((other, why)) = all.stopped_before(listed.intake.id).await? else {
+        return Ok(());
+    };
+    if !crate::again::can_open(state, p, &[other])
+        .await?
+        .contains(&other)
+    {
+        return Ok(());
+    }
+    for reason in listed
+        .intake
+        .verdict
+        .iter_mut()
+        .flat_map(|v| &mut v.reasons)
+    {
+        if reason.rule == RULE {
+            reason.detail = format!("{}. They said: {why}", intake::STOPPED_BEFORE);
+        }
+    }
+    Ok(())
 }
 /// Whether it's signed, and nothing has stopped it since.
 fn shown_signed(listed: &Listed) -> bool {
@@ -3497,6 +3553,7 @@ pub(crate) fn view(
         token_by: people.token(&listed.intake.principal.actor),
         opened_by: None,
         twin: None,
+        like_elsewhere: false,
         loaded_by: vec![],
         never_read: NeverRead::default(),
         asked_again: listed

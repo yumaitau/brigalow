@@ -412,13 +412,19 @@ pub(crate) async fn before(
         let late = crate::threats::late(&feeds, &tenant, Some(old.intake.id)).await?;
         let since = tenant.found_later(Which::One(old.intake.id)).await?.pop();
         let blocked = match since.filter(|f| f.blocked()) {
-            Some(file) => match (file.stopped, file.read) {
-                (Some(reason), Some((who, _))) => {
-                    let by = People::load(&tenant, &p.actor, std::iter::once(who.as_str())).await?;
-                    Some(format!("{} stopped it, and said: {reason}", by.full(&who)))
+            Some(file) => {
+                let file = crate::again::as_read_by(state, p, file).await?;
+                match (file.stopped, file.read) {
+                    (Some(reason), Some((who, _))) => {
+                        let who = std::iter::once(who.as_str());
+                        let by = People::load(&tenant, &p.actor, who.clone()).await?;
+                        let by: String = who.map(|w| by.full(w)).collect();
+                        Some(format!("{by} stopped it, and said: {reason}"))
+                    }
+                    (Some(why), None) => Some(why),
+                    _ => file.later.reasons.first().map(|r| visible_line(&r.detail)),
                 }
-                _ => file.later.reasons.first().map(|r| visible_line(&r.detail)),
-            },
+            }
             None => (!late.is_empty()).then(|| "It\u{2019}s on a threat list".into()),
         };
         let from = tenant.sources(&[old.intake.id]).await?;

@@ -48,7 +48,12 @@ pub struct LaterFile {
     pub read: Option<(String, i64)>,
     /// Why they said not to use it, if they did.
     pub stopped: Option<String>,
+    /// They said it about this other file, and this one was stopped because it's the same. Only for people who can open that one.
+    pub copied_from: Option<Uuid>,
 }
+/// What everybody else hears about one that was stopped like that.
+pub const SAME_FILE: &str =
+    "This same file was stopped after it was signed. Ask an administrator why";
 impl LaterFile {
     /// Whether nobody should use it any more.
     pub fn blocked(&self) -> bool {
@@ -167,6 +172,8 @@ pub struct StoppedFile {
     pub reason: String,
     pub at: i64,
     pub content: Vec<u8>,
+    /// They said it about this other file. See `LaterFile::copied_from`.
+    pub copied_from: Option<Uuid>,
 }
 impl Whole {
     /// Files that haven't been looked at with the newest rules, the longest ago first. Once a day some are due whatever
@@ -350,6 +357,7 @@ impl Tenant {
             Option<String>,
             Option<i64>,
             Option<String>,
+            Option<Uuid>,
         );
         let (one, group) = match which {
             Which::One(id) => (Some(id), "one"),
@@ -360,7 +368,7 @@ impl Tenant {
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT c.intake_id, i.record->>'name', i.record->>'sha256', i.project_id, i.submitter, i.record->'principal'->>'credential_owner',
                     floor(extract(epoch FROM c.found_at))::bigint, c.found,
-                    c.read_by, floor(extract(epoch FROM c.read_at))::bigint, c.stopped_reason
+                    c.read_by, floor(extract(epoch FROM c.read_at))::bigint, c.stopped_reason, c.copied_from
              FROM brigalow.rechecks c JOIN brigalow.script_intakes i ON i.org_id=c.org_id AND i.id=c.intake_id
              WHERE c.org_id=$1 AND c.found IS NOT NULL AND CASE $3
                  WHEN 'one' THEN c.intake_id=$2
@@ -389,6 +397,7 @@ impl Tenant {
             by,
             at,
             stopped,
+            copied_from,
         ): Row| {
             LaterFile {
                 intake,
@@ -401,6 +410,7 @@ impl Tenant {
                 later: later.0,
                 read: by.zip(at),
                 stopped,
+                copied_from,
             }
         };
         Ok(rows.into_iter().map(file).collect())
@@ -480,14 +490,14 @@ impl Whole {
         tx.commit().await?;
         Ok(ids)
     }
-    /// Why someone stopped a file that's the same as this one, if anyone has.
-    pub async fn stopped_before(&self, id: Uuid) -> Result<Option<String>, Error> {
+    /// The file that somebody stopped and that's the same as this one, if there is one, and why they did.
+    pub async fn stopped_before(&self, id: Uuid) -> Result<Option<(Uuid, String)>, Error> {
         let mut tx = self.begin().await?;
-        let reason = sqlx::query_scalar(
-            "SELECT c.stopped_reason FROM brigalow.fingerprints a
+        let reason = sqlx::query_as(
+            "SELECT coalesce(c.copied_from, c.intake_id), c.stopped_reason FROM brigalow.fingerprints a
              JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value AND b.intake_id<>a.intake_id
              JOIN brigalow.rechecks c ON c.org_id=b.org_id AND c.intake_id=b.intake_id AND c.stopped_reason IS NOT NULL
-             WHERE a.org_id=$1 AND a.intake_id=$2 ORDER BY c.read_at DESC LIMIT 1",
+             WHERE a.org_id=$1 AND a.intake_id=$2 ORDER BY c.copied_from IS NULL DESC, c.read_at DESC LIMIT 1",
         )
         .bind(self.org_id)
         .bind(id)
@@ -500,8 +510,9 @@ impl Whole {
     /// and ones that Brigalow has deleted are left out.
     pub async fn stopped_files(&self, but: Uuid) -> Result<Vec<StoppedFile>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(Uuid, String, String, i64, Vec<u8>)> = sqlx::query_as(
-            "SELECT i.id, i.record->>'name', c.stopped_reason, floor(extract(epoch FROM c.read_at))::bigint, i.content
+        type Row = (Uuid, String, String, i64, Vec<u8>, Option<Uuid>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT i.id, i.record->>'name', c.stopped_reason, floor(extract(epoch FROM c.read_at))::bigint, i.content, c.copied_from
              FROM brigalow.rechecks c JOIN brigalow.script_intakes i ON i.org_id=c.org_id AND i.id=c.intake_id
              WHERE c.org_id=$1 AND c.stopped_reason IS NOT NULL AND i.id<>$2 AND octet_length(i.content) <= 262144
              -- Someone could stop many of their own, to push the ones a reviewer stopped off the end.
@@ -512,12 +523,13 @@ impl Whole {
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
-        let file = |(id, name, reason, at, content)| StoppedFile {
+        let file = |(id, name, reason, at, content, copied_from)| StoppedFile {
             id,
             name,
             reason,
             at,
             content,
+            copied_from,
         };
         Ok(rows.into_iter().map(file).collect())
     }
@@ -810,17 +822,17 @@ impl Whole {
         one: Option<Uuid>,
     ) -> Result<(), Error> {
         let stopped: Vec<(Uuid, String)> = sqlx::query_as(
-            "INSERT INTO brigalow.rechecks AS c (org_id,intake_id,found,found_at,read_by,read_at,stopped_reason)
-             SELECT DISTINCT ON (r.id) r.org_id, r.id, $3, now(), s.read_by, now(), s.stopped_reason
+            "INSERT INTO brigalow.rechecks AS c (org_id,intake_id,found,found_at,read_by,read_at,stopped_reason,copied_from)
+             SELECT DISTINCT ON (r.id) r.org_id, r.id, $3, now(), s.read_by, now(), s.stopped_reason, coalesce(s.copied_from, s.intake_id)
              FROM brigalow.rechecks s
              JOIN brigalow.fingerprints a ON a.org_id=s.org_id AND a.intake_id=s.intake_id
              JOIN brigalow.fingerprints b ON b.org_id=a.org_id AND b.value=a.value AND b.intake_id<>a.intake_id
              JOIN brigalow.sign_requests r ON r.org_id=b.org_id AND r.id=b.intake_id AND r.state='signed'
              WHERE s.org_id=$1 AND s.stopped_reason IS NOT NULL AND ($2::uuid IS NULL OR r.id=$2)
-             ORDER BY r.id, s.read_at DESC
+             ORDER BY r.id, s.copied_from IS NULL DESC, s.read_at DESC
              ON CONFLICT (org_id,intake_id) DO UPDATE SET found=coalesce(c.found,excluded.found),
                  found_at=coalesce(c.found_at,excluded.found_at), read_by=excluded.read_by, read_at=excluded.read_at,
-                 stopped_reason=excluded.stopped_reason
+                 stopped_reason=excluded.stopped_reason, copied_from=excluded.copied_from
              WHERE c.stopped_reason IS NULL
              RETURNING c.intake_id, c.stopped_reason",
         )

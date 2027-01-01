@@ -92,8 +92,36 @@ impl Severity {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What a file's record says if somebody had stopped the same file before. Everybody who can open this one reads it, so it has
+/// nothing from the other one: not why it was stopped, and not whose it was.
+pub const STOPPED_BEFORE: &str = "This same file was signed before, and then someone stopped it";
+/// A finding as it was written down. Up to version 1.121, one about a stopped file had the words of whoever stopped the other one.
+/// They come off here, wherever it's read.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Written {
+    rule: String,
+    severity: Severity,
+    detail: String,
+    #[serde(default)]
+    line: Option<u32>,
+}
+impl From<Written> for Finding {
+    fn from(w: Written) -> Self {
+        let detail = match w.rule.as_str() {
+            "stopped-before" => STOPPED_BEFORE.into(),
+            _ => w.detail,
+        };
+        Self {
+            rule: w.rule,
+            severity: w.severity,
+            detail,
+            line: w.line,
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Written")]
 pub struct Finding {
     pub rule: String,
     pub severity: Severity,
@@ -635,6 +663,21 @@ pub fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_records_lose_what_was_said_about_another_file() {
+        let read = |rule: &str| -> Finding {
+            let old = serde_json::json!({"rule":rule,"severity":"high","detail":"They said: it wipes the server","line":3});
+            serde_json::from_value(old).unwrap()
+        };
+        let stopped = read("stopped-before");
+        assert_eq!(
+            (stopped.detail.as_str(), stopped.line),
+            (STOPPED_BEFORE, Some(3))
+        );
+        assert!(read("anything-else").detail.contains("wipes"));
+        let odd = serde_json::json!({"rule":"x","severity":"high","detail":"","more":1});
+        assert!(serde_json::from_value::<Finding>(odd).is_err());
+    }
     fn report() -> Report {
         Report {
             version: 1,

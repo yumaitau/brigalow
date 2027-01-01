@@ -7,6 +7,12 @@
 -- Each rule reads a setting once, as (SELECT current_setting(...)), and not again for every row. That's over 50 times faster on
 -- a long list. A test checks it.
 
+-- Files that were stopped only because they're the same as one that somebody had stopped. The log says so, and reading it can take a
+-- moment, so it comes before anything that others wait for.
+CREATE TEMP TABLE stopped_copies ON COMMIT DROP AS
+SELECT DISTINCT org_id, (entry->>'subject')::uuid AS id FROM brigalow.audit_entries
+WHERE entry->>'action' = 'script.stopped' AND entry->'details'->>'same_file' = 'true';
+
 -- This changes nearly every table, and the old server can still be answering. A page that reads one of them and then needs another
 -- would wait for this, while this waits for the page. So this takes all of them first. If it can't have them all within a moment, it
 -- lets go of every one, so that pages can finish, and tries again. After about 30 seconds it gives up. Nothing is changed then, and
@@ -59,6 +65,19 @@ CREATE POLICY tenant_isolation ON brigalow.project_roles TO brigalow_app
     WITH CHECK (org_id = nullif(current_setting('brigalow.org_id', true), '')::uuid);
 -- The website can't choose when a role was given, or change one. It takes one away and gives another.
 GRANT SELECT, DELETE, INSERT (org_id, actor, role, project_id, source, given_by) ON brigalow.project_roles TO brigalow_app;
+
+-- The file that somebody did stop, if this one was only stopped because it's the same. What they said was about that file, so only
+-- people who can open that one may read it. For an old one whose other file nobody can tell any more, it's the empty ID.
+ALTER TABLE brigalow.rechecks ADD COLUMN copied_from uuid;
+GRANT UPDATE (copied_from) ON brigalow.rechecks TO brigalow_app;
+UPDATE brigalow.rechecks c SET copied_from = coalesce((
+    SELECT s.intake_id FROM brigalow.fingerprints a
+    JOIN brigalow.fingerprints b ON b.org_id = a.org_id AND b.value = a.value AND b.intake_id <> a.intake_id
+    JOIN brigalow.rechecks s ON s.org_id = b.org_id AND s.intake_id = b.intake_id AND s.stopped_reason = c.stopped_reason
+    WHERE a.org_id = c.org_id AND a.intake_id = c.intake_id
+      AND NOT EXISTS (SELECT 1 FROM stopped_copies o WHERE o.org_id = s.org_id AND o.id = s.intake_id)
+    ORDER BY s.read_at LIMIT 1), '00000000-0000-0000-0000-000000000000')
+FROM stopped_copies o WHERE o.org_id = c.org_id AND o.id = c.intake_id AND c.stopped_reason IS NOT NULL;
 
 -- Who sent a request, so that a rule doesn't have to unpack its whole record. Working it out for every request here would keep
 -- signing waiting for half a minute on a large site. So it starts empty, and `brigalow-admin migrate` fills it in afterwards, a few

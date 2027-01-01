@@ -1407,6 +1407,30 @@ fn like_a_stopped_one() -> PageTemplate {
     page.like = Some(crate::intake::Stopped::sample());
     page
 }
+/// The same, for a reviewer in another team, who can't open that one.
+fn like_one_elsewhere() -> PageTemplate {
+    let mut page = like_a_stopped_one();
+    (page.like, page.like_elsewhere) = (None, true);
+    page
+}
+/// Stopped only because it's the same as a file in another team.
+fn stopped_elsewhere() -> PageTemplate {
+    later(
+        Concern::Stopped,
+        "sam",
+        None,
+        Some(brigalow_store::again::SAME_FILE),
+    )
+}
+#[test]
+fn somebody_in_another_team_hears_that_there_is_more_to_know_and_not_what() {
+    let html = stopped_elsewhere().render().unwrap();
+    assert!(html.contains("has been stopped") && html.contains("Ask an administrator why"));
+    assert!(!html.contains("It has now found something") && !html.contains("<blockquote"));
+    let html = like_one_elsewhere().render().unwrap();
+    assert!(html.contains("Someone stopped a file with this code"));
+    assert!(html.contains("You can’t open that file") && !html.contains("It was called"));
+}
 #[test]
 fn a_page_points_out_other_versions_only_when_there_are_some() {
     let html = |page: PageTemplate| page.render().unwrap();
@@ -1536,6 +1560,7 @@ fn later(
         },
         read: read.map(|r| (r.into(), NOW - 600)),
         stopped: stopped.map(Into::into),
+        copied_from: None,
     };
     let news = crate::again::news(&file, &person(viewer), viewer == "alex", &people(viewer));
     page.steps[1].again = Some((When(NOW - 3600), true));
@@ -2819,6 +2844,8 @@ fn pages() -> Vec<(&'static str, String)> {
             render(page.render())
         }),
         ("script-like-a-stopped-one", render(like_a_stopped_one().render())),
+        ("script-like-one-elsewhere", render(like_one_elsewhere().render())),
+        ("script-stopped-elsewhere", render(stopped_elsewhere().render())),
         ("script-from-a-build", render(from_a_build().render())),
         ("script-build-github", render(from_a_build_folder().render())),
         ("folder-from-a-build", {

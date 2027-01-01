@@ -1578,9 +1578,15 @@ impl Mailer {
                 let Some(file) = now.filter(|f| f.blocked()) else {
                     return Ok(None);
                 };
+                // Who stopped it and why is only for people who can open the file that was said about.
+                let file = crate::again::as_read_by(state, person, file).await?;
                 let mut why = vec![];
-                if let (Some(reason), Some((who, _))) = (&file.stopped, &file.read) {
-                    why.push(("Stopped by", format!("{}: {reason}", name(who))));
+                match (&file.stopped, &file.read) {
+                    (Some(reason), Some((who, _))) => {
+                        why.push(("Stopped by", format!("{}: {reason}", name(who))));
+                    }
+                    (Some(what), None) => why.push(("What happened", format!("{what}."))),
+                    _ => {}
                 }
                 // Something harmful is news even if a person had already stopped it.
                 if file.stopped.is_none() || file.later.concern == Concern::Harmful {

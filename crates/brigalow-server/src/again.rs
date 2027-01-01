@@ -20,7 +20,7 @@ use brigalow_core::{
 };
 use brigalow_crypto::{artifact, office, program};
 use brigalow_store::{
-    again::{Due, LaterFile, Look, Which},
+    again::{Due, LaterFile, Look, Which, SAME_FILE},
     intake::Listed,
     within, Error, Whole, Why,
 };
@@ -430,6 +430,34 @@ pub async fn look(state: &AppState, org: Uuid) -> std::result::Result<Turn, &'st
     }
     Ok(Turn::Looked)
 }
+/// Which of these files this person can open, wherever they are. What somebody said about one is only for them.
+pub(crate) async fn can_open(
+    state: &AppState,
+    p: &Principal,
+    files: &[Uuid],
+) -> std::result::Result<BTreeSet<Uuid>, Error> {
+    if files.is_empty() || p.sees_all() {
+        return Ok(files.iter().copied().collect());
+    }
+    let all = state.store.whole(p.org_id, Why::SameBytes);
+    let known = all.owners(files).await?.into_iter();
+    let theirs = known.filter(|(_, f)| crate::owners::may_open(p, f.project, &f.sent_by));
+    Ok(theirs.map(|(id, _)| id).collect())
+}
+/// What's been found in a file, without what somebody said about another one that this person can't open.
+pub(crate) async fn as_read_by(
+    state: &AppState,
+    p: &Principal,
+    mut file: LaterFile,
+) -> std::result::Result<LaterFile, Error> {
+    if let Some(other) = file.copied_from {
+        if !can_open(state, p, &[other]).await?.contains(&other) {
+            file.stopped = Some(SAME_FILE.into());
+            file.read = None;
+        }
+    }
+    Ok(file)
+}
 /// What a file's page says about something found since it was signed.
 pub(crate) struct News {
     /// Nobody should use it any more.
@@ -591,8 +619,9 @@ async fn halt(
         if !may_stop(state, p, (project, kind), &uploader, maker, owner).await? {
             return refuse(
                 page,
-                "Ask an administrator to stop it",
-                "Nothing was changed. Someone else has uploaded the same file, or looks after a copy of it, and stopping it would stop theirs too.",
+                // The same for every reason. Whether somebody else has this file is nobody's business.
+                "You can\u{2019}t stop this one",
+                "Nothing was changed. Ask an administrator.",
             );
         }
     }
