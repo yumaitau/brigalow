@@ -300,3 +300,51 @@ async fn at_cert_04_a_revoked_certificate_signs_nothing() {
     );
     assert_eq!(count("key.disabled"), 2);
 }
+
+/// Opening a page about keys doesn't read an organisation's whole audit log. Row security can keep an index from being used
+/// without saying so, so this asks the database as the server's own role.
+#[tokio::test]
+async fn at_cert_05_a_long_log_doesnt_slow_down_the_keys() {
+    use brigalow_store::keys::{KEY_EVENTS, REVOKED_CERTIFICATES};
+    let f = fixture().await;
+    let org = f.orgs[0];
+    // Nothing of this is kept.
+    let mut tx = f.admin.begin().await.unwrap();
+    for (action, from, to) in [
+        ("script.downloaded", 1, 20_000),
+        ("key.created", 20_001, 20_020),
+    ] {
+        sqlx::query(
+            "INSERT INTO brigalow.audit_entries (org_id, seq, entry)
+             SELECT $1, n, json_build_object('org_id', $1::uuid, 'seq', n, 'action', $2::text, 'subject', n::text, 'at', 0)
+             FROM generate_series($3::bigint + 1000000, $4::bigint + 1000000) n",
+        )
+        .bind(org)
+        .bind(action)
+        .bind(from)
+        .bind(to)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    for setup in [
+        "ANALYZE brigalow.audit_entries".to_string(),
+        "SET LOCAL ROLE brigalow_app".into(),
+        format!("SELECT set_config('brigalow.org_id', '{org}', true)"),
+    ] {
+        sqlx::query(&setup).execute(&mut *tx).await.unwrap();
+    }
+    for query in [
+        KEY_EVENTS.replace("$2", "'1020005'"),
+        REVOKED_CERTIFICATES.into(),
+    ] {
+        let explain = format!("EXPLAIN {}", query.replace("$1", &format!("'{org}'")));
+        let plan: Vec<String> = sqlx::query_scalar(&explain)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(plan.contains("audit_key_events"), "{plan}");
+    }
+    tx.rollback().await.unwrap();
+}

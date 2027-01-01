@@ -8,6 +8,17 @@ pub struct KeyEvent {
     pub at: i64,
     pub details: serde_json::Value,
 }
+/// `LIKE 'key.%'` has to be there word for word in both of these. It's how Postgres knows that the index `audit_key_events` has
+/// everything they need. A test asks it.
+#[doc(hidden)]
+pub const REVOKED_CERTIFICATES: &str =
+    "SELECT entry->>'subject', coalesce(entry->'details'->'certificate'->>'sha256','') FROM brigalow.audit_entries
+     WHERE org_id=$1 AND entry->>'action' LIKE 'key.%' AND entry->>'action'='key.certificate_revoked'";
+#[doc(hidden)]
+pub const KEY_EVENTS: &str =
+    "SELECT entry->>'actor', entry->>'action', (entry->>'at')::bigint/1000, (entry->'details')::jsonb
+     FROM brigalow.audit_entries
+     WHERE org_id=$1 AND entry->>'subject'=$2 AND entry->>'action' LIKE 'key.%' ORDER BY seq";
 impl Tenant {
     pub async fn key(&self, id: Uuid) -> Result<Option<KeyRecord>, Error> {
         let mut tx = self.begin().await?;
@@ -137,32 +148,25 @@ impl Tenant {
         tx.commit().await?;
         Ok(count)
     }
-    /// Every certificate that its authority has revoked: the key's ID, and the certificate's fingerprint. This reads the
-    /// whole audit log, so ask once and remember the answer.
+    /// Every certificate that its authority has revoked: the key's ID, and the certificate's fingerprint. This reads every
+    /// entry about a key, so ask once and remember the answer.
     pub async fn revoked_certificates(&self) -> Result<Vec<(String, String)>, Error> {
         let mut tx = self.begin().await?;
-        let rows = sqlx::query_as(
-            "SELECT entry->>'subject', coalesce(entry->'details'->'certificate'->>'sha256','') FROM brigalow.audit_entries
-             WHERE org_id=$1 AND entry->>'action'='key.certificate_revoked'",
-        )
-        .bind(self.org_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let rows = sqlx::query_as(REVOKED_CERTIFICATES)
+            .bind(self.org_id)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(rows)
     }
     /// What people have done with one key, oldest first: when it was made, and each request and certificate for it.
     pub async fn key_events(&self, id: Uuid) -> Result<Vec<KeyEvent>, Error> {
         let mut tx = self.begin().await?;
-        let rows: Vec<(String, String, i64, serde_json::Value)> = sqlx::query_as(
-            "SELECT entry->>'actor', entry->>'action', (entry->>'at')::bigint/1000, (entry->'details')::jsonb
-             FROM brigalow.audit_entries
-             WHERE org_id=$1 AND entry->>'subject'=$2 AND entry->>'action' LIKE 'key.%' ORDER BY seq",
-        )
-        .bind(self.org_id)
-        .bind(id.to_string())
-        .fetch_all(&mut *tx)
-        .await?;
+        let rows: Vec<(String, String, i64, serde_json::Value)> = sqlx::query_as(KEY_EVENTS)
+            .bind(self.org_id)
+            .bind(id.to_string())
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         let event = |(actor, action, at, details)| KeyEvent {
             actor,
