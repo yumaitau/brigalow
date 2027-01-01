@@ -33,7 +33,7 @@ What Brigalow 1.118 doesn't do, and what that means for you. None of these has a
 - **No post-quantum algorithms.** There's [a plan](../decisions/0020-post-quantum.md) that depends on Microsoft, the HSM makers and certificate authorities.
 - TLS 1.2 is still accepted.
 - **It only checks whether its signing certificate was revoked if you give it your authority's list.** It can't ask an authority that only answers questions about one certificate at a time (OCSP), use an `ldap` address, or read a list that only has the latest changes or is signed with SHA-1. It doesn't check the timestamp service's certificate, or Azure Artifact Signing's. **It can't call back copies that people already have.** Windows can refuse those, if your computers check.
-- **Releases aren't signed.** You build from source, compare Git's code and one of ours by another route, and check every file against a list.
+- **Releases aren't signed.** The steps to sign one and to check it are tested with a throwaway key, and nobody has a real one yet ([how](releases.md#where-a-signature-would-come-from)). You build from source, compare Git's code and one of ours by another route, and check every file against a list.
 
 ## Handling information
 

@@ -2048,7 +2048,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
             ),
         }
     }
-    // AT-OPS-07: the list of a release's files, signed with the real command, and checked with the ones in the guide.
+    // AT-OPS-09: the list of a release's files, signed with the real command, and checked with the ones in the guide.
     let place = d.join("release");
     std::fs::create_dir_all(place.join("brigalow-folder")).unwrap();
     std::fs::copy(secrets.join("ca.crt"), place.join("publisher-root.pem")).unwrap();

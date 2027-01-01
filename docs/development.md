@@ -120,7 +120,7 @@ brig sign --server https://signing.example --org <uuid> --project <uuid> \
 
 Use `--ca-file` for a private HTTPS CA. Results never overwrite existing files; a successful timestamp is also saved as `<output>.tsr` (DER token). The CLI receives and sends only public metadata and the artifact digest. CMS supports RSA/P-256; raw also supports Ed25519 over SHA-256 digest bytes, not Ed25519ph.
 
-For independent verification, `openssl pkeyutl -verify` checks raw signatures and `openssl cms -verify -binary -inform DER -content artifact.bin -in artifact.cms -CAfile test-ca.pem -purpose any` checks detached CMS. OpenSSL defaults CMS verification to S/MIME purpose; `-purpose any` avoids incorrectly requiring emailProtection on a codeSigning certificate. Brigalow itself requires codeSigning EKU. `openssl ts -verify -token_in` checks the timestamp against the signature bytes and configured TSA CA.
+For independent verification, `openssl pkeyutl -verify` checks raw signatures and `openssl cms -verify -binary -inform DER -content artifact.bin -in artifact.cms -CAfile test-ca.pem -no-CApath -no-CAstore -purpose any` checks detached CMS. OpenSSL defaults CMS verification to S/MIME purpose; `-purpose any` avoids incorrectly requiring emailProtection on a codeSigning certificate. Brigalow itself requires codeSigning EKU. `openssl ts -verify -token_in` checks the timestamp against the signature bytes and configured TSA CA.
 
 ## Approvals and release windows (Phase 4)
 

@@ -33,6 +33,8 @@ jobs:
         run: python3 scripts/test_release_files.py
       - name: Carrying Brigalow to a network without internet
         run: python3 scripts/test_offline.py
+      - name: Whether a version is ready to publish, and its signature
+        run: python3 scripts/test_release_command.py
       - name: Azure pipeline trust guards
         run: python3 deploy/azure/test_pipelines.py
       - name: Azure deployment helper guards

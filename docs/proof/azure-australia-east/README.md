@@ -15,13 +15,13 @@ Made on 23 December 2026 (Australian time) by the test deployment in Azure Austr
 
 ## Check it yourself
 
-You need OpenSSL and [osslsigncode](https://github.com/mtrojnar/osslsigncode). From this folder:
+You need OpenSSL 3.0 or later and [osslsigncode](https://github.com/mtrojnar/osslsigncode). From this folder:
 
 ```bash
 openssl x509 -inform DER -in test-root.der -out /tmp/brigalow-test-root.pem
 osslsigncode verify -CAfile /tmp/brigalow-test-root.pem -in Get-Total.ps1
 openssl cms -verify -binary -inform DER -in release-notes.txt.p7s -content release-notes.txt \
-  -CAfile /tmp/brigalow-test-root.pem -purpose any -out /dev/null
+  -CAfile /tmp/brigalow-test-root.pem -no-CApath -no-CAstore -purpose any -out /dev/null
 ```
 
 For the timestamped scripts, also give the tool your system's trusted roots. The path below is for macOS; on Debian and Ubuntu it is `/etc/ssl/certs/ca-certificates.crt`. The tool fetches the timestamp service's revocation list, so it needs internet access:

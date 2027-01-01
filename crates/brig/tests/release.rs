@@ -1,4 +1,4 @@
-//! AT-OPS-07: a release's list of files, signed by Brigalow's own code with a throwaway key, and checked with the exact
+//! AT-OPS-09: a release's list of files, signed by Brigalow's own code with a throwaway key, and checked with the exact
 //! commands that docs/assurance/releases.md gives to whoever gets it.
 use brigalow_core::Purpose;
 use brigalow_crypto::{certificates, cms, software::Software, Algorithm, Key, KeyBackend};

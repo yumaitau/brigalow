@@ -65,8 +65,10 @@ Use a separately provisioned test project for this step. The disposable demo rem
 
    ```sh
    openssl cms -verify -binary -inform DER -in artifact.cms \
-     -content artifact.bin -CAfile signing-ca.pem -purpose any -out /dev/null
+     -content artifact.bin -CAfile signing-ca.pem -no-CApath -no-CAstore -purpose any -out /dev/null
    ```
+
+   Without `-no-CApath -no-CAstore`, OpenSSL also accepts a signer from any authority that your computer trusts. They need OpenSSL 3.0 or later, so not the `openssl` that comes with a Mac.
 
    Expect `CMS Verification successful`. A required timestamp also produces `artifact.cms.tsr`. A provenance policy produces `artifact.cms.dsse.json`. Verify provenance with the separately pinned attestation key. [Provenance format](attestation-v1.md)
 
