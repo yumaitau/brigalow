@@ -145,6 +145,8 @@ without_review = "plain"           # "nothing" has a person read every script; "
 - **Files that were waiting already keep their rule.**
 - **A version before 1.121 doesn't start with either of them.** Take them out before you go back. New files of that kind then need only what `review_policy` asks for.
 
+**For several teams,** add another `[[intake.bindings]]` for each project that people upload to. Each needs a key and two policies of its own. Who sees which project's files is a matter of roles ([how to keep teams apart](documents/source/admin-guide/01-access.md#keep-teams-apart)). `deploy.py` writes one project only.
+
 On Azure, use `kind = "azure_container_instances"`, which creates and deletes one container per upload. See [the Azure deployment](../deploy/azure/README.md).
 
 `checks_at_once` is how many files Brigalow checks at the same time. Files from folders use at most two thirds of the places, so a folder never holds up someone with one file. However many places there are, no more than 60 MB of files is being checked at once, and a program has the server to itself. If you raise it with `kind = "http"`, make sure your sandbox can keep up.

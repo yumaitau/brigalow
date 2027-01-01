@@ -17,6 +17,24 @@ A role counted for the whole organisation. An approver in Payroll could read and
 7. **The audit log, the SIEM, threat lists, retention and the block list stay closed to people who only have roles in projects.** An entry doesn't say which project it's about, and a block list with files missing would look complete.
 8. **Each kind of email has a rule for who may get it.** The database can't help there: one job writes everybody's email and sees everything.
 
+9. **The wider role wins, and Brigalow says so instead of deciding.** Giving somebody a role in one project takes nothing away. The page says in words what their roles come to. **Users** lists everybody who still sees every project, because taking those roles away is the step that protects.
+10. **Groups give these roles through a list of their own,** `group_projects`, and never through `group_roles`. An older version would read an entry there as a role for everything. It doesn't know the new list, and refuses to start with it.
+11. **A group can't be in both lists.** The server doesn't start. Somebody who moves a group to a team and forgets the old line would otherwise have changed nothing, and would think that they had.
+12. **A project in the list that doesn't exist only gives nobody a role.** It can be made after the server starts, so that's a warning on **Users** and in the log, and no reason to stop.
+13. **Only administrators and auditors for the whole organisation read in a list why an identical file was stopped.** Everybody else finds the reason on the file's page, if they can open the file it was said about.
+
+## What we chose between
+
+| Question | Chosen | Why not the other way |
+|---|---|---|
+| Where to keep people to their projects | A second setting for each transaction, and a second rule on 19 tables | **Views** would mean changing 157 functions, and an older server would break when it lost the right to read the tables. **A second database role** is the same with two sets of rights to keep alike |
+| Take the wider role away when a narrower one is given | No | An administrator who gives Auditor in Payroll to the head of security would cut them off from everything else. Saying who still sees everything is honest, and undoes nothing |
+| One page for teams | No. A team is a project, and roles are on **Users** | A second place to change access is a second place to forget |
+| Save both kinds of role at once | Yes, in one transaction | Somebody who moves to a team would have both, or neither, if the second half failed |
+| Show the audit log to auditors in teams | Not yet | An entry has no project. A table beside the log could say which, without touching the chain |
+| Groups as approvers in a policy | Not yet | A group that gives Approver in a project does most of it |
+| Handing over a file gives access to just that one | Not yet | It would change decision 0022 |
+
 ## How it works
 
 `store.acting_for(person)` is limited, and `store.whole(organisation, why)` isn't. See [reach.rs](../../crates/brigalow-store/src/reach.rs) and migration 0043.
@@ -31,3 +49,7 @@ A file always shows to whoever sent it, also after they've changed teams.
 - People with only Submitter for the whole organisation are limited by the program alone, as before.
 - The webhook and the SIEM hear about every project.
 - Somebody can notice that another person is searching for code, because one search runs at a time.
+- **That an identical copy exists can't be hidden.** A stop has to cover every copy, or the other one stays in use. So somebody who isn't allowed to stop them all has to be told no. They hear nothing about whose it is, where it is or what it's called.
+- Roles from a group count until the next sign-in, which is within an hour.
+- While an older server still runs on the same database, nobody should have such a role. It would fail files that a team's approver approved, turn those people away at sign-in, and put the reason for a stop in emails to other projects.
+- `deploy.py` sets up one project for uploads.

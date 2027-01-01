@@ -24,6 +24,8 @@ Your role is shown beside your name, at the top right. You can have more than on
 | **Administrator** | Manage people and projects, and read the audit log |
 | **Key custodian** | Manage signing keys. Custodians can't upload or approve |
 
+**If it says "in" and a project's name,** such as *Approver in Payroll*, the role counts for that project only. Your organisation keeps teams apart. You see that project's files, and files you sent yourself. Other teams don't see yours. **Everywhere** means every project.
+
 ## Sign in
 
 1. Open your organisation's Brigalow address in a browser.
@@ -61,6 +63,8 @@ You stay signed in for up to an hour. If you leave the page for 15 minutes, it l
 | **Email** | Whether Brigalow's emails are getting through | Administrators and auditors |
 | **Retention** | How long files are kept | Administrators and auditors |
 
+If your roles are only in some projects, you won't see the audit log and the pages below it, or **Users**. **Keys** and **Policies** show your projects', if you're an auditor or a project administrator there.
+
 **Help** is at the top right of every page. It has short versions of these guides.
 
 ## Emails you may get
@@ -95,7 +99,7 @@ Anyone with the **Submitter** role.
 ## Before you start
 
 - **Finish the script.** Changing it after it's signed breaks the signature.
-- **Take out any passwords.** Reviewers, auditors and administrators can read what you upload.
+- **Take out any passwords.** Reviewers, auditors and administrators can read what you upload. If your organisation keeps teams apart, that's your project's reviewers and auditors, and people with those roles for the whole organisation.
 - **Check the file type.** This guide is for `.ps1`, `.psm1`, `.psd1` and `.ps1xml`. For Word, Excel and PowerPoint files, use guide 7. For programs and installers, use guide 9.
 - **Check how it's saved.** If it has letters outside plain English, such as é, save it as *UTF-8 with BOM*. Guide 4 shows how.
 - **Use Windows line endings.** In Visual Studio Code, if it says **LF** at the bottom right, choose it, then **CRLF**. Save it either way. If you don't, opening and saving the signed copy later can break its signature.
@@ -511,7 +515,7 @@ Read what the page says went wrong, then:
 
 ## Who this is for
 
-Anyone with the **Approver** role. You're the last person to look before your organisation puts its name on this script, so take the time you need.
+Anyone with the **Approver** role. If yours is in one project, you review that project's files. You're the last person to look before your organisation puts its name on this script, so take the time you need.
 
 For a Word, Excel or PowerPoint file, read guide 8 as well. For a program or installer, read guide 10.
 
@@ -744,7 +748,7 @@ Nobody can download a file you've stopped, and you can't undo it. Brigalow won't
 
 ## If you find something wrong later
 
-You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it or looks after it now. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If someone else has uploaded the same file, ask an administrator to stop it.
+You can stop a signed file even if you or someone else approved it. Open its page and choose **Stop this file** at the bottom. You need to be a reviewer, an administrator, or the person who uploaded it or looks after it now. Say why. Nobody can download it after that, and you can't undo it. It stops every signed copy of the same file, and Brigalow won't sign that file again. If Brigalow says **You can't stop this one**, ask an administrator. Somebody else may have exactly the same file, and it would be stopped for them too.
 
 Copies already on computers still run, so tell your IT security team as well.
 
@@ -753,6 +757,7 @@ Copies already on computers still run, so tell your IT security team as well.
 - It's your own script. The page says who can decide.
 - The page says it **can't be signed**, because your organisation has turned off the key or its certificate has expired. It comes off your list by itself within a few minutes. Whoever sent it can send it again once there's a new key. **Don't reject it to clear your list,** because a build that sent it would take that as a no to the file itself.
 - Your organisation has named particular reviewers, and you aren't one of them.
+- You sent the file for a project where you aren't an approver. Your role may be for another project.
 - It was blocked. Nobody can approve a blocked script.
 - You're a key custodian. Custodians can't approve anything.
 
@@ -1458,7 +1463,7 @@ When everything's signed, the copies are in an artifact called **signed**. Deplo
 
 You don't need a service connection.
 
-**Who can open the links in the log:** reviewers, auditors and administrators. The build sent those files, not you, so if you only upload, Brigalow says **Page not found**. You don't need the page. The build's log and its summary name every file that isn't signed, with the line and how to fix it, and a reviewer's reason if they said no.
+**Who can open the links in the log:** administrators, and the project's reviewers and auditors. The build sent those files, not you, so if you only upload, Brigalow says **Page not found**. You don't need the page. The build's log and its summary name every file that isn't signed, with the line and how to fix it, and a reviewer's reason if they said no.
 
 **To see what's left of a big move,** look at the summary of the latest build. It counts the files in each state and lists every one that isn't signed. Files that haven't changed keep their result, so fixing one doesn't send the others to a reviewer again.
 
@@ -1747,6 +1752,11 @@ No. It means your organisation accepted this exact file, and nobody has changed 
 
 **Who can see my uploads?**
 You, approvers, auditors and administrators, including project administrators. Other submitters can't.
+
+If your organisation keeps teams apart, people with a role in only one project see that project's files. So another team's reviewers can't open yours. People with one of those roles for the whole organisation still can. If somebody stops a file that another team has as well, that team sees that it was stopped, and not by whom or why.
+
+**I've changed teams. Where are my old team's files?**
+You still see the ones you sent yourself. For the others, ask somebody in that team.
 
 **Can I delete a file I uploaded?**
 No. Brigalow keeps what was signed so it can be checked later. If you uploaded something private, such as a password, tell your administrator and change that password now.

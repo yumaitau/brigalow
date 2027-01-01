@@ -81,7 +81,8 @@ You can't change your own access. Ask another administrator.
 2. Under **Remove or pause access**, choose the red **Block** button with their name on it.
 3. Remove them from the Brigalow groups in Entra ID. **That isn't enough by itself.** Brigalow only hears about it when they sign in. Until then they stay on the list of approvers, and an approval they've given counts for up to 12 hours after they last signed in.
 4. Open **Approvals**. If anything was waiting only for them, ask another approver to look, or ask the author to upload it again. If your files need two approvals, one they've already given stops counting, and someone else has to give it.
-5. If their page says that they look after signed files, hand those to somebody else (SOP 29). It can wait a day. Until then, only administrators and the people who downloaded a file hear if it's stopped.
+5. **If they were in a team,** do SOP 33 as well. Blocking them is the same, but the team may now have nobody who can approve.
+6. If their page says that they look after signed files, hand those to somebody else (SOP 29). It can wait a day. Until then, only administrators and the people who downloaded a file hear if it's stopped.
 
 **Check it worked.** Their page says they're blocked. They're signed out at once, and API tokens they made have stopped working.
 
@@ -222,6 +223,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Do they still work here, in the same job?
    - Have they used it in the last three months? Sort the list by **Days since then**.
    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
+   - **If you keep teams apart,** is everybody who sees every project's files meant to? The last column says **Every project** for them, and **Users** lists them above the people.
    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. It also shows if somebody else signs in with a leaver's address now. Put those right.
 4. Change or block people with SOPs 2 and 3.
 5. **See who approves whom.** Open **Scripts**, **Signed files**, then **Who approves whom**. It shows how often each reviewer approved each author in the last 90 days, how often it went the other way, and how many were approved within a minute of being ready.
@@ -749,6 +751,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
 | A GitHub build that has to come from a protected branch | Earlier versions check that too, with the same file. Keep using the new version's folder for `deploy`: the older tool doesn't know `allow_unprotected_branch`, and would put it in the rule, so that build would be refused | The same |
 | A rejection that was taken back as a mistake | Before 1.97, it says **Couldn't finish**. It can still be sent again | Lost |
 | Who looks after signed files, how often owners are asked, and what they answered (from 1.121) | Kept | **Lost, and the next upgrade doesn't bring it back.** Before you go back, open **Audit log**, search for `script.owner_changed`, and choose **Download for Excel**. It says who was given which file. Note the number of months on **Retention** too. After the next upgrade, hand the files over again (SOP 29) and set the months. The answers stay only in that download and in your SIEM, so owners are asked again |
+| Roles in one project (from 1.122) | Every version from 1.122 on has them. 1.121 and earlier can't run on this database | **Lost, and nobody with only such roles can get in.** Do SOP 34 first |
 | What the newer version added, such as columns and warnings | Gone from the pages. It's all there again when you upgrade the next time | The feature comes back with the next upgrade. What people entered in it doesn't |
 
 **If it runs but isn't right, go back.** If **Overview** says that files are waiting for a service, wait until they're signed if you can. Versions before 1.93 don't know about waiting, so those files would fail there and need another upload and approval.
@@ -759,7 +762,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
    ```
 
-2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are eight so far. `--macro-policy` and `--program-policy` came with 1.121: if you use them and you're going back to an earlier version, take them out of `app-command`, and add `--turn-off macro-policy,program-policy` for this one run, with only the ones you had. **Look at the number of approvers first.** The older version uses the review policy for every new file, so a program that needed two people may then need one. If that isn't good enough, switch to a review policy with two approvers before you go back (SOP 7), or turn programs off. Files that already wait keep the rule they have. A second `--tsa` came with 1.120: if you have more than one and you're going back to an earlier version, leave only the first in `app-command`, and add `--turn-off second-tsa` for this one run. `--revocation-list` came with 1.116: if you use it and you're going back to 1.115 or earlier, take it out of `app-command`, and add `--turn-off revocation-list` for this one run. `--marking` came with 1.113: if you use it and you're going back to 1.112 or earlier, put `--marking off` in `app-command`. `--second-person` came with 1.112: if you use it and you're going back to 1.111 or earlier, put `--second-person off` in `app-command`. Policies that still wait aren't used by the older version. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
+2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are nine so far. `--teams` came with 1.122: if you use it and you're going back to an earlier version, do SOP 34. `--macro-policy` and `--program-policy` came with 1.121: if you use them and you're going back to an earlier version, take them out of `app-command`, and add `--turn-off macro-policy,program-policy` for this one run, with only the ones you had. **Look at the number of approvers first.** The older version uses the review policy for every new file, so a program that needed two people may then need one. If that isn't good enough, switch to a review policy with two approvers before you go back (SOP 7), or turn programs off. Files that already wait keep the rule they have. A second `--tsa` came with 1.120: if you have more than one and you're going back to an earlier version, leave only the first in `app-command`, and add `--turn-off second-tsa` for this one run. `--revocation-list` came with 1.116: if you use it and you're going back to 1.115 or earlier, take it out of `app-command`, and add `--turn-off revocation-list` for this one run. `--marking` came with 1.113: if you use it and you're going back to 1.112 or earlier, put `--marking off` in `app-command`. `--second-person` came with 1.112: if you use it and you're going back to 1.111 or earlier, put `--second-person off` in `app-command`. Policies that still wait aren't used by the older version. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
 3. Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you're going back to.
    - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That's all.
    - **If you made a policy with SHA-384 or SHA-512** and you're going back to 1.114 or earlier, treat it as a Yes, even if nobody has used that policy. Those versions can't read it, and pages such as **Policies** would stop working.
@@ -1623,3 +1626,106 @@ Brigalow asks the owners and writes down what they say. **It doesn't stop anythi
 **If it goes wrong.** If an owner stopped a file that somebody needs, it can't be brought back. Somebody has to change it a little, such as a comment, and have it checked and approved as a new file.
 
 **Record.** The spreadsheet, the two numbers, what was stopped, and why anything is still overdue.
+
+# Set up a new team
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Give a team a project of its own, so that other teams don't see its files |
+| Who | Administrator, with a key custodian and whoever runs the server |
+| When | A team asks, with a ticket |
+| Time | 30 minutes, without the wait for a certificate |
+:::
+
+**Before you start.** Get a list of who uploads, who approves and who checks, from the team's manager. You need two approvers who don't only approve each other's files. Check that no old server is still running if you've just upgraded to 1.122. The *Administrator Guide*, guide 15, says what other teams can still find out. Make sure that the team knows.
+
+1. On **Overview**, choose **Create a project**. Note the project's ID from its page.
+2. Have a key custodian add a key for it and load a certificate (*Administrator Guide*, guide 4).
+3. Make its two policies on **Policies**.
+4. Have the project added to the server's settings, under `[[intake.bindings]]`, and Brigalow restarted. If groups give the roles, add them to `group_projects` in the same change.
+5. Without groups: open each person's page on **Users**, open **Roles in one project**, and tick their roles.
+6. **On the same page, untick their roles for the whole organisation, and choose Save access.** If a group gives one, take them out of it in your sign-in service, then choose **Only sign them out**.
+
+**Check it worked**
+
+- On **Users**, open the line that says how many people see every project's files. Nobody from the team is there.
+- **Check who has these roles** says nothing about the project.
+- Somebody from the team uploads a harmless script and gets it signed. Then they upload one that needs a person, and a colleague approves it.
+- They open the address of a file from another project. It says **Page not found**.
+
+**If it goes wrong.** If people lose access that they need, give them back what they had. The spreadsheet from **Users** before the change says what that was. Nothing about their files changes.
+
+**Record.** The ticket, the project's name and ID, who has which role, and who checked it.
+
+# Move somebody to another team
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Close the old team's files to somebody, and open the new one's |
+| Who | Administrator, plus whoever manages groups |
+| When | On the day they change |
+| Time | 5 minutes |
+:::
+
+1. Open **Users** and choose their name.
+2. If the page says that they look after signed files, choose a **New owner** from the old team, then **Hand over**. Do this first. Afterwards they may not be able to open them.
+3. Under **Roles in one project**, untick the old project's roles, tick the new one's, and choose **Save access**. They're signed out straight away, in every browser.
+4. **If a group gives the role,** change their groups in your sign-in service, then choose **Only sign them out**.
+5. Ask them to sign in again.
+6. Open **Approvals**. If they'd approved a file of the old team that isn't signed yet, that approval stops counting. Ask another approver there to look.
+7. On **Users**, look whether **Check who has these roles** now names the old project.
+
+**Check it worked.** **What their roles come to**, on their page, names only the new project. They open **Scripts**, and the old team's files aren't there, apart from ones they sent themselves.
+
+**What they keep.** They still see files that they sent for the old team, and every copy that they've downloaded. If that isn't acceptable, give them a new account, and block the old one.
+
+**Record.** The ticket, both projects, and who took over their files.
+
+# When somebody leaves a team
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Close everything to a leaver, and keep the team able to work |
+| Who | Administrator |
+| When | On the day they leave, straight after SOP 3 |
+| Time | 10 minutes |
+:::
+
+1. **Block them first** (SOP 3). One block closes every project at once, whichever roles they had.
+2. Take them out of every group that gives a role, also the ones for single projects. They're on **Users**, under **Groups that give a role in one project**.
+3. Look at **Check who has these roles** on **Users**. If the project has only one approver left, or nobody who can upload, ask the team's manager who takes over, and give them the role in that project. **Don't give somebody the Approver role for the whole organisation only to fill the gap.** They'd see every team's files.
+4. On **Policies**, look whether a policy of the project names them as a reviewer. If it does, make a new one (SOP 7), because a policy can't be changed.
+5. Hand over the signed files they look after (SOP 29). The new owner needs a role in each file's project. If files belong to several projects, hand over each project's files by itself.
+
+**Check it worked.** Their page says **Blocked**. **Users** has nothing about the project under **Check who has these roles**.
+
+**Record.** The ticket, who took over, and the new policy if you made one.
+
+# Stop using teams, or go back to a version without them
+
+::: card
+| Procedure | |
+|---|---|
+| Purpose | Go back to roles for the whole organisation, without locking anybody out or showing files by accident |
+| Who | Administrator, and whoever runs the server |
+| When | You don't want teams any more, or you have to go back to a version before 1.122 |
+| Time | 20 minutes, and the time that SOP 14 takes |
+:::
+
+**Before you start.** Ask whoever owns the system whether everybody may see every team's files again. That's what a role for the whole organisation means. **If they may not, don't give those roles back,** and accept that the people in teams can't get in on the older version.
+
+1. Open **Users** and choose **Download for Excel**. Its last columns say who had which role in which project. The older version can't tell you, and the next upgrade doesn't bring them back if the database goes back too.
+2. Check that two administrators have that role for the whole organisation. They're the way back in.
+3. **Take the list of groups out of the settings.** It's `group_projects` in the identity file. On Azure, take `--teams` out of `app-command`, and add `--turn-off teams` for this one run. An older version won't start with it.
+4. Restart Brigalow. Each person loses the roles from those groups at their next sign-in.
+5. For each person who's allowed to see everything, tick their roles for the whole organisation on **Users**, and untick the ones in projects.
+6. **If you're going back to an older version,** go on with SOP 14, "If it runs but isn't right, go back". Version 1.122 changes the database, so you need the copy from before the upgrade. That copy has the roles of that time. Compare them with your spreadsheet before you let people in: somebody you moved into a team since has their old role for the whole organisation there.
+
+**Check it worked.** **Users** has no line about people who see every project's files, and no section for groups of one project. On an older version, look at who's under **Waiting for access**. Those are the people who only had roles in projects.
+
+**If it goes wrong.** If the older version doesn't start, and the log says that the identity file has an unknown field, step 3 was missed.
+
+**Record.** The change number, the spreadsheet, and who decided that people may see everything again.

@@ -245,7 +245,7 @@ Entra ID doesn't list the groups of anyone in more than about 200, so those peop
 - **For one or two people,** give them roles on the **Users** page. That works for every role except **Key custodian**.
 - **For everyone,** have Entra ID send only the groups Brigalow uses:
 
-  1. In the Microsoft Entra admin centre, open **Enterprise applications**, then **Brigalow**, then **Users and groups**. Add the four groups. This needs Entra ID P1.
+  1. In the Microsoft Entra admin centre, open **Enterprise applications**, then **Brigalow**, then **Users and groups**. Add the four groups, and each one in your `--teams` file if you have one (*Administrator Guide*, guide 15). This needs Entra ID P1.
   2. Then change what the app asks for:
 
      ```bash

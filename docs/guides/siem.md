@@ -103,7 +103,7 @@ We [tested this with real Azure logs](../proof/operations/README.md). In [a late
 | `TimeGenerated` | When it happened, in UTC |
 | `Seq` | Entry number, with no gaps |
 | `Actor`, `ActorName`, `ActorLogin` | Who did it. `Actor` never changes; names can |
-| `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed`. `retention.changed` means someone chose how long to keep files, and `script.deleted` is one file going at the end of its period. `pipeline.refused` is a build pipeline that wasn't let in. The ones that start with `script.` cover every kind of file, including Office files, programs and installers |
+| `Action` | What they did, such as `script.uploaded`, `approval.decided` or `access.changed`. `access.projects_changed` is a role in one project. `retention.changed` means someone chose how long to keep files, and `script.deleted` is one file going at the end of its period. `pipeline.refused` is a build pipeline that wasn't let in. The ones that start with `script.` cover every kind of file, including Office files, programs and installers |
 | `Subject` | What they did it to |
 | `Details` | More about it, such as file names, ticket numbers, where a program came from and reviewers' reasons. `Details.build` is what the build system vouches for about a file that a build sent: its `repository`, `ref`, `commit`, `environment`, `workflow` and `run`. It never has the file itself. An entry about a file that was signed before a threat list named it includes the address that matched |
 | `Details.network_address` | Where the request came from, if the site is set up to record that |

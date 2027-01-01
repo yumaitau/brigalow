@@ -382,6 +382,8 @@ Entra ID says who someone is and which groups they're in. Brigalow turns groups 
 | Administrator | Manage people and projects, and read the audit log | Change their own access, or manage keys |
 | Key custodian | Manage keys | Upload or approve, ever |
 
+**A role counts for the whole organisation, or for one project.** Submitter, Approver, Auditor and Project administrator can be given for one project, by an administrator or by a group. People who only have such roles see that project's files and what they sent themselves. The database leaves out the rest. The audit log, threat lists, retention, email and **Users** stay closed to them, because those are about the whole organisation. If somebody has both kinds, the wider one counts. `docs/decisions/0023-teams.md` has the reasons, and the *Administrator Guide*, guide 15, how to use it.
+
 Before a decision, and before anything that gives someone or something more power, Brigalow sends the browser through sign-in again unless the last answer is under five minutes old. What the person sent waits in the server's memory, tied to that browser and that account, and is used only if the new answer still has every role they had. This needs no directory permission, so there's no standing right to read your groups. The choice is explained in `docs/decisions/0017-checking-access-again.md`. When a file needs two approvals, whoever gave the first is checked again when the last one comes, from what their latest sign-in showed. `docs/decisions/0018-two-approvals.md` says exactly what that does and doesn't guarantee.
 
 Pipelines use a short-lived identity from the build system, or an API token limited to one project and one policy. They can upload, but risky scripts, and all Office files, programs and installers, still wait for a person. They can never approve.
@@ -492,6 +494,8 @@ A fingerprint can't be turned back into a file.
 |---|---|---|
 | One copy at a time | A short interruption for upgrades | Upgrade outside busy hours |
 | The usual sandbox is Linux | Windows-only commands can't be tried, so they go to a reviewer | Expect more reviews for administration scripts, or turn on the Windows sandbox (SOP 23). It takes about six minutes a script and doesn't see everything |
+| An auditor with a role in one project can't read the audit log | An entry doesn't say which project it's about | Have an auditor for the whole organisation look something up |
+| The Azure tool sets up one project for uploads | Several teams that each upload need an installation whose settings you write yourself | Use `[[intake.bindings]]` with Docker or Kubernetes |
 | Files are kept until an administrator chooses a period | Uploads build up | Agree a period with your records team, then set it (SOP 21) |
 | Signed checkpoints with a Key Vault key have only been tested with a stand-in | Our Azure templates don't set them up | Connect a SIEM |
 | Malware signatures refresh only when the image is rebuilt | They can go out of date | SOP 12 |
@@ -526,6 +530,7 @@ The likelihoods are our judgement. Replace them with your own.
 | A person approves every macro, and compiled code is removed | Brigalow can't run macros, and the compiled copy can differ from what was read | `docs/decisions/0006` |
 | A person approves every program and installer, and the uploader says where it came from | Nobody can read a finished program, and the sandbox can't run one | `docs/decisions/0007` |
 | Files past their review date stay signed | A forgotten email mustn't break somebody's script. They're listed as overdue instead | `docs/decisions/0022` |
+| Roles in one project, and the database keeps to them | Large organisations have teams that may not know about each other's work | `docs/decisions/0023` |
 | Files that are already signed are refused | Signing again would put your name where the maker's was | `docs/decisions/0007` |
 | Old files are deleted only after an administrator chooses a period, and only the file goes | Records rules differ, and people still need to see why something was signed | `docs/decisions/0008` |
 | Key custodian comes only from the identity provider | Running the site should never lead to the keys | `docs/threat-model.md` |
@@ -568,6 +573,7 @@ Each test is described in `docs/acceptance-tests.md` in the repository.
 | `[key_vault]` | The vault's address, and which keys belong to which project |
 | `[intake.scanner]` | How sandboxes are started |
 | `[[intake.bindings]]` | Which policies the portal uses, with another one for Office files (`macro_policy`) or programs (`program_policy`) if you like, and whether it accepts Office files (`macros`), and programs and installers (`programs`) |
+| `group_projects` | In the identity file, beside `group_roles`: which group gives which role in which project. Empty unless you set it |
 | `[tsa]` | The timestamp service and its certificate. For two to four services, asked in order, `[[tsa]]` for each |
 | `[[trust_anchors]]` | Root certificates that signing certificates must lead to |
 | `[[siem]]` | Where to send the audit log |

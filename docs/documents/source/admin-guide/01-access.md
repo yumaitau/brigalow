@@ -11,6 +11,8 @@
 
 You can use both. A person has every role they get from either place, so taking a role away means checking both.
 
+**A role counts for every project, unless you give it in one project only.** Guide 15 says how to keep teams from seeing each other's files.
+
 **Key custodian always comes from a group.** It controls the signing keys, so running the site never leads to the keys.
 
 **Auditor and Project administrator are given on the Users page.** The Azure installation sets up four groups, and these two roles don't have one.
@@ -234,6 +236,8 @@ Whoever uploaded a file can withdraw it until the last approval comes, with **Wi
 | Manage signing keys | | | | | | Yes |
 
 "Never" means the restriction wins even if the person has another role that would allow it.
+
+The table is about roles for the whole organisation. With a role in one project, people can do the same for that project only, and the audit log stays closed to them (guide 15).
 
 ## Rules nobody can get around
 
@@ -884,6 +888,7 @@ For Sentinel on Azure, add `--sentinel` when you deploy. The Azure deployment to
 | A build sent a file from a branch you don't expect | `script.uploaded`, with `Details.build.ref` and `Details.build.repository` | `Details.build` is what the build system vouches for, and it has the commit too. It's missing for a person or an API token |
 | Someone's access changed in Brigalow | starts with `access.` | New approvers and administrators matter |
 | Someone signed in with a new name or address | `person.renamed` | Usually a marriage or a new address. Look closely if the new name is like an approver's or an administrator's. `Details.was` has the old one |
+| Someone got or lost a role in one project | `access.projects_changed` | `Details.roles` and `Details.was` have each role with its project. A role from a group isn't there |
 | Someone joined a Brigalow group | In Entra ID's own audit log, not Brigalow's | It gives them the same power, and Brigalow can't see it happen |
 | A key changed | starts with `key.` | This should only happen when you've planned it |
 | A policy was created | `policy.created` | It could lower the number of approvals. `Details.name` says which policy, and `Details.approvals` how many people have to approve. Look closely at a 0. If you ask for a second person, `Details.proposed_by` is the first one |
@@ -1938,6 +1943,7 @@ For the help desk. You need the computer, or someone at it, and the script's pat
 |---|---|---|
 | The page won't load, or says access is denied | The person's network isn't on the allow list | Add the range (SOP 6) |
 | Microsoft says the reply address doesn't match | The app registration's address is wrong | Compare it with the *Azure Deployment Guide*, section 6 |
+| People see files of another team, or have lost a team's files | Their roles for the whole organisation, and in projects | The table at the end of guide 15 |
 | **You don't have access yet** | No role | Give them one, or add them to a group |
 | Someone in the right group has no roles | They joined after signing in. Or they're in more than about 200 groups, and Entra ID didn't list them. Their page on **Users** says if that's why | Ask them to sign in again. If that doesn't help, give the role on the **Users** page |
 | Every build stops, and says it's **set up for a signing policy that uploads don't use now** | The signing key was replaced, and the build still has its old API token, or its old policy in `pipelines.json` | Steps 10 and 11 of SOP 8 |
@@ -1990,3 +1996,173 @@ Common causes are a stopped database, a key turned off in the vault, or a change
 **With your own HSM,** Brigalow connects again by itself after the HSM restarts or the network breaks. That can take a few seconds after the HSM is back, and files that wait are signed within ten minutes. Sometimes **a person is needed: if the HSM refuses the PIN, or doesn't say why it didn't accept five logins in a row.** For a refused PIN, Brigalow tries it once and then stops, because more tries could lock the account. The log then says **the HSM didn't accept the login, so Brigalow has stopped trying**. Ask whoever runs the HSM what happened to the PIN, put the right one in the server's settings, and restart Brigalow after that and not before. When nobody knows why the logins failed, check the HSM first and then the PIN. **Stop Brigalow before anybody changes the PIN,** so that it never tries the old one. We've tried this with a software HSM, and not with any maker's.
 
 If someone removed Brigalow's permission to the key, `deploy --stage azure` puts it back (*Azure Deployment Guide*, section 5). If the database has stopped or is damaged, see SOP 15.
+
+# Keep teams apart
+
+Without this, everybody with the Approver, Auditor, Project administrator or Administrator role sees every file that anybody sent. With teams, people only see their own project's files. You don't have to use it, and nothing changes until you give somebody a role in one project.
+
+## What a team is
+
+A team is a **project** with people who only have roles in it. There's nothing else to set up, and no page called "teams".
+
+| Role in one project | What they see | What they can do there |
+|---|---|---|
+| **Submitter** | Files they sent themselves | Upload files and download the signed copies |
+| **Approver** | Every file in the project | Decide about them, never about their own |
+| **Auditor** | Every file in the project, its keys and policies, who downloaded what, the numbers, and who approves whom | Change nothing |
+| **Project administrator** | Every file in the project, its keys and policies | Make policies for the project. Not projects |
+
+**Administrator** and **Key custodian** are always for the whole organisation. An administrator gives out the roles, and a custodian has to know everything that a key signed.
+
+One person can have different roles in different projects, such as Approver in Payroll and Submitter in Finance. At the top of each page, people read which roles they have and where.
+
+::: warning
+**A role for the whole organisation always wins.** Somebody who is an Approver for the whole organisation and an Auditor in Payroll sees every project's files and can approve in all of them. Giving somebody a role in one project never takes anything away. You have to take the wider role away yourself.
+:::
+
+## Set up a team
+
+Do these in order. Whoever already works in Brigalow keeps their access until the last step.
+
+1. On **Overview**, choose **Create a project** and give it the team's name. Its page shows the project's ID. Whoever runs the server needs that in step 4.
+2. Ask a key custodian to add a key for the project on **Keys**, and to give it a certificate (guide 4). A key belongs to one project, so each team that uploads files needs its own.
+3. Make the project's policies on **Policies**, as in guide 3: one that signs by itself, and one that needs approval. For the second, **Anyone with the Approver role** is usually right. It means approvers in this project, and any for the whole organisation. If you name people instead, only approvers in this project can be chosen, so give them that role first (step 5).
+4. Ask whoever runs the server to let people upload to the project. In `config.toml`, that's one more block, with the names of the two policies. Then restart Brigalow:
+
+   ```toml
+   [[intake.bindings]]
+   org = "11111111-1111-4111-8111-111111111111"
+   project = "22222222-2222-4222-8222-222222222222"
+   auto_policy = "payroll-auto"
+   review_policy = "payroll-review"
+   macros = false
+   programs = false
+   without_review = "plain"
+   ```
+
+5. Give people their roles. Open **Users**, choose a name, and open **Roles in one project**. Tick what they need beside the project, and choose **Save access**. They're signed out, and it counts from their next sign-in. Give each team at least two approvers, because nobody can approve their own files, and somebody who can upload.
+6. **Take away their roles for the whole organisation.** Untick them on the same page. You can do steps 5 and 6 in one save. If a group gives the role, take the person out of that group, then choose **Only sign them out**.
+
+::: warning
+**Step 6 is the one that keeps teams apart.** Until it's done, those people see every project's files, whatever you ticked in step 5.
+:::
+
+**On Azure,** our deployment tool sets up one project that people can upload to. It can't add a second one yet, so steps 2 and 4 need an installation whose `config.toml` you write yourself. On Azure, you can still keep people to that one project, which closes the audit log and the other pages below to them.
+
+## Give roles with groups
+
+A group in your sign-in service can give a role in one project. Whoever runs the server adds it to the settings. **It has a list of its own, `group_projects`,** beside `group_roles` in the identity file, under `human`:
+
+```json
+"group_roles": {
+  "signing-admins": "org_admin",
+  "signing-custodians": "key_custodian"
+},
+"group_projects": [
+  { "group": "payroll-approvers", "role": "approver", "project": "22222222-2222-4222-8222-222222222222" },
+  { "group": "payroll-staff", "role": "submitter", "project": "22222222-2222-4222-8222-222222222222" }
+]
+```
+
+| | |
+|---|---|
+| `group` | The group exactly as your sign-in service names it. Entra ID sends the group's ID |
+| `role` | `submitter`, `approver`, `auditor` or `project_admin` |
+| `project` | The project's ID, from its page |
+| Without the setting | Empty. Groups then only give roles for the whole organisation, as before |
+| The most | 2,000 entries. One group can be there more than once, for other roles or projects |
+
+- **Docker:** `identity.json` in the folder with the configuration. Restart Brigalow after you change it.
+- **Kubernetes:** the same file, in the Secret that `existingSecret` names. Restart the pod, because it reads the file when it starts.
+- **Azure:** put only the list in a file, such as `teams.json` in your private folder, and add `--teams "$W/teams.json"` to `app-command`. Keep it there: a later run without it stops and changes nothing. We haven't tried this in Azure yet. If Entra ID sends only the groups that are assigned to the app (*Azure Deployment Guide*, section 6), assign these too.
+
+**What's in the list shows on Users,** near the bottom, under **Groups that give a role in one project**.
+
+| What happens | What Brigalow does |
+|---|---|
+| Somebody joins or leaves a group | It hears at their next sign-in, which is within an hour. Each sign-in replaces what the groups gave before. Roles that an administrator gave stay |
+| An entry has a project that isn't there | Nobody gets that role. **Users** and the server's log say which ID it is |
+| The project's ID is right, but it's another team's | That's the one they get. Check the list on **Users** |
+| A group is in `group_roles` and `group_projects` | **Brigalow doesn't start,** and says which entry. Everybody in the group would have had the role for the whole organisation. Keep it in one of the two |
+| An entry has another mistake, such as `org_admin` as its role | Brigalow doesn't start, and says which entry |
+| Somebody is in more than about 200 groups | The sign-in service leaves their groups out, so none gives them a role, here either. **Users** says so beside their name. Give them their roles there, or have the service send only Brigalow's groups (*Azure Deployment Guide*, section 6) |
+
+## Move from today's roles to teams
+
+You don't have to do it in one day. People who still have a role for the whole organisation work as before.
+
+1. Open **Users** and choose **Download for Excel**. Keep it as your record of how things were.
+2. Decide who belongs to which team. Keep two administrators, and at least one auditor for the whole organisation, because only they can read the audit log.
+3. Do one team first: the steps under *Set up a team*. Then check it, as below.
+4. Do the next one. With groups, make new ones for each team. Don't reuse one that's in `group_roles`.
+
+**Files from before stay where they are.** Each belongs to the project it was sent to, and that can't be changed. If everybody used one project until now, everybody who gets a role in it sees all of those files. To have a fresh start, make a new project for each team, and give only a few people a role in the old one.
+
+**Files that wait for approval** go on waiting. Approvers in the file's project can decide. If somebody had approved one that needs two, and isn't an approver there any more, that approval stops counting and others are asked.
+
+**Look at who looks after signed files.** Somebody who loses access to a project can't answer for its files any more, except ones they sent. Their page on **Users** says how many they look after. Hand those over (guide 2).
+
+## Check that it works
+
+1. Open **Users**. Once there are teams, a line above the people says how many see every project's files. Open it. **Everybody on that list sees everything,** so only people who should be there are. Everybody with a role for the whole organisation is there, with what it lets them see.
+2. Look at **Check who has these roles**. It says which projects have nobody who can approve, only one, or nobody who can upload.
+3. Choose **Filter** and a project. That's everybody with a role in it, and where each role comes from.
+4. Open one person's page. **What their roles come to** says in words which files they see.
+5. **Sign in as somebody in the team,** or sit beside them:
+   - **Scripts** and **Signed files** have their project's files and no others. Searching for the name of another team's file finds nothing.
+   - The address of another team's file says **Page not found**, the same as an address that never existed.
+   - The menu has no **Audit log**, **Users**, **Threat lists**, **Email** or **Retention**.
+
+**Download for Excel** on **Users** gets three more columns once there are teams: roles in one project from groups, the ones given in Brigalow, and **Whose files they can see**. Use that for your access review.
+
+## What stays visible to other teams
+
+Files, file names, people's names beside them, tickets and reasons stay with their team. A few things don't, and you should know them before you rely on this:
+
+- **That a file was stopped.** Stopping covers every copy of a file, whichever team has it, because a harmful file is harmful everywhere. The other team sees that theirs was stopped, and not by whom, why, or where the other copy is.
+- **That another copy exists.** Somebody who tries to stop their own file, while another team has exactly the same one, hears that they can't and has to ask an administrator. Nobody can hide that without leaving the other copy in use. They don't hear whose it is, where it is or what it's called.
+- **A file that has the code of a stopped one.** A reviewer hears that there is one, and not which.
+- **Everybody with a role for the whole organisation** sees the names of all projects. That includes somebody with only Submitter for the whole organisation. They see only their own files, can send to every project, and see requests that were sent from a command line with only a fingerprint, for every project.
+- **Your SIEM** gets every audit entry, and **webhooks** tell your other system about every project. So whoever reads those sees all teams. So does whoever runs the server or the database.
+- **That Brigalow is busy.** Files from all teams wait in one queue, and only one search for code runs at a time.
+- **Somebody who changes teams still sees files they sent themselves,** also for their old team. Copies that people downloaded are theirs to keep.
+
+## What's closed to people in teams
+
+These are about the whole organisation, so they need a role for all of it. People in teams don't see them in the menu:
+
+| Closed | Why |
+|---|---|
+| The audit log and its downloads | An entry doesn't say which project it's about. An auditor in a team can't read it in this version |
+| The list of blocked files for App Control | With some files missing it would look complete, and computers would run the rest |
+| **Threat lists**, **Email**, **Retention** and the SIEM page | They count or name things from every project. A file's own page still says if it's on a threat list |
+| **Users**, making projects, and handing files over | Only administrators |
+| Keys: making, activating and turning them off | Only key custodians |
+
+## Go back
+
+**To stop using teams,** give people back their roles for the whole organisation, then untick the ones in projects. Take `group_projects` out of the settings and restart. Files stay where they are. Each person sees everything again from their next sign-in.
+
+**To go back to a version before 1.122,** follow SOP 34. Two things are different from other versions:
+
+- **The list of groups has to come out of the settings first.** An older version doesn't know `group_projects`, and won't start with it.
+- **People who only have roles in projects can't get in there.** An older version doesn't know those roles. It says that they have no access yet, and lists them as waiting for it. That's the safe side: it never shows them more.
+
+## When you upgrade
+
+Nothing changes for anybody until you give out the first role in a project. The person's page in **Users** has one new closed section, **Roles in one project**.
+
+::: warning
+**Don't give out roles in projects while an old server is still running,** such as during an upgrade with two copies, or before the last one has stopped. An old server fails a file that a team's approver has approved. It turns people in teams away at sign-in, and tells administrators by email that they're waiting for access. Its emails about a stopped file also give the reason to people who have the same file in another project.
+:::
+
+## If something isn't right
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| Somebody in a team still sees other teams' files | They have a role for the whole organisation too | Open their page. **What their roles come to** says which one. Take it away, in the group if that's where it comes from |
+| **You don't have access yet**, and they were in a team yesterday | They left the group, or are in too many | Look at their page on **Users**. It says if their groups were left out |
+| **Nobody can upload to** a project **yet** | The server's settings don't name the project | Step 4 under *Set up a team* |
+| Nobody can approve a file | The project has no approver besides whoever sent it, or the policy names people who've left | Give somebody the role there. If the policy names people, make a new one (SOP 7) |
+| The server doesn't start, and the log names **human.group_projects** | A mistake in that entry. The message says what | Correct it. On Azure, the old copy keeps running until then. With Docker or Kubernetes, the site is away |
+| A key custodian was given **Approver** in a project, and can't approve | A custodian never uploads or approves, whatever other roles they have | Give the role to somebody else |

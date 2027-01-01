@@ -12,6 +12,13 @@ What Brigalow 1.121 doesn't do, and what that means for you. None of these has a
 - **One person can do some things alone:** API tokens and roles need one administrator. So do policies, and keys need one key custodian, unless you turn on a second person for those two. Opening a release window for an offline key always takes one custodian. If email is on, every administrator hears about most of them.
 - **Brigalow can't tell that two accounts belong to one person,** or who wrote a file that came from a build or through an API token.
 
+- **Teams are only kept apart from people who have no role for the whole organisation.** Brigalow lists those on **Users**, and doesn't take the roles away by itself.
+- **Some things can't be hidden between teams.** Stopping a file stops every copy, so another team with the same file sees that. Somebody who can't stop their own file learns that there's another copy. They don't hear whose, where or why. Your SIEM and webhooks hear about every team ([the whole list](../documents/source/admin-guide/01-access.md#what-stays-visible-to-other-teams)).
+- **An auditor in a team can't read the audit log,** because its entries don't say which project they're about. Nor can people in teams see threat lists, retention or email.
+- **The Azure tool sets up one project that people can upload to.** Several teams that each upload need settings that you write yourself.
+- **Roles that a group gives in a project aren't in the audit log one by one.** It has the list of groups, each time the server starts with another one. Your sign-in service has who joined a group and when.
+- **A file's project can't be changed.** Files from before you had teams stay in the project they were sent to.
+
 - **GitHub and GitLab say whether a build's branch has any protection, and nothing more.** Brigalow can't see what the rules are, who can get around them, or since when. Azure DevOps doesn't say anything. A GitHub build that was trusted before version 1.121 isn't asked until you [add a line](../guides/pipelines.md#if-you-trusted-a-github-pipeline-before-version-1121).
 
 ## Audit log

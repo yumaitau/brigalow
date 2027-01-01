@@ -138,6 +138,9 @@ An administrator can have uploaded files deleted after a period, on the **Retent
 3. Stop the previous server and run `brigalow-admin migrate` with the operator login. It applies the ones you don't have yet, and running it again is safe.
 4. Start the new server. It checks every migration's checksum and won't start if one is missing or changed.
 5. Turn on anything new, such as `programs = true`, only after that. Programs need migration 0019, and Office macros need 0018. Migration 0020 adds the **Retention** page, which deletes nothing until an administrator chooses a period. Migration 0022 adds holds for single files. After migration 0028, a signed file's period starts again each time a build collects it. After migration 0043, `brigalow-admin migrate` goes on for a while, to write down who sent each old request: about 40 seconds for 100,000 of them. Signing doesn't wait for that. If it's interrupted, run it again.
+6. **Don't give out roles in projects while an old server is still running** on this database, such as a second copy, or one that hasn't stopped yet. A version before 1.122 doesn't know those roles. It fails a file that a team's approver approved, turns people in teams away at sign-in and emails administrators that they're waiting for access. Its emails about a stopped file also give the reason to people who have the same file in another project. Look first whether every old one has stopped.
+
+**To go back to a version before 1.122,** take `group_projects` out of the identity file first (`--teams` on Azure), or the old server won't start. Migration 0043 changes the database, so you need the copy from before it. People who only have roles in projects can't get in on the old version. SOP 34 has the steps.
 
 On Azure, the [deployment tool](guides/azure-setup.md) does these in stages. Include every option you already use when you run the `app` stage, because leaving one out turns that feature off.
 

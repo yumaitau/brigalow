@@ -11,6 +11,7 @@ Each line says where the steps are. SOP numbers are in the [Standard Operating P
 | Phishing-resistant multi-factor authentication for everyone who uses Brigalow, and no weaker method left on | An approver's account can get a file signed. Brigalow doesn't check how somebody signed in | Your identity provider. [Azure guide](../documents/source/azure/01-guide.md), "Protect sign-in" |
 | Only managed computers can open it | The same | The same |
 | At least two administrators and two approvers | Nobody can change their own access, or approve what they sent | **Users** |
+| If teams mustn't see each other's files: nobody in a team has a role for the whole organisation | That role is wider, and wins | **Users**, above the people. *Administrator Guide*, guide 15 |
 | Different people as administrator and key custodian | One person could otherwise make a key, a policy and an approver | **Users** says so if somebody is both |
 | A second person for every policy and key: `--second-person on` | One stolen or careless account can't decide alone how things are signed. It needs two administrators and two key custodians. It's off until you choose it | *Administrator Guide*, guide 1 |
 | Your protective marking: `--marking` | People see how to handle what's on the screen, on paper and in spreadsheets. It changes nothing else | *Administrator Guide*, guide 1 |
@@ -62,7 +63,7 @@ Each line says where the steps are. SOP numbers are in the [Standard Operating P
 | Set this | Why | Where |
 | --- | --- | --- |
 | The audit log sent to your SIEM | It's the only copy that Brigalow's operators can't change | [SIEM](../guides/siem.md) |
-| Alerts for `settings.changed`, `policy.created`, `key.activated`, `access.changed`, `token_revoked` and your break glass account | One person can do each of these alone. With `--second-person on`, not the policy or the key | [Audit events](audit-events.md) |
+| Alerts for `settings.changed`, `policy.created`, `key.activated`, `access.changed`, `access.projects_changed`, `token_revoked` and your break glass account | One person can do each of these alone. With `--second-person on`, not the policy or the key | [Audit events](audit-events.md) |
 | Email on | It tells every administrator about new approvers, policies, tokens and keys | [Email](../guides/email.md) |
 | Somebody does the daily check, and samples approvals every quarter | Nothing else notices a careless reviewer | SOP 10. The *Solution Design* says what to sample, under "Risks" |
 
