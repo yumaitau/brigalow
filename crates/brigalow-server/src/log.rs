@@ -341,10 +341,12 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "access.refused" if d["reason"] == "blocked" => said("tried to sign in, but is blocked"),
         "access.refused" => said("signed in but has no access yet"),
         "access.denied" => (
-            "was refused something their role doesn\u{2019}t allow".into(),
+            "tried something and was refused".into(),
             format!("{} {}", text("method"), entry.subject),
         ),
-        "access.denials_suppressed" => said("refused more actions this hour than it writes down"),
+        "access.denials_suppressed" => {
+            said("was refused more often this hour than Brigalow writes down")
+        }
         "access.sign_in_failed" => (
             "couldn\u{2019}t finish a sign-in".into(),
             format!("Through {}", entry.subject),

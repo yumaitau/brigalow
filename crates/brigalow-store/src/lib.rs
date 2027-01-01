@@ -347,7 +347,11 @@ impl Tenant {
         subject: &str,
         mut details: serde_json::Value,
     ) -> Result<Entry, Error> {
-        if let (Some(address), Some(details)) = (address(), details.as_object_mut()) {
+        let address = address();
+        if address.is_some() && details.is_null() {
+            details = serde_json::json!({});
+        }
+        if let (Some(address), Some(details)) = (address, details.as_object_mut()) {
             details.insert("network_address".into(), address.to_string().into());
         }
         let head: Option<(i64, String)> = sqlx::query_as("SELECT seq, entry->>'entry_hash' FROM brigalow.audit_entries WHERE org_id=$1 ORDER BY seq DESC LIMIT 1")

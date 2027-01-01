@@ -760,7 +760,8 @@ async fn at_id_09_an_unused_session_locks_and_refusals_are_written_down() {
         assert_eq!(status, 401, "{path}");
         assert!(!page.contains("priya"), "{path}");
     }
-    // Signing in again after that asks for everything, whatever the identity provider remembers about this browser.
+    // Signing in after somebody left asks for everything, whatever the identity provider remembers about this browser. It
+    // goes by a cookie that outlives the session, so it's the same once the hour is over, or when an email's link opens it.
     let login = format!("/auth/{org}/entra/login");
     let to = |cookie: String| {
         let request = Request::builder().uri(&login).header("cookie", cookie);
@@ -769,22 +770,31 @@ async fn at_id_09_an_unused_session_locks_and_refusals_are_written_down() {
             .clone()
             .oneshot(request.body(Body::empty()).unwrap());
         async move {
-            answer.await.unwrap().headers()["location"]
-                .to_str()
-                .unwrap()
-                .to_string()
+            let answer = answer.await.unwrap();
+            answer.headers()["location"].to_str().unwrap().to_string()
         }
     };
-    assert!(to(admin.0.clone()).await.contains("prompt=login"));
-    assert!(!to("x=y".into()).await.contains("prompt="));
+    let secret = admin.0.split_once('.').unwrap().1;
+    let was = format!("__Host-brigalow-was={org}.{}", auth::hash(secret));
+    assert!(to(was.clone()).await.contains("prompt=login"));
+    let end = "UPDATE brigalow.credentials SET expires_at=clock_timestamp()-interval '5 minutes' WHERE org_id=$1 AND kind='session'";
+    sqlx::query(end).bind(org).execute(&f.admin).await.unwrap();
+    assert!(to(was.clone()).await.contains("prompt=login"));
+    // Somebody who was working when the hour ended isn't asked for more than before.
+    unused_for(2).await;
+    assert!(!to(was).await.contains("prompt="));
+    for other in [
+        "x=y".to_string(),
+        format!("__Host-brigalow-was={org}.made-up"),
+    ] {
+        assert!(!to(other).await.contains("prompt="));
+    }
 
     let (_, admin) = sign_in(&f, "priya", &["admins"]).await;
     let kim = role_session(&f, "kim-two", vec![Role::Submitter]).await;
-    for _ in 0..3 {
-        let refused = ask(kim.clone(), "GET", format!("{home}/users"), false).await;
-        assert_eq!(refused.0, 403);
-        let refused = ask(kim.clone(), "GET", format!("{home}/audit"), false).await;
-        assert_eq!(refused.0, 403);
+    for page in ["users", "audit", "users/a", "users/b", "users", "audit"] {
+        let refused = ask(kim.clone(), "GET", format!("{home}/{page}"), false).await;
+        assert_eq!(refused.0, 403, "{page}");
     }
     // Once an hour for each kind of page, with the address our own front door wrote and not the one the browser sent.
     let logged: Vec<(String, Value)> = sqlx::query_as("SELECT entry->>'subject', entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='access.denied' AND entry->>'actor'='kim-two' ORDER BY seq")
@@ -793,13 +803,8 @@ async fn at_id_09_an_unused_session_locks_and_refusals_are_written_down() {
         .await
         .unwrap();
     let details = json!({"method":"GET","network_address":"203.0.113.7"});
-    assert_eq!(
-        logged,
-        [
-            ("users".to_string(), details.clone()),
-            ("audit".to_string(), details)
-        ]
-    );
+    let expected = ["users", "audit", "users/{key}"].map(|p| (p.to_string(), details.clone()));
+    assert_eq!(logged, expected);
     let page = ask(
         admin.clone(),
         "GET",
@@ -808,21 +813,21 @@ async fn at_id_09_an_unused_session_locks_and_refusals_are_written_down() {
     )
     .await
     .1;
-    assert!(page.contains("Was refused something their role doesn\u{2019}t allow"));
+    assert!(page.contains("Tried something and was refused"));
 
-    // A sign-in that nobody here started.
-    let finish = Request::builder()
-        .method("POST")
-        .uri(format!("/auth/{org}/entra/complete"))
-        .header("origin", "https://brigalow.test")
-        .header("x-forwarded-for", "198.51.100.4")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(Body::from("state=made-up&code=made-up"))
-        .unwrap();
-    assert_eq!(
-        f.router.clone().oneshot(finish).await.unwrap().status(),
-        401
-    );
+    // A sign-in that nobody here started. An address that doesn't exist leaves nothing, whatever it says.
+    for (provider, status) in [("entra", 401), ("Call+this+number", 401)] {
+        let finish = Request::builder()
+            .method("POST")
+            .uri(format!("/auth/{org}/{provider}/complete"))
+            .header("origin", "https://brigalow.test")
+            .header("x-forwarded-for", "198.51.100.4")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from("state=made-up&code=made-up"))
+            .unwrap();
+        let answer = f.router.clone().oneshot(finish).await.unwrap().status();
+        assert_eq!(answer, status, "{provider}");
+    }
     let failed: Vec<Value> = sqlx::query_scalar("SELECT entry->'details' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='access.sign_in_failed'")
         .bind(org)
         .fetch_all(&f.admin)
@@ -837,7 +842,17 @@ async fn at_id_09_an_unused_session_locks_and_refusals_are_written_down() {
         page.contains("/logout?client_id=cli-app") && page.contains("signed-out"),
         "{page}"
     );
-    assert_eq!(ask(admin, "GET", home, false).await.0, 401);
+    assert_eq!(ask(admin.clone(), "GET", home.clone(), false).await.0, 401);
+    // An entry without details says where it came from too.
+    let from: Option<String> = sqlx::query_scalar("SELECT entry->'details'->>'network_address' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='credential.revoked' ORDER BY seq DESC LIMIT 1")
+        .bind(org)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(from.as_deref(), Some("203.0.113.7"));
+    // Once the session is over, signing out still reaches the identity provider.
+    let (status, page) = ask(admin, "POST", format!("{home}/logout"), false).await;
+    assert!(status == 200 && page.contains("/logout?client_id=cli-app"));
     f.store.close().await;
     f.admin.close().await;
 }

@@ -59,6 +59,8 @@ pub(super) struct Pending {
     /// The page to return to. It stays here, so the identity provider never sees or sets it.
     next: Option<String>,
     resume: Option<Resume>,
+    /// The person has to have signed in with everything after this moment.
+    fresh_since: Option<i64>,
 }
 /// Something a person sent that waits until they've signed in again. It never leaves this server until then.
 #[derive(Clone)]
@@ -108,12 +110,19 @@ impl Identity {
         self.start(org, provider, next, prompt, None, None).await
     }
     /// Where to send a browser so that the sign-in service forgets it too, if that's been set up.
-    pub fn sign_out(&self, org: Uuid, actor: &str) -> Option<String> {
-        let issuer = serde_json::from_str::<(String, String)>(actor).ok()?.0;
+    /// Without an `actor`, nobody knows who it was, so it's the only one the organisation has.
+    pub fn sign_out(&self, org: Uuid, actor: Option<&str>) -> Option<String> {
+        let issuer = actor.and_then(|a| serde_json::from_str::<(String, String)>(a).ok());
         let all = self.config.authorities.iter();
-        let human = all
-            .filter(|a| a.org_id == org && a.issuer == issuer)
-            .find_map(|a| a.human.as_ref())?;
+        let people: Vec<_> = all
+            .filter(|a| a.org_id == org && a.human.is_some())
+            .filter(|a| issuer.as_ref().is_none_or(|(i, _)| *i == a.issuer))
+            .collect();
+        let human = match people.as_slice() {
+            [one] => one.human.as_ref()?,
+            [first, ..] if issuer.is_some() => first.human.as_ref()?,
+            _ => return None,
+        };
         let mut url = url::Url::parse(human.logout_url.as_deref()?).ok()?;
         url.query_pairs_mut()
             .append_pair("client_id", &human.client_id)
@@ -201,6 +210,7 @@ impl Identity {
                     + Duration::from_secs(if resume.is_some() { 900 } else { 300 }),
                 next,
                 resume,
+                fresh_since: (prompt == Some("login")).then(now),
             },
         );
         Ok(Login {
@@ -254,6 +264,14 @@ impl Identity {
         let token = response["id_token"].as_str().ok_or(AuthError)?;
         let claims = self.verified(a, token, &h.client_id).await?;
         validate_id_claims(&claims, &h.client_id, &p.nonce, now())?;
+        // A provider that says when they last did is held to it. `prompt` is only a request, which a browser could take out.
+        let signed_in = claims["auth_time"].as_i64();
+        if p.fresh_since
+            .zip(signed_in)
+            .is_some_and(|(asked, at)| at < asked - 60)
+        {
+            return Err(AuthError);
+        }
         let mut person = Self::person(a, h, &claims)?;
         // It has this sign-in's own nonce in it, so it was made just now, whatever the other computer's clock says.
         person.confirmed = now();

@@ -20,7 +20,7 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 
 **What's missing:** Brigalow's version, and a number that ties together the events of one request. Use `Subject` to follow one file.
 
-**Did it work?** There's no separate field. An action that ends in `.refused`, `.failed` or `.rejected` didn't. Anything else did what it says. For a decision, `Details.decision` says which.
+**Did it work?** There's no separate field. An action that ends in `refused`, `denied`, `failed` or `rejected` didn't. Anything else did what it says. For a decision, `Details.decision` says which.
 
 ## What it's worth being told about
 
@@ -31,7 +31,7 @@ What Brigalow writes in its audit log, and sends to your SIEM. How to connect on
 | `key.activated`, `key.disabled` | A key can sign now, or can't any more |
 | `access.changed` | Somebody's role changed. `Details.was` says what it was |
 | `access.refused` | Somebody who's blocked or has no role tried to get in |
-| `access.denied` | Somebody tried something their role doesn't allow. `Subject` is the kind of page. Once an hour for each person and kind of page |
+| `access.denied` | Somebody tried something and was refused. Usually their role doesn't allow it. It can also be a form from an old tab, or a file that's blocked. `Subject` is the kind of page. Once an hour for each person and kind of page, and 10 an hour for each person |
 | `access.sign_in_failed` | A sign-in came back and couldn't be finished. Once an hour for each address |
 | `access.denials_suppressed`, `access.sign_ins_suppressed`, `pipeline.refusals_suppressed` | There were more than 50 in an hour. Somebody may be trying things, or hiding one |
 | `credential.issued` with `Details.kind` of `api` | A new API token |

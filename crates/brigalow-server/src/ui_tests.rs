@@ -3040,7 +3040,7 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         (
             "sign-in-over",
-            render(crate::web::LogoutTemplate { url: "https://login.example/logout?client_id=x".into() }.render()),
+            render(crate::web::LogoutTemplate { url: "#".into() }.render()),
         ),
         ("about", {
             let page = help::AboutTemplate { shell: developer("help"), built_from: Some("ec92fe23dfb1fbbdc0038bce23191657b1ee73d8") };

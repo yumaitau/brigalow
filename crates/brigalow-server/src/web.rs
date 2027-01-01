@@ -614,18 +614,26 @@ pub(crate) async fn whoever(
     };
     Ok(found.map(|c| c.principal.actor))
 }
-/// Whether this browser has a session that locked because nobody used it.
-async fn locked(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<bool> {
-    let held = cookie(headers, "__Host-brigalow");
-    let secret = held.as_deref().and_then(|c| c.split_once('.'));
-    Ok(match (state.portal.lock, secret) {
-        (Some(idle), Some((_, secret))) => {
-            let hash = auth::hash(secret);
-            state.store.tenant(org).locked(&hash, idle).await?
-        }
+/// Whether somebody left this browser alone, and hasn't signed out since. It goes by a cookie of its own, which says only
+/// which session that was. The session's cookie is gone after an hour, and isn't sent when a link in an email opens a page.
+async fn left_alone(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<bool> {
+    let held = cookie(headers, WAS);
+    let hash = held
+        .as_deref()
+        .and_then(|c| c.split_once('.'))
+        .filter(|(given, hash)| given.parse::<Uuid>().ok() == Some(org) && hash.len() <= 128);
+    Ok(match (state.portal.lock, hash) {
+        (Some(idle), Some((_, hash))) => state.store.tenant(org).left_alone(hash, idle).await?,
         _ => false,
     })
 }
+const WAS: &str = "__Host-brigalow-was";
+/// How long a browser remembers that it had a session. After this, it's a new day.
+const REMEMBERED: i64 = 12 * 3600;
+const FORGET: [&str; 2] = [
+    "__Host-brigalow=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0",
+    "__Host-brigalow-was=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+];
 async fn find_session(state: &AppState, headers: &HeaderMap, org: Uuid) -> Result<Credential> {
     let value = cookie(headers, "__Host-brigalow").ok_or(WebError(StatusCode::UNAUTHORIZED))?;
     let (given, token) = value
@@ -1034,7 +1042,7 @@ pub async fn login(
 ) -> Result<Response> {
     let next = query.next.as_deref().and_then(|n| return_path(org, n));
     // The sign-in service may still know this browser. After a lock, that isn't enough to let somebody in.
-    let fresh = locked(&state, &headers, org).await?;
+    let fresh = left_alone(&state, &headers, org).await?;
     let login = identity(&state)?
         .login(org, &provider, next, query.choose, fresh)
         .await?;
@@ -1154,7 +1162,7 @@ async fn start_session(
     org: Uuid,
     person: &auth::SignedIn,
     csrf: Option<String>,
-) -> Result<(header::HeaderValue, String)> {
+) -> Result<(Vec<header::HeaderValue>, String)> {
     let token = auth::random_secret();
     let csrf = csrf
         .filter(|c| !c.is_empty())
@@ -1170,13 +1178,21 @@ async fn start_session(
             Some(person.confirmed),
         )
         .await?;
-    let cookie = format!(
+    let mut cookies = vec![format!(
         "__Host-brigalow={org}.{token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
         (person.expires - auth::now()).max(0)
-    )
-    .parse()
-    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
-    Ok((cookie, csrf))
+    )];
+    if state.portal.lock.is_some() {
+        let which = auth::hash(&token);
+        cookies.push(format!(
+            "{WAS}={org}.{which}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={REMEMBERED}"
+        ));
+    }
+    let cookies: std::result::Result<Vec<_>, _> = cookies.iter().map(|c| c.parse()).collect();
+    Ok((
+        cookies.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?,
+        csrf,
+    ))
 }
 /// Command-line sign-in. The token travels in a header no web page can set across origins, and
 /// the result is an ordinary session: same roles, lifetime, Origin and CSRF rules.
@@ -1192,12 +1208,14 @@ pub async fn cli(
         .ok_or(WebError(StatusCode::UNAUTHORIZED))?;
     let mut person = identity(&state)?.cli(org, &provider, token).await?;
     admit(&state, org, &mut person).await?;
-    let (cookie, csrf) = start_session(&state, org, &person, None).await?;
+    let (cookies, csrf) = start_session(&state, org, &person, None).await?;
     let mut response = Json(serde_json::json!({
         "csrf": csrf, "expires_at": person.expires, "actor": person.principal.actor, "roles": person.principal.roles
     }))
     .into_response();
-    response.headers_mut().append(header::SET_COOKIE, cookie);
+    for cookie in cookies {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
     Ok(response)
 }
 pub async fn complete(
@@ -1273,7 +1291,7 @@ pub async fn complete(
     }
     // The same person in the same browser, so the pages in their other tabs go on working.
     let kept = resume.as_ref().map(|r| r.csrf.clone());
-    let (cookie, csrf) = start_session(&state, org, &person, kept).await?;
+    let (cookies, csrf) = start_session(&state, org, &person, kept).await?;
     let mut response = match resume {
         Some(_) if !lost.is_empty() => crate::confirm::changed(org, &lost),
         Some(kept) => {
@@ -1288,7 +1306,9 @@ pub async fn complete(
         }
         None => Redirect::to(&next.unwrap_or(home)).into_response(),
     };
-    response.headers_mut().append(header::SET_COOKIE, cookie);
+    for cookie in cookies {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
     response.headers_mut().append(
         header::SET_COOKIE,
         "__Host-brigalow-login=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
@@ -1393,27 +1413,30 @@ pub async fn logout(
     Form(input): Form<Logout>,
 ) -> Result<Response> {
     check_origin(&state, &headers)?;
-    let credential = session(&state, &headers, org).await?;
-    csrf(&credential, Some(&input.csrf))?;
-    state
-        .store
-        .tenant(org)
-        .revoke_credential(credential.id, &credential.principal.actor)
-        .await?;
+    // One that has locked or ended has nothing left to end here. The sign-in service may still know this browser.
+    let actor = match session(&state, &headers, org).await {
+        Ok(credential) => {
+            csrf(&credential, Some(&input.csrf))?;
+            let (id, actor) = (credential.id, credential.principal.actor);
+            let tenant = state.store.tenant(org);
+            tenant.revoke_credential(id, &actor).await?;
+            Some(actor)
+        }
+        Err(WebError(StatusCode::UNAUTHORIZED)) => None,
+        Err(other) => return Err(other),
+    };
     // A form can't be sent on to another site, so this page goes there.
-    let mut response = match identity(&state)?.sign_out(org, &credential.principal.actor) {
+    let mut response = match identity(&state)?.sign_out(org, actor.as_deref()) {
         Some(url) => {
             let page = LogoutTemplate { url }.render();
             Html(page.map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?).into_response()
         }
         None => Redirect::to(&format!("/orgs/{org}/signed-out")).into_response(),
     };
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        "__Host-brigalow=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
-            .parse()
-            .unwrap(),
-    );
+    for gone in FORGET {
+        let gone = header::HeaderValue::from_static(gone);
+        response.headers_mut().append(header::SET_COOKIE, gone);
+    }
     Ok(response)
 }
 #[derive(Deserialize)]

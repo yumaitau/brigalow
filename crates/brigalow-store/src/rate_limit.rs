@@ -2,6 +2,8 @@ use crate::{Error, Tenant};
 /// How many refused pipelines the audit log records in an hour, whoever they are. Nobody can clear the
 /// log, and anyone can get a real identity from a public build system, so this has to be small.
 pub const REFUSALS_PER_HOUR: u32 = 50;
+/// And how many refused actions for one person.
+const DENIALS_EACH: u32 = 10;
 const HOUR: u32 = 3600;
 impl Tenant {
     /// Whether to record this refused pipeline: once an hour for each `key`, and only so many in all.
@@ -10,9 +12,29 @@ impl Tenant {
         self.take_one_of_few("refusal", key, actor, spent).await
     }
     /// The same for something a person's role doesn't allow. It has its own limit, so neither can hide the other.
-    pub async fn take_denial_slot(&self, key: &str, actor: &str) -> Result<bool, Error> {
+    /// So does each `person`, or one of them could use up everybody's.
+    pub async fn take_denial_slot(
+        &self,
+        key: &str,
+        person: &str,
+        actor: &str,
+    ) -> Result<bool, Error> {
         let spent = ("access.denials_suppressed", "denial-audit-budget");
-        self.take_one_of_few("denial", key, actor, spent).await
+        // Only something new counts towards what one person can have written down.
+        let new = self
+            .take_budget_slot(&format!("denied:{key}"), actor, 1, HOUR, None)
+            .await?;
+        Ok(new
+            && self
+                .take_budget_slot(
+                    &format!("denied-by:{person}"),
+                    actor,
+                    DENIALS_EACH,
+                    HOUR,
+                    Some(spent),
+                )
+                .await?
+            && self.take_one_of_few("denial", key, actor, spent).await?)
     }
     /// And for a sign-in that didn't finish. Anyone who can reach the site can cause those.
     pub async fn take_sign_in_slot(&self, key: &str) -> Result<bool, Error> {

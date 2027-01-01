@@ -84,10 +84,21 @@ impl Tenant {
     ) -> Result<Option<Credential>, Error> {
         self.credential(hash, "session", idle, active).await
     }
-    /// Whether this session would still work if somebody had been using it.
-    pub async fn locked(&self, hash: &str, idle: i64) -> Result<bool, Error> {
-        Ok(self.session(hash, None, false).await?.is_some()
-            && self.session(hash, Some(idle), false).await?.is_none())
+    /// Whether nobody had used this session for `idle` seconds, even if it has ended by now. Not one that somebody ended
+    /// by signing out.
+    pub async fn left_alone(&self, hash: &str, idle: i64) -> Result<bool, Error> {
+        let mut tx = self.begin().await?;
+        let left = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.credentials WHERE org_id=$1 AND secret_hash=$2 AND kind='session' AND NOT revoked
+             AND coalesce(active_at,made_at,'-infinity')<=clock_timestamp()-make_interval(secs=>$3::double precision))",
+        )
+        .bind(self.org_id)
+        .bind(hash)
+        .bind(idle)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(left)
     }
     async fn credential(
         &self,

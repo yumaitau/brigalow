@@ -1312,7 +1312,8 @@ async fn signed(
     let (send, receive) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(2);
     let top = folder.name.clone();
     // One file is in memory at a time, however many there are.
-    tokio::spawn(async move {
+    let address = brigalow_store::address();
+    tokio::spawn(brigalow_store::coming_from(address, async move {
         let _turn = turn;
         let written = Written::default();
         let done = async {
@@ -1352,7 +1353,7 @@ async fn signed(
             // Ends the download early, so the browser says it failed instead of saving half a file.
             let _ = send.send_timeout(Err(e), STALLED).await;
         }
-    });
+    }));
     let stream = futures_util::stream::unfold(receive, |mut receive| async move {
         receive.recv().await.map(|next| (next, receive))
     });

@@ -6,7 +6,7 @@ use crate::{
     AppState,
 };
 use axum::{
-    extract::{Path, Request, State},
+    extract::{MatchedPath, Path, Request, State},
     http::{header, HeaderMap, StatusCode},
     middleware::Next,
     response::Response,
@@ -94,12 +94,17 @@ pub async fn watch(State(state): State<AppState>, request: Request, next: Next) 
         .address
         .as_ref()
         .and_then(|a| a.find(request.headers()));
-    let (method, path) = (request.method().clone(), request.uri().path().to_owned());
+    let method = request.method().clone();
+    let page = request
+        .extensions()
+        .get::<MatchedPath>()
+        .and_then(|route| kind_of_page(route.as_str(), request.uri().path()));
     let headers = request.headers().clone();
     brigalow_store::coming_from(address, async {
         let response = next.run(request).await;
-        if response.status() == StatusCode::FORBIDDEN {
-            if let Err(error) = denied(&state, &headers, method.as_str(), &path).await {
+        let refused = response.status() == StatusCode::FORBIDDEN;
+        if let Some(page) = page.filter(|_| refused) {
+            if let Err(error) = denied(&state, &headers, method.as_str(), page).await {
                 tracing::warn!(%error, "a refused action couldn't be written in the audit log");
             }
         }
@@ -107,42 +112,31 @@ pub async fn watch(State(state): State<AppState>, request: Request, next: Next) 
     })
     .await
 }
-/// The same page for everybody's files and people, so that trying each one only counts once.
-fn kind_of_page(path: &str) -> Option<(Uuid, String)> {
-    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let (org, rest) = match parts.as_slice() {
-        ["orgs", org, rest @ ..] | ["v1", "orgs", org, rest @ ..] => (org.parse().ok()?, rest),
-        _ => return None,
-    };
-    let plain =
-        |p: &&str| match p.len() <= 30 && p.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
-            true => p.to_string(),
-            false => "...".into(),
-        };
-    let rest: Vec<String> = rest.iter().take(8).map(plain).collect();
-    Some((org, rest.join("/")))
+/// Which organisation, and what kind of page. It goes by the address as it's written in the program, so that trying each
+/// person or file counts once, and nobody can write words of their own in the log.
+fn kind_of_page(route: &str, path: &str) -> Option<(Uuid, String)> {
+    let kind = ["/orgs/{org}", "/v1/orgs/{org}"]
+        .into_iter()
+        .find_map(|start| route.strip_prefix(start))?;
+    let org = path.split('/').find_map(|p| p.parse().ok())?;
+    let kind = kind.trim_start_matches('/');
+    let kind = if kind.is_empty() { "overview" } else { kind };
+    Some((org, kind.to_string()))
 }
 async fn denied(
     state: &AppState,
     headers: &HeaderMap,
     method: &str,
-    path: &str,
+    (org, page): (Uuid, String),
 ) -> std::result::Result<(), brigalow_store::Error> {
-    let Some((org, page)) = kind_of_page(path) else {
-        return Ok(());
-    };
     let Some(actor) = web::whoever(state, headers, org).await? else {
         return Ok(());
     };
     let tenant = state.store.tenant(org);
+    let person = auth::hash(&actor);
     let key = auth::hash(&serde_json::json!([actor, method, page]).to_string());
-    if tenant.take_denial_slot(&key, &actor).await? {
+    if tenant.take_denial_slot(&key, &person, &actor).await? {
         let details = serde_json::json!({ "method": method });
-        let page = if page.is_empty() {
-            "overview".into()
-        } else {
-            page
-        };
         tenant
             .record(&actor, "access.denied", &page, details)
             .await?;
@@ -151,6 +145,12 @@ async fn denied(
 }
 /// A sign-in that came back and couldn't be finished. Nobody knows who it was.
 pub(crate) async fn sign_in_failed(state: &AppState, org: Uuid, provider: &str) {
+    // Anybody can ask for an address that doesn't exist, with words of their own in it.
+    let all = state.identity.iter().flat_map(|i| &i.config.authorities);
+    let mut ours = all.filter(|a| a.org_id == org && a.human.is_some());
+    if !ours.any(|a| a.name == provider) {
+        return;
+    }
     let tenant = state.store.tenant(org);
     let from = brigalow_store::address().map_or_else(|| "unknown".into(), |a| a.to_string());
     let written = async {
@@ -197,21 +197,15 @@ mod tests {
     #[test]
     fn refused_pages_go_by_their_kind_and_never_by_what_was_asked_for() {
         let org = Uuid::from_u128(7);
-        let page = |rest: &str| kind_of_page(&format!("/orgs/{org}{rest}")).unwrap().1;
-        assert_eq!(page("/users"), "users");
-        assert_eq!(
-            page(&format!("/scripts/{org}/decisions")),
-            "scripts/.../decisions"
-        );
-        assert_eq!(page("/users/WyJodHRwcz"), "users/...");
-        assert_eq!(page("/<script>"), "...");
-        assert_eq!(
-            kind_of_page(&format!("/v1/orgs/{org}/tokens")).unwrap().1,
-            "tokens"
-        );
-        assert!(
-            kind_of_page("/static/app.css").is_none() && kind_of_page("/orgs/x/users").is_none()
-        );
+        let page = |route: &str, path: &str| kind_of_page(route, path).map(|p| p.1);
+        let users = format!("/orgs/{org}/users/kim");
+        let kind = page("/orgs/{org}/users/{key}", &users);
+        assert_eq!(kind.as_deref(), Some("users/{key}"));
+        let home = page("/orgs/{org}", &format!("/orgs/{org}"));
+        assert_eq!(home.as_deref(), Some("overview"));
+        let tokens = page("/v1/orgs/{org}/tokens", &format!("/v1/orgs/{org}/tokens"));
+        assert_eq!(tokens.as_deref(), Some("tokens"));
+        assert!(page("/static/app.css", "/static/app.css").is_none());
     }
     #[test]
     fn administrators_are_told_when_sessions_stay_open_too_long() {

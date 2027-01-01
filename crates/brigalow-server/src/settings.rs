@@ -29,7 +29,9 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
             how["scope"] = json!(human.scope);
             how["person"] = json!(human.subject_claim);
             how["pages"] = json!([human.authorization_url, human.token_url]);
-            how["sign_out"] = json!(human.logout_url);
+            if let Some(url) = &human.logout_url {
+                how["sign_out"] = json!(url);
+            }
             let cli = human.cli.as_ref();
             how["command_line"] = json!(cli.map(|c| json!({"scope":c.scope,"clients":c.clients})));
         }
@@ -47,10 +49,16 @@ pub fn rules(state: &AppState, org: Uuid) -> Value {
         .of(org)
         .map(|(name, url)| (name.to_string(), json!(url)))
         .collect();
-    json!({"uploads":uploads,"groups":groups,"sign_in":sign_in,"pipelines":pipelines,"checks":checks,
-           "timestamps":state.tsa.as_ref().map(|t| t.host()),"test_only":state.mode == crate::config::Mode::Lab,
-           "lock_after_seconds":state.portal.lock,
-           "client_address":state.portal.address.as_ref().map(|a| json!([a.header, a.proxies]))})
+    let mut all = json!({"uploads":uploads,"groups":groups,"sign_in":sign_in,"pipelines":pipelines,"checks":checks,
+           "timestamps":state.tsa.as_ref().map(|t| t.host()),"test_only":state.mode == crate::config::Mode::Lab});
+    // Left out when they aren't used, so an upgrade by itself doesn't look like a change.
+    if let Some(seconds) = state.portal.lock {
+        all["lock_after_minutes"] = json!(seconds / 60);
+    }
+    if let Some(a) = &state.portal.address {
+        all["client_address"] = json!([a.header, a.proxies]);
+    }
+    all
 }
 /// Keeps trying until it's written down.
 pub async fn note(state: AppState) {
@@ -271,6 +279,8 @@ pub(crate) fn differences(was: &Value, now: &Value) -> Vec<String> {
         ("checks", "The checks before signing"),
         ("timestamps", "The timestamp service"),
         ("test_only", "Whether this is only for testing"),
+        ("lock_after_minutes", "When a session locks"),
+        ("client_address", "Where network addresses come from"),
     ] {
         if was[key] != now[key] {
             said.push(name.into());

@@ -101,7 +101,7 @@ az account get-access-token --subscription <subscription> --scope api://<client-
   | curl --fail --silent --config - --request POST --cookie-jar session.txt https://<brigalow>/auth/<org>/entra/cli
 ```
 
-`session.txt` works like a password for up to an hour. Keep it private and delete it when you finish. The same roles apply as in the browser. The Azure CLI reuses its token until it expires, so a group change can take about 90 minutes to reach new sign-ins.
+`session.txt` works like a password for up to an hour, or until nobody has used it for 15 minutes if the site locks sessions. Keep it private and delete it when you finish. The same roles apply as in the browser. The Azure CLI reuses its token until it expires, so a group change can take about 90 minutes to reach new sign-ins.
 
 ## Where the secrets are
 

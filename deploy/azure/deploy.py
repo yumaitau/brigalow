@@ -199,6 +199,21 @@ def finish_new_key(state):
 WITHOUT_REVIEW = {"nothing": "nothing", "plain": "plain scripts that only read, calculate or print", "reports": "plain scripts, and reports that only read Windows details"}
 
 
+def lock_after(value):
+    if value == "off":
+        return 0
+    if not (value.isdecimal() and 1 <= int(value) <= 60):
+        raise argparse.ArgumentTypeError("has to be from 1 to 60 minutes, or off")
+    return int(value)
+
+
+def choose_lock(state, asked):
+    """None keeps what the site has."""
+    if asked is None:
+        return state
+    return {k: v for k, v in state.items() if k != "lock_after"} | ({"lock_after": asked} if asked else {})
+
+
 def session_rules(state):
     """Only for a site that has chosen them. Versions before 1.109 don't start with settings they don't know."""
     if not state.get("lock_after"):
@@ -331,7 +346,7 @@ def main():
     p.add_argument("--turn-off", metavar="OPTIONS", help="options you had last time and mean to leave out now, with commas between them. Without this, the app stage stops instead of turning something off")
     p.add_argument("--macros", action="store_true", help="let people upload Office files with macros; a person approves every one")
     p.add_argument("--without-review", choices=["nothing", "plain", "reports"], help="which scripts can be signed with no person reading them: nothing, plain ones that only read or calculate, or also reports that use commands such as Get-Service. It stays as it was until you choose again. A new site starts with plain")
-    p.add_argument("--lock-after", type=int, choices=range(1, 61), metavar="1-60", help="lock a session that nobody has used for this many minutes. The ISM asks for 15 at most. It also signs people out of Entra ID when they sign out of Brigalow, and writes the network address of each request in the audit log. It stays as it was until you choose again. A new site starts with 15; one from before version 1.109 has none of this until you choose")
+    p.add_argument("--lock-after", type=lock_after, metavar="1-60|off", help="lock a session that nobody has used for this many minutes. The ISM asks for 15 at most. It also signs people out of Entra ID when they sign out of Brigalow, and writes the network address of each request in the audit log. It stays as it was until you choose again. A new site starts with 15; one from before version 1.109 has none of this until you choose. off turns all of it off again, which you need before you go back to an older version")
     p.add_argument("--programs", action="store_true", help="let people upload .exe, .dll and .msi files; a person approves every one")
     p.add_argument("--windows-sandbox", action="store_true", help="also try scripts on Windows, when they use commands the Linux sandbox doesn't have. Build its image first. Scripts that only read Windows details can then be signed with no person reading them, unless --without-review is nothing")
     p.add_argument("--checks-at-once", type=int, choices=range(1, 21), default=6, metavar="1-20", help="how many files to check at once. Azure allows about 300 checks an hour unless Microsoft raises your limit, and 6 is enough to reach that")
@@ -765,8 +780,7 @@ time_zone = {q(a.time_zone)}
                 client_id = out["identityClientId"]
             extra += render_threat_feed(state["org"], feed, secret_url, client_id)
         state = choose_without_review(state, a.without_review)
-        if a.lock_after:
-            state = {**state, "lock_after": a.lock_after}
+        state = choose_lock(state, a.lock_after)
         state_file.write_text(json.dumps(state))
         config = f"""mode = "production"
 bind = "0.0.0.0:8080"

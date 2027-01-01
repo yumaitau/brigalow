@@ -18,26 +18,39 @@ addEventListener("keydown", (event) => {
 addEventListener("click", (event) => {
   for (const filter of open()) if (!filter.contains(event.target)) filter.open = false;
 });
-// A page that nobody is using locks. The server decides, and this hides what's on the screen. While somebody is reading, it
-// tells the server now and then, because reading sends nothing by itself. Another tab may still be in use, so it asks first.
+// A page that nobody is using locks. The server decides, and this hides what's on the screen. Reading sends nothing by
+// itself, so this says every half minute whether somebody has used the page since. Another tab may be in use, so it asks.
 const app = document.querySelector("[data-lock]");
 if (app) {
   const limit = app.dataset.lock * 1000;
   let used = Date.now();
   let told = used;
+  // Somebody was away for too long, even if they're back now. The computer may have been asleep.
+  let away = false;
   const ask = (headers) => fetch(app.dataset.active, { headers });
   const hide = () => location.replace(location.pathname + location.search);
   const using = () => {
-    used = Date.now();
-    if (used - told < limit / 5) return;
-    told = used;
-    ask({}).then((answer) => answer.status === 401 && hide(), () => {});
+    const now = Date.now();
+    away ||= now - used >= limit;
+    used = now;
   };
-  for (const kind of ["pointerdown", "pointermove", "keydown", "wheel", "scroll", "touchmove"]) {
+  // Not scrolling by itself: a page that refreshes can scroll without anybody there.
+  for (const kind of ["pointerdown", "pointermove", "keydown", "wheel", "touchmove"]) {
     addEventListener(kind, using, { passive: true, capture: true });
   }
   setInterval(() => {
-    if (Date.now() - used < limit) return;
-    ask({ "HX-Request": "true" }).then((answer) => answer.status === 401 && hide(), hide);
+    const now = Date.now();
+    away ||= now - used >= limit;
+    if (away) {
+      // Without an answer, nobody knows, so it hides.
+      ask({ "HX-Request": "true" }).then((answer) => {
+        if (answer.status === 401) hide();
+        else away = Date.now() - used >= limit;
+      }, hide);
+    } else if (used > told && now - told >= 30000) {
+      told = now;
+      // Once the hour is over, what somebody is typing stays on the screen until they leave it.
+      ask({}).catch(() => {});
+    }
   }, 10000);
 }

@@ -50,9 +50,9 @@ Their browser goes to your sign-in page and comes straight back, usually without
 |---|---|
 | What it does | Locks a session that nobody has used for 15 minutes, and hides what's on the screen. The page says **You're signed out**, and **Sign in** leads back to it |
 | What counts as use | Moving the mouse, typing, scrolling, or opening a page. Somebody reading a long script stays signed in. A page that refreshes itself doesn't count |
-| After that | Your sign-in service is asked for a full sign-in, even if it still remembers the browser |
-| What isn't lost | A reason that a reviewer was typing, if it was for a rejection. Anything else on a form that wasn't sent is gone |
-| The longest | One hour from signing in, however much somebody uses it |
+| After that | Your sign-in service is asked for a full sign-in, even if it still remembers the browser, for 12 hours or until somebody signs out. **Somebody who knows how can take that request out of the address,** so lock the computer as well. Entra ID can send Brigalow the time of the last sign-in, which closes that: add `auth_time` as an optional claim of the ID token in the app registration |
+| What's lost | Anything on a form that wasn't sent, apart from a reviewer's reason for a rejection |
+| The longest | One hour from signing in, however much somebody uses it. What they were typing stays on the screen until they leave the page |
 | Signing out | Also signs out of Entra ID. Other Microsoft sites in the same browser may sign the person out too |
 | Addresses | The audit log has the network address of each request. Behind your own proxy or VPN, it's the address of that |
 
@@ -71,7 +71,7 @@ Their browser goes to your sign-in page and comes straight back, usually without
 3. Add `--lock-after 15` to `$W/app-command`, then run `source "$W/app-command"`.
 4. Sign in, leave the page alone for 15 minutes, and check that it locks. Then open **Audit log**, open your own newest entry, and check that `network_address` is yours.
 
-You can choose from 1 to 60 minutes. The ISM asks for 15 at most (ism-0428), so **Users** tells administrators if it's longer. To turn all of it off again, take `lock_after` out of `state.json` in the private folder, and run the app command.
+You can choose from 1 to 60 minutes. The ISM asks for 15 at most (ism-0428), so **Users** tells administrators if it's longer. To turn all of it off again, use `--lock-after off`.
 
 **With Docker or Helm,** put this in `config.toml`, and your provider's `end_session_endpoint` in `identity.json` as `logout_url`:
 

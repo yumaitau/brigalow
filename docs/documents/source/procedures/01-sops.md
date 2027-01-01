@@ -748,7 +748,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    git worktree add ../brigalow-earlier v1.82 && cd ../brigalow-earlier   # the version you had
    ```
 
-2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. The only one so far is `--gb-a-day`, which came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
+2. **Take out any option that the version you're going back to doesn't have.** It won't start with a setting it doesn't know. There are two so far. **`--lock-after` came with 1.109, and a site installed with 1.109 or later has it even if you never typed it:** if you're going back to 1.108 or earlier, put `--lock-after off` in `app-command`. `--gb-a-day` came with 1.88. If you use it and you're going back to 1.87 or earlier, take it out of `app-command`, and add `--turn-off gb-a-day` for this one run.
 3. Look at the column *Changes the database?* in `docs/changes.md`, for every version after the one you're going back to.
    - **If they all say No,** go back to the first folder and run `source "$W/app-command"`. That's all.
    - **If one says Yes,** the old version can't start on this database, so don't try. Go back to a copy of the database from before the upgrade. Restore it to the time you noted before you upgraded and move to it, as in SOP 15. Before 1.83, Brigalow can't mark the move in its own audit log, so write it in your change record. **Anything uploaded, decided or signed since then is lost from Brigalow,** so download the audit log first.

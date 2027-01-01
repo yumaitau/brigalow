@@ -1,4 +1,5 @@
 """Unit tests for pure input-validation and rendering helpers in deploy.py (never contacts Azure)."""
+import argparse
 import base64
 import contextlib
 import io
@@ -335,6 +336,15 @@ class DeployHelpersTest(unittest.TestCase):
         rules = tomllib.loads(deploy.session_rules({"lock_after": 15}))
         self.assertEqual(rules, {"session": {"lock_after_minutes": 15}, "client_address": {"header": "x-forwarded-for", "proxies": 1}})
         self.assertEqual(deploy.sign_out({"lock_after": 15}, "https://login.test"), {"logout_url": "https://login.test/oauth2/v2.0/logout"})
+
+    def test_the_session_rules_can_be_turned_off_again(self):
+        self.assertEqual(deploy.choose_lock({"org": "o"}, None), {"org": "o"})
+        on = deploy.choose_lock({"org": "o"}, deploy.lock_after("15"))
+        self.assertEqual((on, deploy.choose_lock(on, None)), ({"org": "o", "lock_after": 15}, on))
+        self.assertEqual(deploy.session_rules(deploy.choose_lock(on, deploy.lock_after("off"))), "")
+        for wrong in ("0", "61", "-5", "never", ""):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                deploy.lock_after(wrong)
 
     def test_leaving_the_option_out_never_signs_more_without_review(self):
         self.assertEqual(deploy.choose_without_review({"org": "o"}, None), {"org": "o", "without_review": "plain"})

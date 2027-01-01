@@ -40,7 +40,7 @@ Your role is shown beside your name, at the top right. You can have more than on
 
 ![What you see if nobody has given you a role. It names the account you used](images/no-access.png){.part}
 
-You stay signed in for up to an hour. If you're on a shared computer, sign out of Brigalow and of your work account when you finish.
+You stay signed in for up to an hour. If you leave the page for 15 minutes, it locks, and you sign in again. Your organisation may have chosen another time. **Sign out** when you finish on a shared computer. That can sign you out of your other work sites in that browser too.
 
 ## Find your way around
 
