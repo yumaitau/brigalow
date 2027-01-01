@@ -671,7 +671,8 @@ fn waits_for(file: &FolderFile, p: &Principal, now: i64, key_off: &HashSet<Uuid>
     }
     listed.request.as_ref().is_some_and(|r| {
         let approval = r.approval.as_ref();
-        r.state == "awaiting_approval" && approval.is_some_and(|a| a.may_decide(p, now))
+        r.state == "awaiting_approval"
+            && approval.is_some_and(|a| a.may_decide(p, listed.intake.project, now))
     })
 }
 /// Some of the signed copies, as one download.
@@ -1585,6 +1586,7 @@ mod tests {
             claims: Default::default(),
             scope: None,
             credential_owner: None,
+            in_projects: Default::default(),
         };
         let author = Principal {
             org_id: org,
@@ -1594,6 +1596,7 @@ mod tests {
             claims: Default::default(),
             scope: None,
             credential_owner: None,
+            in_projects: Default::default(),
         };
         let now = 1_798_156_800;
         let make_file = |n: u128, path: &str, state: &str, blocked_since: bool| {

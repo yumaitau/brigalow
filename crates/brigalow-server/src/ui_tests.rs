@@ -825,6 +825,7 @@ fn person(actor: &str) -> Principal {
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     }
 }
 fn people(viewer: &str) -> People {
@@ -1004,7 +1005,7 @@ fn sample(kind: Sample) -> (Listed, String) {
             let mut approval = Approval::new(rule, who.into(), at).unwrap();
             if kind == Approved {
                 approval
-                    .decide(&person("alex"), Decision::Approve, at + 1500)
+                    .decide(&person("alex"), Uuid::nil(), Decision::Approve, at + 1500)
                     .unwrap();
             }
             approval

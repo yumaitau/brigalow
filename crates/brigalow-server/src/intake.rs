@@ -3425,7 +3425,7 @@ pub(crate) fn view(
                 .request
                 .as_ref()
                 .and_then(|r| r.approval.as_ref())
-                .is_some_and(|a| a.may_change_mind(p, now)),
+                .is_some_and(|a| a.may_change_mind(p, listed.intake.project, now)),
         from_a_build: !listed.intake.principal.human,
         build: crate::builds::Shown::of(&listed.intake.principal),
         token_by: people.token(&listed.intake.principal.actor),
@@ -3442,7 +3442,7 @@ pub(crate) fn view(
                 .request
                 .as_ref()
                 .and_then(|r| r.approval.as_ref())
-                .is_some_and(|a| a.may_decide(p, now)),
+                .is_some_and(|a| a.may_decide(p, listed.intake.project, now)),
         reasons,
         checked: listed.intake.report.is_some(),
         engine: listed

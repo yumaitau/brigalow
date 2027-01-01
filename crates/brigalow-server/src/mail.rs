@@ -346,6 +346,7 @@ pub(crate) fn principal(org: Uuid, user: &User) -> Principal {
         scope: None,
         human: true,
         claims: BTreeMap::new(),
+        in_projects: Default::default(),
     }
 }
 /// The largest reminder time that has passed, so a server that was off sends one reminder, not five.
@@ -562,7 +563,7 @@ impl Mailer {
             let waited = allowed - left;
             let mut anyone = false;
             for (user, person) in &people {
-                if !approval.may_decide(person, now) {
+                if !approval.may_decide(person, request.project, now) {
                     continue;
                 }
                 anyone = true;
@@ -1078,16 +1079,16 @@ impl Mailer {
                 let request = tenant.sign_request(id).await?;
                 let waiting = request.filter(|r| r.state == RequestState::AwaitingApproval);
                 let (users, now) = (tenant.users().await?, crate::auth::now());
-                let someone = |a: &brigalow_core::approvals::Approval| {
+                let someone = |a: &brigalow_core::approvals::Approval, project: Uuid| {
                     users
                         .iter()
                         .filter(|u| !u.access.blocked && !u.address_moved)
-                        .any(|u| a.may_decide(&principal(self.org, u), now))
+                        .any(|u| a.may_decide(&principal(self.org, u), project, now))
                 };
                 admin
                     && waiting
-                        .and_then(|r| r.approval)
-                        .is_some_and(|a| a.expires_at > now && !someone(&a))
+                        .and_then(|r| r.approval.zip(Some(r.project)))
+                        .is_some_and(|(a, project)| a.expires_at > now && !someone(&a, project))
             }
             "power" => admin || locked_out(mail, &person.actor),
             "retention" | "hold" | "token" | "policy-new" | "token-new" => admin,
@@ -1196,7 +1197,7 @@ impl Mailer {
                             a.expires_at > now
                                 && ((mail.kind == "nobody"
                                     && person.allows(Action::ManageIdentity))
-                                    || a.may_decide(person, now))
+                                    || a.may_decide(person, request.project, now))
                         })
                         && request_key_is_active(tenant, &request).await?;
                     if !wanted {
@@ -1271,9 +1272,9 @@ impl Mailer {
                     source.is_some_and(|s| s.folder == id) && request_key_active(r, &active)
                 });
                 let closes: Vec<_> = theirs
-                    .filter_map(|r| r.approval.as_ref())
-                    .filter(|a| a.may_decide(person, now))
-                    .map(|a| a.expires_at)
+                    .filter_map(|r| Some((r.approval.as_ref()?, r.project)))
+                    .filter(|(a, project)| a.may_decide(person, *project, now))
+                    .map(|(a, _)| a.expires_at)
                     .collect();
                 let Some(soonest) = closes.iter().min() else {
                     return Ok(None);

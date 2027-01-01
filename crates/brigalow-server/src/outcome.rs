@@ -15,6 +15,7 @@ use brigalow_store::{
     intake::{display_state, Listed},
 };
 use std::fmt;
+use uuid::Uuid;
 
 /// A moment, written in UTC. `times.js` shows it in the reader's own time zone.
 #[derive(Clone, Copy)]
@@ -571,7 +572,8 @@ pub(crate) fn script(
                 },
             ),
         ) => {
-            let mut outcome = waiting(progress, approval, p, now, people, (kind, words.0));
+            let project = listed.intake.project;
+            let mut outcome = waiting(progress, (approval, project), p, now, people, (kind, words.0));
             let verdict = listed.intake.verdict.as_ref();
             if intake::is_formatting(&listed.intake.name) {
                 let why = "A person approves every formatting file, because PowerShell runs the code in it whenever someone uses the module.";
@@ -584,7 +586,7 @@ pub(crate) fn script(
                 if p.actor == *uploader {
                     outcome.intro = STORED_PASSWORD.into();
                     outcome.rows.insert(0, (NEXT, text(STORED_PASSWORD_FIX)));
-                } else if approval.may_decide(p, now) {
+                } else if approval.may_decide(p, listed.intake.project, now) {
                     outcome.rows.insert(0, ("Before you decide", text(STORED_PASSWORD_REVIEW)));
                 }
             }
@@ -633,14 +635,14 @@ pub(crate) fn asked_again(progress: &Progress, p: &Principal) -> bool {
 }
 fn waiting(
     progress: &Progress,
-    approval: &Approval,
+    (approval, project): (&Approval, Uuid),
     p: &Principal,
     now: i64,
     people: &People,
     (kind, noun): (Kind, &str),
 ) -> Outcome {
     let mut rows = vec![];
-    let (headline, intro) = if approval.may_decide(p, now) {
+    let (headline, intro) = if approval.may_decide(p, project, now) {
         let headline = match kind {
             Kind::Macros => "These macros need your decision".into(),
             _ => format!("This {noun} needs your decision"),
@@ -649,13 +651,13 @@ fn waiting(
     } else {
         rows.push((
             "Waiting for",
-            text(people.whom_to_ask(approval).unwrap_or_else(|| {
+            text(people.whom_to_ask(approval, project).unwrap_or_else(|| {
                 "Nobody can approve it yet. Ask your administrator to add a reviewer.".into()
             })),
         ));
         (
             "Waiting for a reviewer".into(),
-            match approval.why_not(p) {
+            match approval.why_not(p, project) {
                 Some(WhyNot::OwnRequest) => "This is your own request, so you can\u{2019}t approve it. The decision will show here. If you\u{2019}ve found a mistake, withdraw it below, then upload the corrected one.",
                 Some(WhyNot::AlreadyDecided) => "You\u{2019}ve approved it. It needs another reviewer too. If you see a problem before then, you can still reject it.",
                 _ => "You aren\u{2019}t one of its reviewers, so you don\u{2019}t need to do anything.",
@@ -681,7 +683,7 @@ fn waiting(
     if !gone.is_empty() {
         rows.push(("No longer counts", text(format!("The approval from {}. Before signing it, Brigalow checked again, and couldn\u{2019}t tell that they\u{2019}re still an approver. The file hasn\u{2019}t changed. They can approve it again if they are, or someone else can.", all_of(gone)))));
     }
-    if asked_again(progress, p) && approval.may_decide(p, now) {
+    if asked_again(progress, p) && approval.may_decide(p, project, now) {
         rows.push(("Why you again", text("You approved this before. When Brigalow checked again, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver.")));
     }
     rows.push(("Decide by", Value::Time(When(approval.expires_at))));
@@ -793,10 +795,10 @@ pub(crate) fn note(listed: &Listed, p: &Principal, now: i64, people: &People) ->
             let Some(approval) = progress.and_then(|r| r.approval.as_ref()) else {
                 return String::new();
             };
-            if approval.may_decide(p, now) {
+            if approval.may_decide(p, listed.intake.project, now) {
                 return "Waiting for you".into();
             }
-            people.who_can(approval).map_or_else(
+            people.who_can(approval, listed.intake.project).map_or_else(
                 || "Nobody can approve it yet".into(),
                 |names| format!("Waiting for {names}"),
             )
@@ -1118,6 +1120,7 @@ mod tests {
             scope: None,
             human: true,
             claims: Default::default(),
+            in_projects: Default::default(),
         };
         let approval = Approval::new(
             Rule {

@@ -2960,6 +2960,7 @@ async fn the_overview_has_the_daily_check(
         }),
         human: false,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     let tenant = f.store.tenant(org);
     let hash = brigalow_server::auth::hash(&principal.actor);

@@ -255,6 +255,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            in_projects: Default::default(),
         }
     }
     fn link(sender: &Principal) -> Option<String> {

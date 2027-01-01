@@ -106,7 +106,7 @@ impl Policy {
         principal: &Principal,
         lab: bool,
     ) -> Result<(), String> {
-        if !principal.allows(Action::Submit) {
+        if !principal.allows_in(Action::Submit, self.project) {
             return Err("role".into());
         }
         if !principal.permits_scope(self.project, Some(self.id)) {

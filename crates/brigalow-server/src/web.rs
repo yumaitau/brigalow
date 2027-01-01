@@ -893,6 +893,7 @@ pub async fn issue_token(
         }),
         human: false,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     let id = state
         .store

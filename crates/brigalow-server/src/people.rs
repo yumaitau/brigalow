@@ -3,6 +3,7 @@
 use brigalow_core::approvals::{Approval, ANY_REVIEWER};
 use brigalow_store::{people::Person, Error, Tenant};
 use std::collections::HashMap;
+use uuid::Uuid;
 
 /// Trims a name from the identity provider and drops characters that could disguise it.
 pub(crate) fn clean(value: &str, max: usize) -> Option<String> {
@@ -143,7 +144,8 @@ impl People {
         }
     }
     /// Who else could still decide this, by name. Someone in a hurry has to know whom to call.
-    fn others<'a>(&'a self, approval: &'a Approval) -> Vec<&'a String> {
+    fn others<'a>(&'a self, approval: &'a Approval, project: Uuid) -> Vec<&'a String> {
+        let _ = project;
         let mut who = vec![];
         for one in approval.remaining() {
             match one == ANY_REVIEWER {
@@ -157,19 +159,20 @@ impl People {
         who
     }
     /// In a few words, for a list or the middle of a sentence.
-    pub(crate) fn who_can(&self, approval: &Approval) -> Option<String> {
-        self.any_of(self.others(approval).into_iter()).or_else(|| {
-            // It may be somebody who hasn't signed in yet.
-            approval
-                .rule
-                .any_reviewer()
-                .then(|| "another reviewer".into())
-        })
+    pub(crate) fn who_can(&self, approval: &Approval, project: Uuid) -> Option<String> {
+        self.any_of(self.others(approval, project).into_iter())
+            .or_else(|| {
+                // It may be somebody who hasn't signed in yet.
+                approval
+                    .rule
+                    .any_reviewer()
+                    .then(|| "another reviewer".into())
+            })
     }
     /// For the page of the file itself, with how to reach them.
-    pub(crate) fn whom_to_ask(&self, approval: &Approval) -> Option<String> {
+    pub(crate) fn whom_to_ask(&self, approval: &Approval, project: Uuid) -> Option<String> {
         const MOST: usize = 6;
-        let who = self.others(approval);
+        let who = self.others(approval, project);
         let reach = |a: &String| match self.known.get(a) {
             Some(p) if p.address_moved => p.name.clone(),
             _ => self.full(a),
@@ -305,22 +308,28 @@ mod tests {
         };
         let mut approval = Approval::new(rule, "sam".into(), 1).unwrap();
         // Nobody is known yet, which isn't the same as nobody being able to.
-        assert_eq!(people.who_can(&approval).unwrap(), "another reviewer");
-        let asked = people.whom_to_ask(&approval).unwrap();
+        assert_eq!(
+            people.who_can(&approval, Uuid::nil()).unwrap(),
+            "another reviewer"
+        );
+        let asked = people.whom_to_ask(&approval, Uuid::nil()).unwrap();
         assert!(asked.starts_with("Someone else with the Approver role"));
         // Never the author, even if they have the role, or anyone who has already decided.
         people.approvers = ["sam", "jo", "alex"].map(String::from).to_vec();
-        assert_eq!(people.who_can(&approval).unwrap(), "Jo Nguyen or Alex Chen");
         assert_eq!(
-            people.whom_to_ask(&approval).unwrap(),
+            people.who_can(&approval, Uuid::nil()).unwrap(),
+            "Jo Nguyen or Alex Chen"
+        );
+        assert_eq!(
+            people.whom_to_ask(&approval, Uuid::nil()).unwrap(),
             "Jo Nguyen (jo@example.test) or Alex Chen (alex@example.test)"
         );
         approval.decisions.insert("jo".into(), Decision::Approve);
-        assert_eq!(people.who_can(&approval).unwrap(), "Alex Chen");
+        assert_eq!(people.who_can(&approval, Uuid::nil()).unwrap(), "Alex Chen");
         // A long list ends with how many more there are.
         people.approvers = (0..9).map(|n| format!("p{n}")).collect();
         assert!(people
-            .whom_to_ask(&approval)
+            .whom_to_ask(&approval, Uuid::nil())
             .unwrap()
             .ends_with(" or 3 more"));
     }

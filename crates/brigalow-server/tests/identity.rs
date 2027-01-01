@@ -1316,6 +1316,7 @@ async fn at_ten_01_routes_at_web_01_csrf_xss_and_at_id_03_replay() {
         }),
         human: false,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     assert!(f
         .store
@@ -1348,6 +1349,7 @@ async fn key_lifecycle_custody_tenancy_and_csrf() {
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     f.store
         .tenant(org)
@@ -1605,6 +1607,7 @@ async fn at_pol_01_03_and_sign_01_03_cli_https_and_tsa_fail_closed() {
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     f.store
         .tenant(org)
@@ -2451,6 +2454,7 @@ async fn role_session(f: &Fixture, actor: &str, roles: Vec<Role>) -> (String, St
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     f.store
         .tenant(org)
@@ -5460,6 +5464,7 @@ async fn at_apr_05_lifecycle_webhooks_hmac_filter_and_audit() {
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     let input = serde_json::from_value(body(unheard)).unwrap();
     let tenant = f.store.tenant(org);

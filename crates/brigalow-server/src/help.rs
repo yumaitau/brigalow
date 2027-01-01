@@ -592,6 +592,7 @@ mod tests {
             roles: [role].into_iter().collect(),
             claims: Default::default(),
             scope: None,
+            in_projects: Default::default(),
         };
         let seen = |role| only_open(&text, org, &person(role));
         assert_eq!(seen(Role::OrgAdmin), text);

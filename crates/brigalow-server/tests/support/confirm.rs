@@ -274,6 +274,7 @@ pub(crate) async fn a_role_is_checked_before_it_is_used(f: &Fixture) {
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     tenant
         .remember_person(&theirs.actor, "Robin Else", Some("robin@example.test"), &[])

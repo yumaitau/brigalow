@@ -1183,6 +1183,7 @@ async fn at_mail_02_email_can_come_from_another_tenant() {
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     let ends = auth::now() + 600;
     tenant
@@ -2091,6 +2092,7 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
             }),
             human: false,
             claims: Default::default(),
+            in_projects: Default::default(),
         };
         let hash = brigalow_server::auth::hash(&principal.actor);
         let tenant = &tenant;

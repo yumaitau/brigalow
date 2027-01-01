@@ -439,6 +439,7 @@ async fn facts_cant_be_typed(s: &Site) {
             ("repository".into(), "acme/scripts".into()),
             ("sha".into(), SECOND.into()),
         ]),
+        in_projects: Default::default(),
     };
     let (secret, csrf) = (auth::random_secret(), auth::random_secret());
     let tenant = s.f.store.tenant(org);

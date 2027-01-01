@@ -337,6 +337,7 @@ mod tests {
             scope: None,
             human: true,
             claims: Default::default(),
+            in_projects: Default::default(),
         }
     }
     #[test]

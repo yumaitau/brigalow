@@ -321,7 +321,7 @@ impl Tenant {
         }
         let now = Self::now(&mut tx).await?;
         let approval = request.approval.as_mut().ok_or(Error::Invalid)?;
-        if !p.allows(brigalow_core::rbac::Action::Approve)
+        if !p.allows_in(brigalow_core::rbac::Action::Approve, request.project)
             || !p.permits_scope(request.project, Some(request.submission.policy))
             || !approval.independent_of(&p.actor)
             || !approval.rule.names(&p.actor)
@@ -346,7 +346,7 @@ impl Tenant {
         .await?;
         let changed = before.is_some() && decision == Decision::Deny;
         // This one would be the last that's needed, so everyone who approved it earlier has to be an approver still.
-        if approval.clone().decide(p, decision, now) == Ok(Status::Approved) {
+        if approval.clone().decide(p, request.project, decision, now) == Ok(Status::Approved) {
             let earlier: Vec<String> = approval.decisions.keys().cloned().collect();
             for (actor, why) in self.lapsed(&mut tx, &earlier).await? {
                 approval.decisions.remove(&actor);
@@ -360,13 +360,15 @@ impl Tenant {
                 .await?;
             }
         }
-        let status = approval.decide(p, decision, now).map_err(|e| {
-            if e == brigalow_core::approvals::Error::Forbidden {
-                Error::Forbidden
-            } else {
-                Error::Conflict
-            }
-        })?;
+        let status = approval
+            .decide(p, request.project, decision, now)
+            .map_err(|e| {
+                if e == brigalow_core::approvals::Error::Forbidden {
+                    Error::Forbidden
+                } else {
+                    Error::Conflict
+                }
+            })?;
         let reason =
             brigalow_core::approvals::reason(decision, reason).map_err(|_| Error::Invalid)?;
         if changed {

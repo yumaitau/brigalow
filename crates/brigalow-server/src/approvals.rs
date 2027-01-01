@@ -311,7 +311,7 @@ pub async fn page(
         && request
             .approval
             .as_ref()
-            .is_some_and(|a| a.may_decide(&session.principal, crate::auth::now()));
+            .is_some_and(|a| a.may_decide(&session.principal, request.project, crate::auth::now()));
     let never = match request.state {
         RequestState::AwaitingApproval => {
             crate::intake::never_signed(&tenant, Some(&request)).await?
@@ -453,10 +453,9 @@ pub async fn page(
         can_withdraw: request.state == RequestState::AwaitingApproval
             && request.may_withdraw(&session.principal),
         changed_mind: request.state == RequestState::AwaitingApproval
-            && request
-                .approval
-                .as_ref()
-                .is_some_and(|a| a.may_change_mind(&session.principal, crate::auth::now())),
+            && request.approval.as_ref().is_some_and(|a| {
+                a.may_change_mind(&session.principal, request.project, crate::auth::now())
+            }),
         from_a_build: request.principal.as_ref().is_some_and(|p| !p.human),
         token_by: people.token(&request.requester),
         asked_again: progress
@@ -466,7 +465,7 @@ pub async fn page(
             .approval
             .as_ref()
             .filter(|_| request.state == RequestState::AwaitingApproval)
-            .and_then(|a| why_not(a, &session.principal, &people)),
+            .and_then(|a| why_not(a, request.project, &session.principal, &people)),
     };
     Ok(Html(view.render().map_err(|_| {
         WebError(StatusCode::INTERNAL_SERVER_ERROR)
@@ -575,7 +574,11 @@ pub(crate) async fn waiting(state: &AppState, p: &Principal) -> Result<(usize, u
     let requests = visible_pending(state, p).await?;
     let mine = requests
         .iter()
-        .filter(|r| r.approval.as_ref().is_some_and(|a| a.may_decide(p, now)))
+        .filter(|r| {
+            r.approval
+                .as_ref()
+                .is_some_and(|a| a.may_decide(p, r.project, now))
+        })
         .count();
     Ok((mine, requests.len()))
 }
@@ -624,13 +627,18 @@ pub(crate) fn may_list(p: &Principal, r: &SignRequest) -> bool {
         && (!is_script(r) || r.requester == p.actor || crate::intake::sees_all(p))
 }
 /// One sentence on why this person can't decide, and who can.
-pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Option<String> {
-    let reason = match approval.why_not(p)? {
+pub(crate) fn why_not(
+    approval: &Approval,
+    project: Uuid,
+    p: &Principal,
+    people: &People,
+) -> Option<String> {
+    let reason = match approval.why_not(p, project)? {
         WhyNot::OwnRequest => "This is your own request, so you can\u{2019}t approve it.",
         WhyNot::AlreadyDecided => "You\u{2019}ve already decided.",
         WhyNot::NotNamed => "You aren\u{2019}t one of its named reviewers.",
     };
-    Some(match people.whom_to_ask(approval) {
+    Some(match people.whom_to_ask(approval, project) {
         Some(names) => format!("{reason} You can ask: {names}."),
         None => format!(
             "{reason} Nobody else is set up to approve it, so ask your administrator to add a reviewer."
@@ -638,9 +646,9 @@ pub(crate) fn why_not(approval: &Approval, p: &Principal, people: &People) -> Op
     })
 }
 /// The same in a list, where "requested by you" is already on the row.
-fn who_can(approval: &Approval, p: &Principal, people: &People) -> Option<String> {
-    let reason = approval.why_not(p)?;
-    Some(match (people.who_can(approval), reason) {
+fn who_can(approval: &Approval, project: Uuid, p: &Principal, people: &People) -> Option<String> {
+    let reason = approval.why_not(p, project)?;
+    Some(match (people.who_can(approval, project), reason) {
         (None, _) => "Nobody yet. Ask your administrator to add a reviewer.".into(),
         (Some(names), WhyNot::AlreadyDecided) => format!(
             "{}. You\u{2019}ve already decided.",
@@ -756,10 +764,13 @@ pub async fn queue(
         let signed = signed_since.contains(&r.submission.request_id);
         let replaced = signed || outdated.contains(&r.submission.request_id);
         let source = sources.get(&r.submission.request_id);
-        let can_decide = r.approval.as_ref().is_some_and(|a| a.may_decide(p, now));
+        let can_decide = r
+            .approval
+            .as_ref()
+            .is_some_and(|a| a.may_decide(p, r.project, now));
         let key_off = request_key_off(&r, &active);
         let who_can = r.approval.as_ref().and_then(|a| {
-            who_can(a, p, &people).or_else(|| {
+            who_can(a, r.project, p, &people).or_else(|| {
                 (a.status(now) == brigalow_core::approvals::Status::Expired)
                     .then(|| "Nobody now. It has expired.".into())
             })

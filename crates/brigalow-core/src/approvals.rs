@@ -2,6 +2,7 @@
 use crate::rbac::{Action, Principal};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
 /// Longest reason a reviewer can give, in characters.
 pub const MAX_REASON: usize = 1000;
 /// What a reviewer wrote, without characters that could disguise it. A denial must have a reason,
@@ -40,14 +41,14 @@ pub struct Rule {
     #[serde(default = "default_expiry")]
     pub ttl_seconds: u32,
 }
-/// Stands for everyone who has the Approver role when they decide, so reviewers can be managed as
-/// people come and go. A person's actor is never this value.
+/// Stands for everyone who has the Approver role when they decide, in the request's project or for the whole organisation.
+/// So reviewers can be managed as people come and go. A person's actor is never this value.
 pub const ANY_REVIEWER: &str = "role:approver";
 impl Rule {
     pub fn any_reviewer(&self) -> bool {
         self.approvers.iter().any(|a| a == ANY_REVIEWER)
     }
-    /// Whether this rule lets `actor` decide. They still need the Approver role.
+    /// Whether this rule lets `actor` decide. They still need the Approver role in the request's project.
     pub fn names(&self, actor: &str) -> bool {
         self.any_reviewer() || self.approvers.iter().any(|a| a == actor)
     }
@@ -150,13 +151,13 @@ impl Approval {
                     .is_some_and(|owner| !owner.is_empty()))
     }
     /// Why this person can't decide a request that is still pending, for telling them so.
-    /// Agrees with `may_decide`, which remains the check that counts.
-    pub fn why_not(&self, p: &Principal) -> Option<WhyNot> {
+    /// Agrees with `may_decide`, which remains the check that counts. `project` is the request's own.
+    pub fn why_not(&self, p: &Principal, project: Uuid) -> Option<WhyNot> {
         if !self.independent_of(&p.actor) {
             Some(WhyNot::OwnRequest)
         } else if self.decisions.contains_key(&p.actor) {
             Some(WhyNot::AlreadyDecided)
-        } else if !p.allows(Action::Approve) || !self.rule.names(&p.actor) {
+        } else if !p.allows_in(Action::Approve, project) || !self.rule.names(&p.actor) {
             Some(WhyNot::NotNamed)
         } else {
             None
@@ -169,23 +170,29 @@ impl Approval {
             .iter()
             .filter(|a| self.independent_of(a) && !self.decisions.contains_key(*a))
     }
-    pub fn may_decide(&self, p: &Principal, now: i64) -> bool {
+    pub fn may_decide(&self, p: &Principal, project: Uuid, now: i64) -> bool {
         self.status(now) == Status::Pending
-            && p.allows(Action::Approve)
+            && p.allows_in(Action::Approve, project)
             && self.independent_of(&p.actor)
             && self.rule.names(&p.actor)
             && !self.decisions.contains_key(&p.actor)
     }
     /// Whether this person approved it, and can still reject it because it's waiting for somebody else.
-    pub fn may_change_mind(&self, p: &Principal, now: i64) -> bool {
+    pub fn may_change_mind(&self, p: &Principal, project: Uuid, now: i64) -> bool {
         self.status(now) == Status::Pending
-            && p.allows(Action::Approve)
+            && p.allows_in(Action::Approve, project)
             && self.independent_of(&p.actor)
             && self.rule.names(&p.actor)
             && self.decisions.get(&p.actor) == Some(&Decision::Approve)
     }
-    pub fn decide(&mut self, p: &Principal, decision: Decision, now: i64) -> Result<Status, Error> {
-        if !p.allows(Action::Approve)
+    pub fn decide(
+        &mut self,
+        p: &Principal,
+        project: Uuid,
+        decision: Decision,
+        now: i64,
+    ) -> Result<Status, Error> {
+        if !p.allows_in(Action::Approve, project)
             || !self.independent_of(&p.actor)
             || !self.rule.names(&p.actor)
         {
@@ -221,7 +228,6 @@ mod tests {
         }
     }
     use crate::rbac::Role;
-    use uuid::Uuid;
     fn p(actor: &str, roles: Vec<Role>) -> Principal {
         Principal {
             org_id: Uuid::nil(),
@@ -231,7 +237,44 @@ mod tests {
             scope: None,
             human: true,
             claims: Default::default(),
+            in_projects: Default::default(),
         }
+    }
+    /// Kim approves in Payroll, and only submits in Finance. What the rule says about names still counts.
+    #[test]
+    fn an_approver_in_one_project_decides_nothing_in_another() {
+        let (payroll, finance) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut kim = p("kim", vec![]);
+        kim.in_projects.insert(payroll, vec![Role::Approver]);
+        kim.in_projects.insert(finance, vec![Role::Submitter]);
+        for named in [ANY_REVIEWER, "kim"] {
+            let rule = Rule {
+                approvers: vec![named.into()],
+                required: 1,
+                ttl_seconds: 120,
+            };
+            let asked = Approval::new(rule, "sam".into(), 100).unwrap();
+            assert!(asked.may_decide(&kim, payroll, 101) && asked.why_not(&kim, payroll).is_none());
+            assert!(!asked.may_decide(&kim, finance, 101));
+            assert_eq!(asked.why_not(&kim, finance), Some(WhyNot::NotNamed));
+            let decide = |project| {
+                let mut asked = asked.clone();
+                asked.decide(&kim, project, Decision::Approve, 101)
+            };
+            assert_eq!(decide(payroll), Ok(Status::Approved));
+            assert_eq!(decide(finance), Err(Error::Forbidden));
+        }
+        // Never their own, wherever they have the role.
+        let rule = approval().rule;
+        let rule = Rule {
+            approvers: vec![ANY_REVIEWER.into()],
+            ..rule
+        };
+        let mut own = Approval::new(rule, "kim".into(), 100).unwrap();
+        assert_eq!(
+            own.decide(&kim, payroll, Decision::Approve, 101),
+            Err(Error::Forbidden)
+        );
     }
     fn approval() -> Approval {
         Approval::new(
@@ -251,21 +294,21 @@ mod tests {
         approval.requester = "api:unit".into();
         let owner = p("a", vec![Role::Approver]);
         let other = p("b", vec![Role::Approver]);
-        assert!(!approval.may_decide(&other, 101));
+        assert!(!approval.may_decide(&other, Uuid::nil(), 101));
         approval.credential_owner = Some(String::new());
-        assert!(!approval.may_decide(&other, 101));
+        assert!(!approval.may_decide(&other, Uuid::nil(), 101));
         assert_eq!(
-            approval.decide(&other, Decision::Approve, 101),
+            approval.decide(&other, Uuid::nil(), Decision::Approve, 101),
             Err(Error::Forbidden)
         );
         approval.credential_owner = Some(owner.actor.clone());
-        assert!(!approval.may_decide(&owner, 101));
+        assert!(!approval.may_decide(&owner, Uuid::nil(), 101));
         assert_eq!(
-            approval.decide(&owner, Decision::Approve, 101),
+            approval.decide(&owner, Uuid::nil(), Decision::Approve, 101),
             Err(Error::Forbidden)
         );
         assert_eq!(
-            approval.decide(&other, Decision::Approve, 101),
+            approval.decide(&other, Uuid::nil(), Decision::Approve, 101),
             Ok(Status::Pending)
         );
     }
@@ -292,26 +335,46 @@ mod tests {
     fn someone_who_approved_can_still_stop_it_and_only_that() {
         let mut a = approval();
         let (alice, bob) = (p("a", vec![Role::Approver]), p("b", vec![Role::Approver]));
-        assert!(!a.may_change_mind(&alice, 101), "nothing to change yet");
-        a.decide(&alice, Decision::Approve, 101).unwrap();
-        assert!(a.may_change_mind(&alice, 102) && !a.may_change_mind(&bob, 102));
+        assert!(
+            !a.may_change_mind(&alice, Uuid::nil(), 101),
+            "nothing to change yet"
+        );
+        a.decide(&alice, Uuid::nil(), Decision::Approve, 101)
+            .unwrap();
+        assert!(
+            a.may_change_mind(&alice, Uuid::nil(), 102)
+                && !a.may_change_mind(&bob, Uuid::nil(), 102)
+        );
         // Approving twice still isn't two approvals, and the time still runs out.
         assert_eq!(
-            a.decide(&alice, Decision::Approve, 102),
+            a.decide(&alice, Uuid::nil(), Decision::Approve, 102),
             Err(Error::Duplicate)
         );
-        assert!(!a.may_change_mind(&alice, 220));
-        assert_eq!(a.decide(&alice, Decision::Deny, 220), Err(Error::Closed));
-        assert!(!a.may_change_mind(&p("a", vec![Role::Submitter]), 102));
-        assert_eq!(a.decide(&alice, Decision::Deny, 103), Ok(Status::Denied));
-        assert!(!a.may_change_mind(&alice, 104));
-        assert_eq!(a.decide(&bob, Decision::Approve, 104), Err(Error::Closed));
+        assert!(!a.may_change_mind(&alice, Uuid::nil(), 220));
+        assert_eq!(
+            a.decide(&alice, Uuid::nil(), Decision::Deny, 220),
+            Err(Error::Closed)
+        );
+        assert!(!a.may_change_mind(&p("a", vec![Role::Submitter]), Uuid::nil(), 102));
+        assert_eq!(
+            a.decide(&alice, Uuid::nil(), Decision::Deny, 103),
+            Ok(Status::Denied)
+        );
+        assert!(!a.may_change_mind(&alice, Uuid::nil(), 104));
+        assert_eq!(
+            a.decide(&bob, Uuid::nil(), Decision::Approve, 104),
+            Err(Error::Closed)
+        );
         // Once enough people have approved it, it's too late.
         let mut a = approval();
-        a.decide(&alice, Decision::Approve, 101).unwrap();
-        a.decide(&bob, Decision::Approve, 101).unwrap();
-        assert!(!a.may_change_mind(&alice, 102));
-        assert_eq!(a.decide(&alice, Decision::Deny, 102), Err(Error::Closed));
+        a.decide(&alice, Uuid::nil(), Decision::Approve, 101)
+            .unwrap();
+        a.decide(&bob, Uuid::nil(), Decision::Approve, 101).unwrap();
+        assert!(!a.may_change_mind(&alice, Uuid::nil(), 102));
+        assert_eq!(
+            a.decide(&alice, Uuid::nil(), Decision::Deny, 102),
+            Err(Error::Closed)
+        );
     }
     #[test]
     fn at_apr_01_02_03_quorum_deny_exclusions_expiry() {
@@ -319,42 +382,63 @@ mod tests {
         let alice = p("a", vec![Role::Approver]);
         let bob = p("b", vec![Role::Approver]);
         assert_eq!(
-            a.decide(&alice, Decision::Approve, 101),
+            a.decide(&alice, Uuid::nil(), Decision::Approve, 101),
             Ok(Status::Pending)
         );
         assert_eq!(
-            a.decide(&alice, Decision::Approve, 101),
+            a.decide(&alice, Uuid::nil(), Decision::Approve, 101),
             Err(Error::Duplicate)
         );
-        assert_eq!(a.decide(&bob, Decision::Approve, 102), Ok(Status::Approved));
+        assert_eq!(
+            a.decide(&bob, Uuid::nil(), Decision::Approve, 102),
+            Ok(Status::Approved)
+        );
         assert_eq!(a.status(220), Status::Approved);
         assert_eq!(
-            a.decide(&p("c", vec![Role::Approver]), Decision::Approve, 220),
+            a.decide(
+                &p("c", vec![Role::Approver]),
+                Uuid::nil(),
+                Decision::Approve,
+                220
+            ),
             Err(Error::Closed)
         );
         let mut a = approval();
-        a.decide(&alice, Decision::Approve, 101).unwrap();
-        assert_eq!(a.decide(&bob, Decision::Deny, 102), Ok(Status::Denied));
+        a.decide(&alice, Uuid::nil(), Decision::Approve, 101)
+            .unwrap();
         assert_eq!(
-            a.decide(&p("c", vec![Role::Approver]), Decision::Approve, 103),
+            a.decide(&bob, Uuid::nil(), Decision::Deny, 102),
+            Ok(Status::Denied)
+        );
+        assert_eq!(
+            a.decide(
+                &p("c", vec![Role::Approver]),
+                Uuid::nil(),
+                Decision::Approve,
+                103
+            ),
             Err(Error::Closed)
         );
         let mut a = approval();
         a.requester = "a".into();
         assert_eq!(
-            a.decide(&alice, Decision::Approve, 101),
+            a.decide(&alice, Uuid::nil(), Decision::Approve, 101),
             Err(Error::Forbidden)
         );
         assert_eq!(
             a.decide(
                 &p("b", vec![Role::Approver, Role::KeyCustodian]),
+                Uuid::nil(),
                 Decision::Approve,
                 101
             ),
             Err(Error::Forbidden)
         );
         assert_eq!(a.status(220), Status::Expired);
-        assert_eq!(a.decide(&bob, Decision::Approve, 220), Err(Error::Closed));
+        assert_eq!(
+            a.decide(&bob, Uuid::nil(), Decision::Approve, 220),
+            Err(Error::Closed)
+        );
     }
     #[test]
     fn any_reviewer_still_needs_the_role_and_independence() {
@@ -371,22 +455,22 @@ mod tests {
             p("jo", vec![Role::Submitter]),
             p("jo", vec![Role::Approver, Role::KeyCustodian]),
         ] {
-            assert!(!approval.may_decide(&refused, 101));
+            assert!(!approval.may_decide(&refused, Uuid::nil(), 101));
             assert_eq!(
-                approval.decide(&refused, Decision::Approve, 101),
+                approval.decide(&refused, Uuid::nil(), Decision::Approve, 101),
                 Err(Error::Forbidden)
             );
         }
         assert_eq!(
-            approval.decide(&reviewer("jo"), Decision::Approve, 101),
+            approval.decide(&reviewer("jo"), Uuid::nil(), Decision::Approve, 101),
             Ok(Status::Pending)
         );
         assert_eq!(
-            approval.decide(&reviewer("jo"), Decision::Approve, 101),
+            approval.decide(&reviewer("jo"), Uuid::nil(), Decision::Approve, 101),
             Err(Error::Duplicate)
         );
         assert_eq!(
-            approval.decide(&reviewer("alex"), Decision::Approve, 101),
+            approval.decide(&reviewer("alex"), Uuid::nil(), Decision::Approve, 101),
             Ok(Status::Approved)
         );
     }
@@ -420,7 +504,7 @@ mod tests {
         let mut approval = Approval::new(rule, "a".into(), 100).unwrap();
         let approver = |actor| p(actor, vec![Role::Approver]);
         approval
-            .decide(&approver("b"), Decision::Approve, 101)
+            .decide(&approver("b"), Uuid::nil(), Decision::Approve, 101)
             .unwrap();
         for (who, expected) in [
             (approver("a"), Some(WhyNot::OwnRequest)),
@@ -429,8 +513,11 @@ mod tests {
             (approver("d"), Some(WhyNot::NotNamed)),
             (p("c", vec![Role::Submitter]), Some(WhyNot::NotNamed)),
         ] {
-            assert_eq!(approval.why_not(&who), expected);
-            assert_eq!(approval.may_decide(&who, 101), expected.is_none());
+            assert_eq!(approval.why_not(&who, Uuid::nil()), expected);
+            assert_eq!(
+                approval.may_decide(&who, Uuid::nil(), 101),
+                expected.is_none()
+            );
         }
         assert_eq!(approval.remaining().collect::<Vec<_>>(), ["c"]);
     }
@@ -451,9 +538,12 @@ mod tests {
                 for (i, actor) in order.iter().enumerate() {
                     let who = p(actor, vec![Role::Approver]);
                     let now = 1001 + i as i64;
-                    let may = a.may_decide(&who, now);
-                    assert_eq!(may, last == Status::Pending && a.why_not(&who).is_none());
-                    match a.decide(&who, Decision::Approve, now) {
+                    let may = a.may_decide(&who, Uuid::nil(), now);
+                    assert_eq!(
+                        may,
+                        last == Status::Pending && a.why_not(&who, Uuid::nil()).is_none()
+                    );
+                    match a.decide(&who, Uuid::nil(), Decision::Approve, now) {
                         Ok(s) => {
                             assert!(may);
                             last = s;
@@ -471,9 +561,14 @@ mod tests {
             let mut exp = Approval::new(rule.clone(), "sub".into(), 1000).unwrap();
             assert_eq!(exp.status(1119), Status::Pending);
             assert_eq!(exp.status(1120), Status::Expired);
-            assert!(!exp.may_decide(&p("r1", vec![Role::Approver]), 1120));
+            assert!(!exp.may_decide(&p("r1", vec![Role::Approver]), Uuid::nil(), 1120));
             assert_eq!(
-                exp.decide(&p("r1", vec![Role::Approver]), Decision::Approve, 1120),
+                exp.decide(
+                    &p("r1", vec![Role::Approver]),
+                    Uuid::nil(),
+                    Decision::Approve,
+                    1120
+                ),
                 Err(Error::Closed)
             );
 
@@ -481,17 +576,32 @@ mod tests {
             let mut denied = Approval::new(rule, "sub".into(), 1000).unwrap();
             if required > 1 {
                 assert_eq!(
-                    denied.decide(&p("r1", vec![Role::Approver]), Decision::Approve, 1001),
+                    denied.decide(
+                        &p("r1", vec![Role::Approver]),
+                        Uuid::nil(),
+                        Decision::Approve,
+                        1001
+                    ),
                     Ok(Status::Pending)
                 );
             }
             assert_eq!(
-                denied.decide(&p("r2", vec![Role::Approver]), Decision::Deny, 1002),
+                denied.decide(
+                    &p("r2", vec![Role::Approver]),
+                    Uuid::nil(),
+                    Decision::Deny,
+                    1002
+                ),
                 Ok(Status::Denied)
             );
             assert_eq!(denied.status(1003), Status::Denied);
             assert_eq!(
-                denied.decide(&p("r3", vec![Role::Approver]), Decision::Approve, 1003),
+                denied.decide(
+                    &p("r3", vec![Role::Approver]),
+                    Uuid::nil(),
+                    Decision::Approve,
+                    1003
+                ),
                 Err(Error::Closed)
             );
         }

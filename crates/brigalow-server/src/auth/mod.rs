@@ -498,6 +498,7 @@ impl Identity {
                         .map(|v| (name.to_string(), v))
                 })
                 .collect(),
+            in_projects: Default::default(),
         })
     }
 }

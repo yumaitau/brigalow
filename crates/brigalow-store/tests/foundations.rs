@@ -552,6 +552,7 @@ async fn at_ten_01_store_isolation_and_atomic_audit() {
             scope: None,
             human: true,
             claims: Default::default(),
+            in_projects: Default::default(),
         },
         state: brigalow_core::intake::State::Scanning,
         report: None,
@@ -932,6 +933,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         scope: None,
         human: true,
         claims: Default::default(),
+        in_projects: Default::default(),
     };
     let submitter = principal("sub", vec![Role::Submitter]);
     let submission = |policy: Uuid, request_id: Uuid| Submission {
