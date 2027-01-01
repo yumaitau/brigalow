@@ -1007,6 +1007,8 @@ Don't open the original file on your own computer to see what it does. Its macro
 
 This list is near the top of the file's page. Fixed rules read the code to make it. No AI is involved, and the code never runs. It decides nothing: every macro still needs a person, whatever the list says.
 
+![What the code in a workbook can do](images/macro-words.png){.part}
+
 | Part | What it means |
 |---|---|
 | **This list may be incomplete** | Only there if the code hides some of what it does, such as picking a program by a name that it works out as it runs. Look at these lines first, and ask the uploader about them |
