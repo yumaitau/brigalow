@@ -161,11 +161,13 @@ enum Kept {
 enum Seen {
     On(Vec<u8>),
     Off,
+    /// There's nothing with this name and version. Somebody deleted it, or the settings have it wrong.
+    Gone,
 }
 /// How long to go by what the vault said about a key that's off. A team can have hundreds of files waiting for it.
 const ASK_AGAIN: Duration = Duration::from_secs(60);
-/// How many keys one health check asks about, if the first ones are off. It has two seconds for everything.
-const LOOKS: usize = 4;
+/// How long one health check goes on asking, if the first keys are off. It has two seconds for everything.
+const LOOK_FOR: Duration = Duration::from_millis(1500);
 pub struct KeyVault {
     origin: String,
     identity: ManagedIdentity,
@@ -217,8 +219,19 @@ fn hsm_public_key(value: &Value) -> Result<Vec<u8>> {
         .map(|d| d.as_bytes().to_vec())
         .map_err(|_| Error::Backend)
 }
-fn told_off(b: &Binding) {
-    tracing::error!(key = %b.key_name, version = %b.key_version, project = %b.project, "this key is off in the vault, or gone; nothing can be signed for its project until somebody turns it on there");
+/// For whoever reads the log. The vault answers the same about a key that was deleted and one that never had this name.
+fn why_it_stops(gone: bool) -> &'static str {
+    match gone {
+        true => "the vault has no key with this name: somebody deleted it there, or the name in the settings is wrong; nothing can be signed with it until that's put right",
+        false => "this key is off in the vault; nothing can be signed with it until somebody turns it on there",
+    }
+}
+fn told_off(b: &Binding, gone: bool) {
+    tracing::error!(key = %b.key_name, version = %b.key_version, project = %b.project, "{}", why_it_stops(gone));
+}
+/// Whether files can be signed with it. Keys for tests and for attestations don't help anybody who sends one.
+fn signs(r: &Record) -> bool {
+    matches!(r.binding.purpose, Purpose::Intake | Purpose::Release)
 }
 /// Whether this answer can mean that the key is off or gone. Its body says which.
 fn says_off(status: &reqwest::StatusCode) -> bool {
@@ -229,16 +242,17 @@ fn says_off(status: &reqwest::StatusCode) -> bool {
 }
 /// The vault refuses for other reasons too, such as a role that Brigalow doesn't have. That's about the whole vault, and never counts
 /// as one key being off. Only the code is read, and it goes nowhere else.
-fn is_off(response: reqwest::blocking::Response) -> bool {
+fn why_off(response: reqwest::blocking::Response) -> Option<Seen> {
     let mut bytes = Vec::new();
-    if response.take(65_536).read_to_end(&mut bytes).is_err() {
-        return false;
-    }
+    response.take(65_536).read_to_end(&mut bytes).ok()?;
     let value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     let error = &value["error"];
-    [&error["code"], &error["innererror"]["code"]]
-        .iter()
-        .any(|code| *code == "KeyDisabled" || *code == "KeyNotFound")
+    let says = |code: &str| error["code"] == code || error["innererror"]["code"] == code;
+    match (says("KeyDisabled"), says("KeyNotFound")) {
+        (true, _) => Some(Seen::Off),
+        (_, true) => Some(Seen::Gone),
+        _ => None,
+    }
 }
 fn segment(value: &str) -> bool {
     !value.is_empty()
@@ -286,11 +300,10 @@ impl KeyVault {
         vault.connect(bindings)?;
         Ok(vault)
     }
-    /// Asks the vault about each key. One that's off there, or gone, only stops its own project, as long as another project has one that
-    /// works. Otherwise there's nothing to open for, and the server doesn't start. It never starts with a key that fails any other check,
-    /// or when the vault doesn't answer.
+    /// Asks the vault about each key. One that's off there, or gone, only stops its own project, as long as the rest is `open`. It never
+    /// starts with a key that fails any other check, or when the vault doesn't answer.
     fn connect(&mut self, bindings: Vec<Binding>) -> Result<()> {
-        let mut names = BTreeSet::new();
+        let (mut names, mut gone) = (BTreeSet::new(), BTreeSet::new());
         for binding in bindings {
             // Exact versions only: a rotated key must be a deliberate new registration.
             if binding.id.is_nil()
@@ -309,41 +322,65 @@ impl KeyVault {
             let kept = Mutex::new(match self.ask(&binding)? {
                 Seen::On(public) => Kept::On(public),
                 Seen::Off => Kept::Off(Instant::now()),
+                Seen::Gone => {
+                    // Key Vault deletes a key with all of its versions, and never one of them.
+                    if self.has_another_version(&binding)? {
+                        tracing::error!(key = %binding.key_name, version = %binding.key_version, "the vault has this key, but never had this version of it; correct key_version in the settings");
+                        return Err(Error::Unavailable);
+                    }
+                    gone.insert(binding.id);
+                    Kept::Off(Instant::now())
+                }
             });
             self.records.insert(binding.id, Record { binding, kept });
         }
+        for id in self.off_where_kept() {
+            told_off(&self.records[&id].binding, gone.contains(&id));
+        }
+        match self.open() {
+            true => Ok(()),
+            false => {
+                tracing::error!("with those keys off, no other project has a key that signs files; turn one on in the vault, or take it out of the settings");
+                Err(Error::Unavailable)
+            }
+        }
+    }
+    /// Whether there's enough to open for. Starting and the health check both go by this, so a site that couldn't start again never
+    /// says that it's well. A key that's off only stops its own project, if another project has one that signs files. Keys for tests
+    /// don't count, on or off. With one project, every key has to be on, as it always did.
+    fn open(&self) -> bool {
         let off = self.off_where_kept();
-        let works = |r: &&Record| !off.contains(&r.binding.id);
-        let works: BTreeSet<Uuid> = self
+        if off.is_empty() {
+            return true;
+        }
+        let (gone, on): (Vec<_>, Vec<_>) = self
             .records
             .values()
-            .filter(works)
-            .map(|r| r.binding.project)
-            .collect();
-        for id in &off {
-            let b = &self.records[id].binding;
-            if !works.iter().any(|project| *project != b.project) {
-                tracing::error!(key = %b.key_name, version = %b.key_version, "this key is off in the vault, or gone, and no other project has one that works; turn it on there, or take it out of the settings");
-                return Err(Error::Unavailable);
-            }
-            told_off(b);
-        }
-        Ok(())
+            .filter(|r| signs(r))
+            .partition(|r| off.contains(&r.binding.id));
+        let project = |r: &&Record| r.binding.project;
+        let another = |one: &Record| on.iter().any(|r| project(r) != one.binding.project);
+        self.several_projects() && gone.into_iter().all(another)
     }
-    /// Whether more than one project has keys here. With only one, every key has to work, as it always did.
+    /// Whether more than one project has keys that sign files.
     fn several_projects(&self) -> bool {
-        let projects: BTreeSet<Uuid> = self.records.values().map(|r| r.binding.project).collect();
+        let signing = self.records.values().filter(|r| signs(r));
+        let projects: BTreeSet<Uuid> = signing.map(|r| r.binding.project).collect();
         projects.len() > 1
     }
     fn kept(&self, r: &Record) -> Result<Kept> {
         Ok(r.kept.lock().map_err(|_| Error::Backend)?.clone())
     }
     /// Writes down how the vault has a key now, and says so in the log if that's news.
-    fn note(&self, r: &Record, now: Kept) -> Result<()> {
+    fn note(&self, r: &Record, seen: &Seen) -> Result<()> {
+        let now = match seen {
+            Seen::On(public) => Kept::On(public.clone()),
+            Seen::Off | Seen::Gone => Kept::Off(Instant::now()),
+        };
         let mut kept = r.kept.lock().map_err(|_| Error::Backend)?;
         let b = &r.binding;
         match (&*kept, &now) {
-            (Kept::On(_), Kept::Off(_)) => told_off(b),
+            (Kept::On(_), Kept::Off(_)) => told_off(b, matches!(seen, Seen::Gone)),
             (Kept::Off(_), Kept::On(_)) => {
                 tracing::info!(key = %b.key_name, version = %b.key_version, project = %b.project, "this key is on again in the vault");
             }
@@ -359,36 +396,40 @@ impl KeyVault {
             Kept::Off(at) if at.elapsed() < ASK_AGAIN => return Err(Error::Backend),
             Kept::Off(_) => {}
         }
-        match self.ask(&r.binding)? {
-            Seen::On(public) => {
-                self.note(r, Kept::On(public.clone()))?;
-                Ok(public)
-            }
-            Seen::Off => {
-                self.note(r, Kept::Off(Instant::now()))?;
-                Err(Error::Backend)
-            }
+        let seen = self.ask(&r.binding)?;
+        self.note(r, &seen)?;
+        match seen {
+            Seen::On(public) => Ok(public),
+            Seen::Off | Seen::Gone => Err(Error::Backend),
         }
     }
     pub(crate) fn contains(&self, id: &Uuid) -> bool {
         self.records.contains_key(id)
     }
-    /// What the vault says about one key now. An error means that it didn't answer, or that the key fails a check.
-    fn ask(&self, b: &Binding) -> Result<Seen> {
-        let response = self
-            .client
-            .get(format!(
-                "{}/keys/{}/{}?{API}",
-                self.origin, b.key_name, b.key_version
-            ))
+    fn get(&self, key: &str) -> Result<reqwest::blocking::Response> {
+        self.client
+            .get(format!("{}/keys/{key}?{API}", self.origin))
             .bearer_auth(self.identity.token()?.as_str())
             .send()
-            .map_err(|_| Error::Backend)?;
+            .map_err(|_| Error::Backend)
+    }
+    /// Whether the vault has a key with this name, in any version. This asks about the newest one, and it may be off.
+    fn has_another_version(&self, b: &Binding) -> Result<bool> {
+        let response = self.get(&b.key_name)?;
         if says_off(&response.status()) {
-            return match is_off(response) {
-                true => Ok(Seen::Off),
-                false => Err(Error::Backend),
+            return match why_off(response) {
+                Some(Seen::Gone) => Ok(false),
+                Some(_) => Ok(true),
+                None => Err(Error::Backend),
             };
+        }
+        json_body(response).map(|_| true)
+    }
+    /// What the vault says about one key now. An error means that it didn't answer, or that the key fails a check.
+    fn ask(&self, b: &Binding) -> Result<Seen> {
+        let response = self.get(&format!("{}/{}", b.key_name, b.key_version))?;
+        if says_off(&response.status()) {
+            return why_off(response).ok_or(Error::Backend);
         }
         let value = json_body(response)?;
         match only_off(&value) {
@@ -412,31 +453,36 @@ impl KeyVault {
     }
 }
 impl KeyVault {
-    /// Asks the vault about the next key. If that one is off, it's written down, and another one shows whether the vault itself works.
-    /// With one project, a key that's off means that nothing works, as always.
+    /// Asks the vault about the next key, and goes on until one that signs files is on. Keys that were on a moment ago come first, so a
+    /// row of them that are off never looks as if the vault didn't work. Whatever it hears is written down, and `open` decides.
     fn look(&self) -> bool {
         let all: Vec<&Record> = self.records.values().collect();
-        let start = self.turn.fetch_add(1, Ordering::Relaxed);
-        for n in 0..all.len().min(LOOKS) {
-            let r = all[(start + n) % all.len()];
+        let (start, began) = (self.turn.fetch_add(1, Ordering::Relaxed), Instant::now());
+        let Some(next) = all.get(start % all.len().max(1)) else {
+            return false;
+        };
+        let off = self.off_where_kept();
+        let mut others: Vec<&Record> = all.iter().copied().filter(|r| signs(r)).collect();
+        others.retain(|r| r.binding.id != next.binding.id);
+        others.sort_by_key(|r| off.contains(&r.binding.id));
+        for r in std::iter::once(*next).chain(others) {
             let Ok(seen) = self.ask(&r.binding) else {
                 return false;
             };
-            let public = match seen {
-                Seen::Off => {
-                    let _ = self.note(r, Kept::Off(Instant::now()));
-                    continue;
-                }
-                Seen::On(public) => public,
-            };
             // An exact version never changes, so another public key is never the same key.
-            if matches!(self.kept(r), Ok(Kept::On(before)) if before != public) {
+            if let (Ok(Kept::On(before)), Seen::On(public)) = (self.kept(r), &seen) {
+                if before != *public {
+                    return false;
+                }
+            }
+            if self.note(r, &seen).is_err() {
                 return false;
             }
-            return self.note(r, Kept::On(public)).is_ok()
-                && (self.several_projects() || self.off_where_kept().is_empty());
+            if signs(r) && matches!(seen, Seen::On(_)) || began.elapsed() > LOOK_FOR {
+                break;
+            }
         }
-        false
+        self.open()
     }
 }
 impl KeyBackend for KeyVault {
@@ -521,8 +567,8 @@ impl KeyBackend for KeyVault {
             .send()
             .map_err(|_| Error::Backend)?;
         if says_off(&response.status()) {
-            if is_off(response) {
-                self.note(record, Kept::Off(Instant::now()))?;
+            if let Some(seen) = why_off(response) {
+                self.note(record, &seen)?;
             }
             return Err(Error::Backend);
         }
@@ -598,6 +644,10 @@ mod tests {
         /// The vault refuses, and says why. Its documents don't say which of these two it does.
         Refused(&'static str),
         Gone,
+        /// The key is there, and this version never was.
+        OtherVersion,
+        /// The same, and the newest version is off.
+        OtherVersionOff,
         Software,
         OffAndSoftware,
         Away,
@@ -653,7 +703,7 @@ mod tests {
                 json!({"access_token":"t","expires_on":end.to_string(),"token_type":"Bearer","resource":"r"}),
             );
         }
-        let name = path.split('/').nth(2).unwrap();
+        let name = path.split(['/', '?']).nth(2).unwrap();
         let n = URL_SAFE_NO_PAD.encode([0xffu8; 384]);
         let key = |kty: &str, enabled: bool| {
             (
@@ -672,7 +722,12 @@ mod tests {
             In::Off if path.contains("/sign?") => refused("KeyDisabled"),
             In::Off => key("RSA-HSM", false),
             In::Refused(code) => refused(code),
-            In::Gone => (404, json!({"error":{"code":"KeyNotFound"}})),
+            // Without a version, it's about the newest one.
+            In::OtherVersion if !path.contains("/1?") => key("RSA-HSM", true),
+            In::OtherVersionOff if !path.contains("/1?") => refused("KeyDisabled"),
+            In::Gone | In::OtherVersion | In::OtherVersionOff => {
+                (404, json!({"error":{"code":"KeyNotFound"}}))
+            }
             In::Software => key("RSA", true),
             In::OffAndSoftware => key("RSA", false),
             In::Away => (503, json!({})),
@@ -680,6 +735,10 @@ mod tests {
     }
     /// A key of each project, by its name and the project's number.
     fn connect(at: &str, all: &[(&str, u128)]) -> Result<KeyVault> {
+        connect_with(at, all, &[])
+    }
+    /// The same, with some that are only for tests.
+    fn connect_with(at: &str, all: &[(&str, u128)], tests: &[&str]) -> Result<KeyVault> {
         let id = Uuid::from_u128(1);
         let identity = ManagedIdentity::new(&format!("{at}/token"), "h".into(), id, "r")?;
         let mut vault = empty(at, identity);
@@ -687,7 +746,10 @@ mod tests {
             id: Uuid::from_u128(n),
             org: id,
             project: Uuid::from_u128(*project),
-            purpose: Purpose::Intake,
+            purpose: match tests.contains(name) {
+                true => Purpose::Test,
+                false => Purpose::Intake,
+            },
             key_name: (*name).into(),
             key_version: "1".into(),
         });
@@ -773,12 +835,19 @@ mod tests {
             In::Refused("ForbiddenByRbac"),
             In::Refused(""),
             In::Away,
+            // A version can't be deleted by itself, so this one is a mistake in the settings.
+            In::OtherVersion,
+            In::OtherVersionOff,
         ] {
             set([In::On, wrong, In::On]);
             assert!(start().is_err());
         }
         set([In::Off, In::Off, In::Gone]);
         assert!(start().is_err());
+        // Nobody can tell a deleted key from a wrong name, so the log says that it's one of the two.
+        let said = why_it_stops(true);
+        assert!(said.contains("deleted it") && said.contains("name in the settings is wrong"));
+        assert!(!why_it_stops(false).contains("settings"));
     }
     #[test]
     fn a_site_with_one_project_is_as_strict_as_it_was() {
@@ -807,6 +876,72 @@ mod tests {
         assert!(connect(&at, &[("scripts", 1), ("files", 1), ("other", 2)]).is_ok());
         set("other", In::Off);
         assert!(connect(&at, &[("scripts", 1), ("files", 1), ("other", 2)]).is_err());
+    }
+    /// AT-KEY-13: a site that couldn't start again never says that it's well, and a key for tests is no help to anybody's files.
+    #[test]
+    fn starting_and_the_health_check_go_by_the_same_rule() {
+        let keys: Keys = Keys::default();
+        let (at, _) = stand_in(&keys);
+        let set = |name: &str, how: In| keys.lock().unwrap().insert(name.into(), how);
+        let two = [("scripts", 1), ("files", 1), ("payroll", 2), ("trial", 3)];
+        // Each has `payroll`, `scripts`, `files` and `trial`, and whether that's enough. The last two are only for tests.
+        for (payroll, scripts, files, trial, enough) in [
+            (In::On, In::On, In::On, In::On, true),
+            (In::Off, In::On, In::On, In::On, true),
+            (In::Off, In::On, In::Off, In::Off, true),
+            (In::Off, In::Off, In::On, In::On, false),
+            (In::Gone, In::Off, In::On, In::Off, false),
+        ] {
+            let now = || {
+                set("payroll", payroll);
+                set("scripts", scripts);
+                set("files", files);
+                set("trial", trial);
+            };
+            let start = || connect_with(&at, &two, &["files", "trial"]);
+            for (name, _) in two {
+                set(name, In::On);
+            }
+            let vault = start().unwrap();
+            now();
+            assert_eq!(start().is_ok(), enough);
+            // It finds out within one round, and then every check says the same.
+            for n in 0..two.len() * 2 {
+                let well = vault.look();
+                assert!(n < two.len() || well == enough, "check {n}");
+            }
+        }
+        // One project that signs and one that only tries things out is still one project.
+        set("scripts", In::Off);
+        set("trial", In::On);
+        let pair = [("scripts", 1), ("trial", 3)];
+        assert!(connect_with(&at, &pair, &["trial"]).is_err());
+    }
+    /// AT-KEY-13: a row of keys that are off is no reason to say that the vault doesn't work.
+    #[test]
+    fn many_keys_that_are_off_are_no_false_alarm() {
+        let keys: Keys = Keys::default();
+        let (at, asked) = stand_in(&keys);
+        let names: Vec<String> = (1..=10).map(|n| format!("k{n}")).collect();
+        let all: Vec<(&str, u128)> = names.iter().map(String::as_str).zip(1..).collect();
+        for (n, name) in names.iter().enumerate() {
+            let how = if (3..9).contains(&n) { In::Off } else { In::On };
+            keys.lock().unwrap().insert(name.clone(), how);
+        }
+        let vault = connect(&at, &all).unwrap();
+        for n in 0..10 {
+            asked.lock().unwrap().clear();
+            assert!(vault.look(), "check {n}");
+            assert!(
+                asked.lock().unwrap().len() <= 2,
+                "it asks about two at most"
+            );
+        }
+        // The last ones go too. One check is enough to find out.
+        names.iter().for_each(|name| {
+            keys.lock().unwrap().insert(name.clone(), In::Off);
+        });
+        assert!(!vault.look() && vault.off_where_kept().len() == 10);
     }
     #[test]
     fn identity_header_only_leaves_for_a_local_endpoint() {
