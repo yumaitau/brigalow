@@ -1169,18 +1169,29 @@ async fn at_ten_08_no_refusal_says_anything_about_another_team() {
     for route in &routes {
         for who in &team {
             for (what, one) in mistakes(route) {
-                let (here, there) =
-                    tokio::join!(with.ask(Some(who), &one), without.ask(Some(who), &one));
-                if TOGETHER
-                    && route.path == SAME_FILE
-                    && what == WHAT_BOTH_HAVE
-                    && here.status == 422
-                {
-                    // They can't stop it, and hear no more than that.
-                    let says = here.text.contains("You can\u{2019}t stop this one");
-                    assert!(says && here.marks(&A).is_empty(), "{}", here.text);
+                if TOGETHER && route.path == SAME_FILE && what == WHAT_BOTH_HAVE {
+                    let here = with.ask(Some(who), &one).await;
+                    if here.status == 422 {
+                        // They can't stop it, and hear no more than that. Don't ask `without`, where
+                        // Team B is alone and stopping it would succeed and leave the two sites different.
+                        let says = here.text.contains("You can\u{2019}t stop this one");
+                        assert!(says && here.marks(&A).is_empty(), "{}", here.text);
+                        continue;
+                    }
+                    assert!(
+                        here.status >= 400,
+                        "{} {} {what}, as {}: stopped a file another team has ({})",
+                        one.method,
+                        one.path,
+                        who.who,
+                        here.status
+                    );
+                    let there = without.ask(Some(who), &one).await;
+                    compare(what, who.who, &one, here, there);
                     continue;
                 }
+                let (here, there) =
+                    tokio::join!(with.ask(Some(who), &one), without.ask(Some(who), &one));
                 compare(what, who.who, &one, here, there);
             }
             // From another website, or a page that was open since somebody else signed in.
@@ -1201,6 +1212,19 @@ async fn at_ten_08_no_refusal_says_anything_about_another_team() {
             compare("without signing in", "nobody", &one, here, there);
         }
     }
+    // After the loop above, Team B's shared file must still be alike on both sites (nothing stopped it on `without` alone).
+    let export = Ask {
+        method: "GET".into(),
+        path: format!("/orgs/{}/signed/export", B.org()),
+        sends: Sends::Nothing,
+    };
+    for who in &team {
+        let (here, there) = tokio::join!(
+            with.ask(Some(who), &export),
+            without.ask(Some(who), &export)
+        );
+        compare("after the mistakes", who.who, &export, here, there);
+    }
     // A server that lets everybody ask only twice, and one without uploads or keys.
     let other = |site: &Site, change: fn(&mut AppState)| {
         let mut state = site.state.clone();
@@ -1218,6 +1242,13 @@ async fn at_ten_08_no_refusal_says_anything_about_another_team() {
         ("with a low limit", strict),
         ("on a server with less", less),
     ] {
+        // Start each pass with empty windows so a 60-second window from above can't expire on one site a second before the other.
+        for db in [&with.admin, &without.admin] {
+            sqlx::query("DELETE FROM brigalow.rate_limits")
+                .execute(db)
+                .await
+                .unwrap();
+        }
         let (here, there) = (other(&with, change), other(&without, change));
         for route in routes.iter().filter(|r| r.method == "GET") {
             for who in &team {
