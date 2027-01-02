@@ -26,6 +26,7 @@ pub enum Kind {
     FolderDone,
     KeyActive,
     KeyRevoked,
+    KeyOff,
     Certificate,
     PolicyWaiting,
     PolicyNew,
@@ -37,7 +38,7 @@ pub enum Kind {
     Test,
 }
 impl Kind {
-    pub const EVERY: [Self; 29] = [
+    pub const EVERY: [Self; 30] = [
         Self::Blocked,
         Self::Threat,
         Self::Withdrawn,
@@ -58,6 +59,7 @@ impl Kind {
         Self::FolderDone,
         Self::KeyActive,
         Self::KeyRevoked,
+        Self::KeyOff,
         Self::Certificate,
         Self::PolicyWaiting,
         Self::PolicyNew,
@@ -90,6 +92,7 @@ impl Kind {
             Self::FolderDone => "folder-done",
             Self::KeyActive => "key-active",
             Self::KeyRevoked => "key-revoked",
+            Self::KeyOff => "key-off",
             Self::Certificate => "certificate",
             Self::PolicyWaiting => "policy-waiting",
             Self::PolicyNew => "policy-new",
@@ -232,6 +235,23 @@ impl Whole {
         )
         .bind(self.org_id)
         .bind(ids)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    /// Forgets finished "key-off" alerts for keys that are working again, so a later outage alerts again.
+    pub async fn forget_key_off(&self, keys: &[String]) -> Result<(), Error> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.begin().await?;
+        sqlx::query(
+            "DELETE FROM brigalow.outbox
+             WHERE org_id=$1 AND kind='key-off' AND subject=ANY($2) AND done_at IS NOT NULL",
+        )
+        .bind(self.org_id)
+        .bind(keys)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

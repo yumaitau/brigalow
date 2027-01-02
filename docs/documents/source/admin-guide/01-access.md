@@ -954,6 +954,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators, including whoever did it | Somebody makes a signing policy or an API token. It says who, for which project, and for a policy, how many people have to approve. If nobody knows about it, block their account and tell your security team |
 | Administrators and key custodians, including whoever did it | A key is activated, so it can sign. It says who did it, and which certificate it has. If nobody knows about it, turn the key off (SOP 9) |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
+| Administrators and key custodians | An active signing key is turned off or deleted where it's kept, such as in Azure Key Vault. It names the key and its project, and says what to do. Sent once while it stays off, including across a restart, and again if it's turned back on and off later. People who only have roles in projects never get it |
 
 Several things for one person go in one email. It lists up to 30 of each kind, and says how many more there are. If something is dealt with before the email goes, it's left out.
 
@@ -2003,14 +2004,16 @@ If several projects have keys and somebody turns one of them off in the vault, o
 | Who | What they see |
 |---|---|
 | People in that project | **Files have to wait before they're signed**, on **Scripts** and **Folders**. They can still upload, and their files are checked and reviewed as usual |
-| Administrators and key custodians | **Off where it's kept** beside the key on **Keys**, and a message on **Overview**, **Keys** and **Policies** |
-| People in other projects | Nothing |
+| Administrators and key custodians | **Off where it's kept** beside the key on **Keys**, a message on **Overview**, **Keys** and **Policies**, and an email if email is set up |
+| People in other projects | Nothing. People who only have roles in projects never get the email either |
 | Whoever runs the server | `"keys_off"` in the answer from `/healthz`, and **this key is off in the vault** in the log, with the key's name and its project. If the key isn't there at all, the log says that somebody deleted it or that its name in the settings is wrong |
 
-Brigalow notices when it next needs the key, or when `/healthz` gets to it. If your monitoring opens that address every minute, it gets to one key each time, so ten keys take about ten minutes.
+Brigalow notices when it starts, when it next needs the key, or when `/healthz` gets to it. If your monitoring opens that address every minute, it gets to one key each time, so ten keys take about ten minutes. Once it notices, administrators and key custodians get one email naming the key and its project, with no extra setting needed. It doesn't repeat while the key stays off, even after a restart. If the key is turned back on and later off again, they get another email. If it comes back on or is disabled in Brigalow while email is down, the waiting email isn't sent. On an upgrade, any active key already off in the vault triggers the email once email is on.
 
 - **If it was a mistake,** turn it on again in the vault. You don't have to restart anything. Brigalow asks again within a minute, and signs what waits within about ten. Files that have waited for 24 hours say **Couldn't finish**, and have to be sent again.
 - **If it was on purpose,** choose **Disable key** in Brigalow too. Then the files that wait are closed, and nobody can download what it signed. Replace it with SOP 8.
+
+**Limits.** Brigalow only emails once it has checked the vault, so keep monitoring `/healthz` (`keys_off`) as well if a team uploads rarely. If email itself isn't working, the **Email** page says why and **Overview**, **Keys** and **Policies** still show the warning.
 
 **Brigalow is as strict as before about everything else.** It doesn't start if only one project has keys and one of them is off, if no other project has a key that signs files, if a key is the wrong kind, if the vault has the key and not the version in the settings, or if the vault doesn't answer. A key for tests doesn't count, on or off. If it couldn't start again, `/healthz` says `unavailable` while it still runs, so you hear before the next restart. We've tried this with a stand-in for the vault, and not in Azure.
 

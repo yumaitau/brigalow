@@ -89,6 +89,13 @@ const EXCHANGE: &str = "api://AzureADTokenExchange";
 fn a_day() -> Vec<u32> {
     vec![24]
 }
+#[derive(Default)]
+struct WatchedKeys {
+    /// Whether finished `key-off` rows for keys already back on at startup have been cleared.
+    synced: bool,
+    /// Active keys on this backend that were off where they're kept on the previous check.
+    off: BTreeSet<Uuid>,
+}
 pub struct Mailer {
     pub org: Uuid,
     pub from: String,
@@ -101,6 +108,7 @@ pub struct Mailer {
     /// Brigalow's own address, for links.
     site: String,
     zone: String,
+    keys_off: std::sync::Mutex<WatchedKeys>,
 }
 /// Signs in to the tenant the mailbox is in, when that isn't Brigalow's own.
 struct Elsewhere {
@@ -299,6 +307,7 @@ impl Mailer {
             elsewhere,
             site: site.trim_end_matches('/').into(),
             zone: c.time_zone.clone(),
+            keys_off: Default::default(),
         })
     }
 }
@@ -478,6 +487,34 @@ fn certificate_item(
             "A signing certificate is about to expire"
         }
         .into(),
+        link,
+        lines,
+        ticket: None,
+    }
+}
+/// Email content for an active signing key that's off where it's kept, such as in Azure Key Vault.
+fn key_off_item(id: Uuid, project: Option<&str>, link: String) -> Item {
+    let project = project.filter(|p| !p.is_empty());
+    let mut lines = vec![("Key", key_short_id(id))];
+    if let Some(project) = project {
+        lines.push(("Project", project.to_string()));
+    }
+    lines.push((
+        "What happened",
+        "Somebody turned it off where it\u{2019}s kept, such as in Azure Key Vault, or deleted it there. Nothing is signed with it, and no other key is used instead. Files that need it wait for up to a day.".into(),
+    ));
+    lines.push((
+        "What to do",
+        "If it was a mistake, ask whoever looks after the vault to turn it on again. Brigalow signs what waits within about ten minutes. If it was on purpose, disable the key in Brigalow too and follow SOP 8.".into(),
+    ));
+    Item {
+        title: match project {
+            Some(project) => format!("A signing key for {project} is off where it\u{2019}s kept"),
+            None => format!(
+                "Signing key {} is off where it\u{2019}s kept",
+                key_short_id(id)
+            ),
+        },
         link,
         lines,
         ticket: None,
@@ -663,6 +700,52 @@ impl Mailer {
                         let reason = format!("certificate:{subject}:{end}:{mark}:{to}");
                         tenant
                             .queue_mail(&reason, to, Kind::Certificate, &subject, &details)
+                            .await?;
+                    }
+                }
+            }
+        }
+        if let Some(service) = &state.keys {
+            let off = service.backend.off_where_kept();
+            let mut off_keys = vec![];
+            let mut on_keys = vec![];
+            for key in active_keys.iter().filter(|k| k.backend == service.id) {
+                if off.contains(&key.key.id) {
+                    off_keys.push(key.key.id);
+                } else {
+                    on_keys.push(key.key.id);
+                }
+            }
+            let to_forget: Vec<String> = {
+                let watched = self.keys_off.lock().unwrap_or_else(|e| e.into_inner());
+                on_keys
+                    .iter()
+                    .filter(|id| !watched.synced || watched.off.contains(id))
+                    .map(Uuid::to_string)
+                    .collect()
+            };
+            if !to_forget.is_empty() {
+                tenant.forget_key_off(&to_forget).await?;
+            }
+            {
+                let mut watched = self.keys_off.lock().unwrap_or_else(|e| e.into_inner());
+                watched.synced = true;
+                watched.off = off_keys.iter().copied().collect();
+            }
+            if !off_keys.is_empty() {
+                let mut queued = vec![];
+                for id in off_keys {
+                    let subject = id.to_string();
+                    for to in &cert_recipients {
+                        queued.push((format!("key-off:{subject}:{to}"), *to, subject.clone()));
+                    }
+                }
+                let reasons: Vec<String> = queued.iter().map(|(r, ..)| r.clone()).collect();
+                let known = tenant.mail_known(&reasons).await?;
+                for (reason, to, subject) in queued {
+                    if !known.contains(&reason) {
+                        tenant
+                            .queue_mail(&reason, to, Kind::KeyOff, &subject, &none)
                             .await?;
                     }
                 }
@@ -1150,6 +1233,22 @@ impl Mailer {
                 this.any(|policy| person.allows_in(Action::ManageProject, policy.project))
             }
             Kind::Certificate => admin || person.allows(Action::ManageKey),
+            Kind::KeyOff => {
+                let Ok(id) = mail.subject.parse::<Uuid>() else {
+                    return Ok(false);
+                };
+                let Some(service) = &state.keys else {
+                    return Ok(false);
+                };
+                if !service.backend.off_where_kept().contains(&id) {
+                    return Ok(false);
+                }
+                (admin || person.allows(Action::ManageKey))
+                    && tenant
+                        .key(id)
+                        .await?
+                        .is_some_and(|k| k.state == KeyState::Active && k.backend == service.id)
+            }
             Kind::Blocked if !admin && mail.details["downloaded"] == true => true,
             Kind::Blocked if !admin => {
                 let id = mail.subject.parse().unwrap_or_default();
@@ -1398,6 +1497,33 @@ impl Mailer {
                         ),
                     ],
                 )
+            }
+            Kind::KeyOff => {
+                if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
+                    return Ok(None);
+                }
+                let Ok(id) = mail.subject.parse::<Uuid>() else {
+                    return Ok(None);
+                };
+                let Some(service) = &state.keys else {
+                    return Ok(None);
+                };
+                if !service.backend.off_where_kept().contains(&id) {
+                    return Ok(None);
+                }
+                let Some(key) = tenant
+                    .key(id)
+                    .await?
+                    .filter(|k| k.state == KeyState::Active && k.backend == service.id)
+                else {
+                    return Ok(None);
+                };
+                let project = tenant.project_name(key.project).await?;
+                Some(key_off_item(
+                    id,
+                    project.as_deref(),
+                    self.page(&format!("keys/{id}")),
+                ))
             }
             Kind::Certificate => {
                 if !(person.allows(Action::ManageIdentity) || person.allows(Action::ManageKey)) {
@@ -1882,6 +2008,7 @@ impl Mailer {
                         Kind::Folder | Kind::FolderDone => "folders",
                         Kind::Access | Kind::Power | Kind::Token | Kind::TokenNew => "users",
                         Kind::PolicyNew | Kind::PolicyWaiting => "policies",
+                        Kind::KeyOff => "keys",
                         _ => "",
                     };
                     sections.push(Section {
@@ -2024,7 +2151,7 @@ pub fn who_may_get(kind: Kind) -> Who {
         | Kind::Siem
         | Kind::Feed
         | Kind::Access => Who::Administrators,
-        Kind::KeyActive | Kind::KeyRevoked | Kind::Certificate => Who::KeyHolders,
+        Kind::KeyActive | Kind::KeyRevoked | Kind::KeyOff | Kind::Certificate => Who::KeyHolders,
         Kind::Closing
         | Kind::Review
         | Kind::Unread
@@ -2065,6 +2192,10 @@ fn shown(kind: Kind) -> (&'static str, &'static str) {
         Kind::FolderDone => ("Your folder", "Open the folder"),
         Kind::KeyActive => ("A key that can sign now", "Open the key"),
         Kind::KeyRevoked => ("A revoked signing certificate", "Open the key"),
+        Kind::KeyOff => (
+            "A signing key is off where it\u{2019}s kept",
+            "Open the key",
+        ),
         Kind::Certificate => ("Signing certificate", "Open the key"),
         Kind::PolicyWaiting => (
             "A signing policy that needs a second administrator",
@@ -2188,8 +2319,12 @@ fn subject(sections: &[Section]) -> String {
     }
     let review = |s: &Section| s.button == "Read and decide";
     let over = |s: &Section| s.heading == "Signed files you can use again";
+    let key_off = |s: &Section| s.heading == "A signing key is off where it\u{2019}s kept";
     if sections.iter().all(over) && total > 1 {
         return format!("You can use {total} signed files again");
+    }
+    if sections.iter().all(key_off) && total > 1 {
+        return format!("{total} signing keys are off where they\u{2019}re kept");
     }
     if sections.iter().all(review) && total > 1 {
         return format!("{total} files need your review");
@@ -2867,6 +3002,89 @@ mod tests {
         assert!(html.contains(">Open the key<"));
         assert!(html.contains("12345678"));
         assert!(html.contains("Finance &#60;script&#62;") && !html.contains("<script>"));
+    }
+    #[test]
+    fn key_off_item_links_to_key_escapes_project_and_formats_subjects() {
+        let org = Uuid::from_u128(1);
+        let key_a = Uuid::parse_str("12345678-9abc-4def-8012-3456789abcde").unwrap();
+        let key_b = Uuid::parse_str("87654321-9abc-4def-8012-3456789abcde").unwrap();
+        let link_a = format!("https://brigalow.test/orgs/{org}/keys/{key_a}");
+        let link_b = format!("https://brigalow.test/orgs/{org}/keys/{key_b}");
+
+        assert_eq!(Kind::parse("key-off"), Some(Kind::KeyOff));
+        assert_eq!(Kind::KeyOff.as_str(), "key-off");
+        assert_eq!(who_may_get(Kind::KeyOff), Who::KeyHolders);
+
+        let named = key_off_item(key_a, Some("Finance <script>"), link_a.clone());
+        assert_eq!(
+            named.title,
+            "A signing key for Finance <script> is off where it\u{2019}s kept"
+        );
+        assert_eq!(named.link, link_a);
+        assert!(named.lines.contains(&("Key", "12345678".into())));
+        assert!(named
+            .lines
+            .contains(&("Project", "Finance <script>".into())));
+        assert!(named
+            .lines
+            .iter()
+            .any(|(k, v)| *k == "What happened" && v.contains("no other key is used instead")));
+        assert!(named
+            .lines
+            .iter()
+            .any(|(k, v)| *k == "What to do" && v.contains("SOP 8")));
+
+        let unnamed = key_off_item(key_b, None, link_b.clone());
+        assert_eq!(
+            unnamed.title,
+            "Signing key 87654321 is off where it\u{2019}s kept"
+        );
+        assert!(!unnamed.lines.iter().any(|(k, _)| *k == "Project"));
+
+        let (heading, button) = shown(Kind::KeyOff);
+        assert_eq!(button, "Open the key");
+        let single = Section {
+            heading,
+            button,
+            items: vec![named],
+            more: 0,
+            all: String::new(),
+        };
+        let subj = subject(std::slice::from_ref(&single));
+        assert_eq!(
+            subj,
+            "A signing key for Finance <script> is off where it\u{2019}s kept"
+        );
+        let html = MailTemplate {
+            subject: subj,
+            name: "Cara".into(),
+            org_name: "Department of Examples".into(),
+            sections: vec![single],
+            site: "https://brigalow.test".into(),
+            support: None,
+            logo: LOGO_ID,
+        }
+        .render()
+        .unwrap();
+        assert!(html.contains(&link_a));
+        assert!(html.contains(">Open the key<"));
+        assert!(html.contains("12345678"));
+        assert!(html.contains("Finance &#60;script&#62;") && !html.contains("<script>"));
+
+        let both = Section {
+            heading,
+            button,
+            items: vec![
+                key_off_item(key_a, Some("Finance"), link_a),
+                key_off_item(key_b, Some("Payroll"), link_b),
+            ],
+            more: 0,
+            all: String::new(),
+        };
+        assert_eq!(
+            subject(&[both]),
+            "2 signing keys are off where they\u{2019}re kept"
+        );
     }
     #[test]
     fn request_key_active_requires_matching_active_key() {

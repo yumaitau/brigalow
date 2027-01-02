@@ -21,8 +21,11 @@ An email never approves anything. It links to the file's page, where the reviewe
 | Administrators | Somebody makes a signing policy or an API token |
 | Administrators and that project's project administrators | A new signing policy is waiting for a second administrator to confirm it |
 | Administrators and key custodians | A signing key is activated, or a certificate authority revokes its certificate. A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
+| Administrators and key custodians | An active signing key is turned off where it's kept, such as in Azure Key Vault, or deleted there. Sent once while it stays off, and again if it's turned back on and off later |
 
-Once a signing key is turned off, or its certificate expires, reviewers don't get emails about files that need it, because nobody can sign them.
+Once a signing key is turned off in Brigalow, or its certificate expires, reviewers don't get emails about files that need it, because nobody can sign them. If a key is only turned off in the vault, reviewers still get emails as usual while files wait for up to a day.
+
+**When a key is off in the vault,** the email goes only to administrators and key custodians for the whole organisation, never to people who only have roles in projects or to another organisation. It names the key and its project, links to the key's page, and says what to do: ask whoever looks after the vault to turn it back on if it was a mistake, or disable the key in Brigalow too and follow SOP 8 if it was on purpose. There's no separate setting for it: it's on by default whenever email is set up. Brigalow sends it once it notices the key is off (at startup, when a file needs the key, or when `/healthz` checks it). It doesn't repeat while the key stays off, even across a restart. If the key comes back on or is disabled in Brigalow before an email outage clears, the waiting message isn't sent. After an upgrade, any active key already off in the vault sends an email once email is on.
 
 **A [folder](../decisions/0009-folders.md) counts as one thing.** Reviewers get one message a day about it while files are waiting for them, and another before the first one closes. Whoever sent it gets one at the end.
 
@@ -138,6 +141,6 @@ The **Email** page says what's wrong.
 | Azure didn't give Brigalow a sign-in token | The managed identity was removed from the app. Run the app command again |
 | Brigalow couldn't reach Microsoft Graph, or Microsoft's sign-in service | Something is blocking `graph.microsoft.com` or `login.microsoftonline.com` |
 
-Brigalow keeps trying. When email is back, it sends what still matters and leaves out anything that's been dealt with. It gives up on a message after about a week. If email was down for more than a day, some may be too late to act on, so look at **Approvals**, **Users**, **Threat lists** and **Retention** yourself. Check the **Audit log** for holds that were ended, too.
+Brigalow keeps trying. When email is back, it sends what still matters and leaves out anything that's been dealt with. It gives up on a message after about a week. If email was down for more than a day, some may be too late to act on, so look at **Approvals**, **Keys**, **Users**, **Threat lists** and **Retention** yourself. Check the **Audit log** for holds that were ended, too.
 
 We tested this against a stand-in for Microsoft Graph, including an outage. On Azure, Brigalow then sent a real review email from a shared mailbox in another tenant, and the reviewer received it. We haven't tried a mailbox in Brigalow's own tenant, which skips one step, so send the test email before you rely on it.

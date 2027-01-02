@@ -22,7 +22,7 @@ enum Reach {
 }
 use Reach::{Organisation, Team};
 /// Every `Kind`, in the same order. Whoever adds one says here who may get it, and makes it happen below.
-const KINDS: [(&str, Reach); 29] = [
+const KINDS: [(&str, Reach); 30] = [
     ("blocked", Team),
     ("threat", Team),
     ("withdrawn", Organisation),
@@ -43,6 +43,7 @@ const KINDS: [(&str, Reach); 29] = [
     ("folder-done", Team),
     ("key-active", Organisation),
     ("key-revoked", Organisation),
+    ("key-off", Organisation),
     ("certificate", Organisation),
     ("policy-waiting", Team),
     ("policy-new", Organisation),
@@ -53,6 +54,40 @@ const KINDS: [(&str, Reach); 29] = [
     ("access", Organisation),
     ("test", Organisation),
 ];
+/// Wraps a key backend to report selected keys as off where they're kept, for AT-TEN-04.
+struct OffKeys {
+    inner: Arc<dyn brigalow_crypto::KeyBackend>,
+    off: BTreeSet<Uuid>,
+}
+impl brigalow_crypto::KeyBackend for OffKeys {
+    fn generate(
+        &self,
+        algorithm: brigalow_crypto::Algorithm,
+        purpose: brigalow_core::Purpose,
+    ) -> brigalow_crypto::Result<brigalow_crypto::Key> {
+        self.inner.generate(algorithm, purpose)
+    }
+    fn public_key(&self, key: &brigalow_crypto::Key) -> brigalow_crypto::Result<Vec<u8>> {
+        self.inner.public_key(key)
+    }
+    fn sign_digest(
+        &self,
+        key: &brigalow_crypto::Key,
+        algorithm: brigalow_crypto::DigestAlgorithm,
+        digest: &[u8],
+    ) -> brigalow_crypto::Result<Vec<u8>> {
+        self.inner.sign_digest(key, algorithm, digest)
+    }
+    fn disable(&self, key: &brigalow_crypto::Key) -> brigalow_crypto::Result<()> {
+        self.inner.disable(key)
+    }
+    fn off_where_kept(&self) -> BTreeSet<Uuid> {
+        self.off.clone()
+    }
+    fn is_lab(&self) -> bool {
+        self.inner.is_lab()
+    }
+}
 /// The ones in the product.
 fn kinds() -> Vec<String> {
     let mut all = Kind::EVERY.map(|kind| kind.as_str().to_string());
@@ -186,8 +221,15 @@ async fn at_ten_04_no_email_says_anything_about_another_team() {
     let mut known: Vec<String> = KINDS.iter().map(|(kind, _)| (*kind).to_string()).collect();
     known.sort();
     assert_eq!(kinds(), known, "say above who may get each kind");
-    let (with, without) = Box::pin(both()).await;
-    for (site, teams) in [(&with, &[&A, &B][..]), (&without, &[&B])] {
+    let (mut with, mut without) = Box::pin(both()).await;
+    for (site, teams) in [(&mut with, &[&A, &B][..]), (&mut without, &[&B])] {
+        if let Some(keys) = site.state.keys.as_mut() {
+            let off: BTreeSet<Uuid> = teams.iter().map(|t| t.thing("releasekey")).collect();
+            keys.backend = Arc::new(OffKeys {
+                inner: keys.backend.clone(),
+                off,
+            });
+        }
         for team in teams {
             Box::pin(things_happen(site, team)).await;
         }

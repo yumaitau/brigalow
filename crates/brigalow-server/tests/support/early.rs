@@ -205,3 +205,211 @@ async fn at_team_20_a_key_thats_off_in_the_vault_stops_one_team() {
     assert!(!t.page(&t.admin, "/keys").await.contains("halt-heading"));
     t.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_team_20_email_when_a_teams_key_is_off() {
+    let mut t = Teams::new(1).await;
+    let off = Arc::new(Mutex::new(BTreeSet::new()));
+    t.f.keys.backend = Arc::new(Vault {
+        keys: t.f.keys.backend.clone(),
+        off: off.clone(),
+    });
+    let uploads = [t.payroll, t.finance].map(|project| {
+        let one = json!({"org":t.org,"project":project,"auto_policy":"team-auto","review_policy":"team-review"});
+        serde_json::from_value(one).unwrap()
+    });
+    let service = Service::new(uploads.into(), scanner().await, 3, 5).unwrap();
+    let mut server = state(&t.f, service);
+    let outside = tokio::task::block_in_place(Outside::start);
+    let mailer = tokio::task::block_in_place(|| outside.mailer(t.org));
+    server.portal.mail = vec![mailer.clone()];
+    let tenant = t.all();
+
+    // Org-wide roles who should hear (unblocked admins and key custodians with an email address).
+    for (actor, name, login, roles) in [
+        ("priya", "Priya", "priya@example.test", vec![Role::OrgAdmin]),
+        (
+            "cara",
+            "Cara",
+            "cara@example.test",
+            vec![Role::KeyCustodian],
+        ),
+        (
+            "dana",
+            "Dana",
+            "dana@example.test",
+            vec![Role::OrgAdmin, Role::KeyCustodian],
+        ),
+        ("eli", "Eli", "eli", vec![Role::KeyCustodian]),
+        (
+            "blocked-custodian",
+            "Blocked",
+            "blocked-custodian@example.test",
+            vec![Role::KeyCustodian],
+        ),
+        ("leaver", "Leaver", "leaver@example.test", vec![]),
+        (
+            "org-auditor",
+            "Org Auditor",
+            "org-auditor@example.test",
+            vec![Role::Auditor],
+        ),
+    ] {
+        tenant
+            .remember_person(actor, name, Some(login), &roles)
+            .await
+            .unwrap();
+    }
+    tenant
+        .set_access(
+            "priya",
+            "blocked-custodian",
+            &brigalow_store::access::Access {
+                blocked: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    // Team-scoped managers and auditors in both Finance and Payroll must never receive key-off emails.
+    for (actor, roles) in [
+        ("fin-mgr", &[(Role::ProjectAdmin, t.finance)][..]),
+        ("fin-aud", &[(Role::Auditor, t.finance)][..]),
+        ("pay-mgr", &[(Role::ProjectAdmin, t.payroll)][..]),
+        ("pay-aud", &[(Role::Auditor, t.payroll)][..]),
+    ] {
+        team(&t.f, actor, roles).await;
+    }
+
+    // Drain any pre-existing certificate expiry emails while both keys are on.
+    mailer.plan(&server, &tenant).await.unwrap();
+    mailer.deliver(&server, &tenant, 0).await.unwrap();
+
+    // Turn Finance's key off in the vault. Only unblocked org admins and key custodians with an email hear, once.
+    let mark = outside.sent().len();
+    off.lock().unwrap().insert(t.keys[1]);
+    for _ in 0..3 {
+        mailer.plan(&server, &tenant).await.unwrap();
+        mailer.deliver(&server, &tenant, 0).await.unwrap();
+    }
+    let mut sent = outside.sent()[mark..].to_vec();
+    sent.sort();
+    let recipients: Vec<&str> = sent.iter().map(|(to, ..)| to.as_str()).collect();
+    assert_eq!(
+        recipients,
+        [
+            "cara@example.test",
+            "dana@example.test",
+            "priya@example.test"
+        ],
+        "{sent:?}"
+    );
+    let key_link = format!("https://brigalow.test/orgs/{}/keys/{}", t.org, t.keys[1]);
+    let key_short = &t.keys[1].to_string()[..8];
+    let payroll_short = &t.keys[0].to_string()[..8];
+    for (_, subject, body) in &sent {
+        assert_eq!(
+            subject,
+            "A signing key for Finance is off where it\u{2019}s kept"
+        );
+        assert!(body.contains(&key_link) && body.contains(">Open the key<"));
+        assert!(body.contains(key_short) && body.contains("Finance"));
+        assert!(
+            body.contains("No other key is used instead")
+                || body.contains("no other key is used instead")
+        );
+        assert!(body.contains("SOP 8"));
+        assert!(!body.contains(payroll_short));
+    }
+
+    // A simulated server restart while the key is still off must not repeat the email.
+    let mark = outside.sent().len();
+    let restarted = tokio::task::block_in_place(|| outside.mailer(t.org));
+    restarted.plan(&server, &tenant).await.unwrap();
+    restarted.deliver(&server, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+
+    // Turning the key back on and later off again alerts once more.
+    off.lock().unwrap().clear();
+    restarted.plan(&server, &tenant).await.unwrap();
+    restarted.deliver(&server, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+    off.lock().unwrap().insert(t.keys[1]);
+    for _ in 0..2 {
+        restarted.plan(&server, &tenant).await.unwrap();
+        restarted.deliver(&server, &tenant, 0).await.unwrap();
+    }
+    let mut again = outside.sent()[mark..].to_vec();
+    again.sort();
+    let recipients: Vec<&str> = again.iter().map(|(to, ..)| to.as_str()).collect();
+    assert_eq!(
+        recipients,
+        [
+            "cara@example.test",
+            "dana@example.test",
+            "priya@example.test"
+        ]
+    );
+
+    // Turning the key back on, restarting while it's on, and turning it off again still alerts.
+    let mark = outside.sent().len();
+    off.lock().unwrap().clear();
+    let after_restart = tokio::task::block_in_place(|| outside.mailer(t.org));
+    after_restart.plan(&server, &tenant).await.unwrap();
+    after_restart.deliver(&server, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+    off.lock().unwrap().insert(t.keys[1]);
+    after_restart.plan(&server, &tenant).await.unwrap();
+    after_restart.deliver(&server, &tenant, 0).await.unwrap();
+    assert_eq!(outside.sent()[mark..].len(), 3);
+
+    // Late email (AT-MAIL-03): if the key comes back on before delivery, no stale email is sent.
+    let mark = outside.sent().len();
+    off.lock().unwrap().clear();
+    after_restart.plan(&server, &tenant).await.unwrap();
+    off.lock().unwrap().insert(t.keys[1]);
+    after_restart.plan(&server, &tenant).await.unwrap();
+    assert!(tenant.mail_status().await.unwrap().waiting > 0);
+    off.lock().unwrap().clear();
+    after_restart.deliver(&server, &tenant, 0).await.unwrap();
+    assert!(outside.sent()[mark..].is_empty());
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 0);
+
+    // Late email: if a custodian loses their role before delivery, they do not receive it.
+    off.lock().unwrap().insert(t.keys[1]);
+    after_restart.plan(&server, &tenant).await.unwrap();
+    tenant
+        .remember_person("cara", "Cara", Some("cara@example.test"), &[Role::Auditor])
+        .await
+        .unwrap();
+    after_restart.deliver(&server, &tenant, 0).await.unwrap();
+    let mut after_loss = outside.sent()[mark..].to_vec();
+    after_loss.sort();
+    let recipients: Vec<&str> = after_loss.iter().map(|(to, ..)| to.as_str()).collect();
+    assert_eq!(recipients, ["dana@example.test", "priya@example.test"]);
+
+    // Late email + already disabled in Brigalow: disabling the key in Brigalow drops waiting alerts
+    // and never queues new key-off alerts for that disabled key.
+    let mark = outside.sent().len();
+    off.lock().unwrap().clear();
+    after_restart.plan(&server, &tenant).await.unwrap();
+    off.lock().unwrap().insert(t.keys[1]);
+    after_restart.plan(&server, &tenant).await.unwrap();
+    sqlx::query("UPDATE brigalow.signing_keys SET record=jsonb_set(record,'{state}','\"disabled\"') WHERE org_id=$1 AND id=$2")
+        .bind(t.org)
+        .bind(t.keys[1])
+        .execute(&t.f.admin)
+        .await
+        .unwrap();
+    after_restart.deliver(&server, &tenant, 0).await.unwrap();
+    after_restart.plan(&server, &tenant).await.unwrap();
+    after_restart.deliver(&server, &tenant, 0).await.unwrap();
+    assert!(
+        outside.sent()[mark..].is_empty(),
+        "{:?}",
+        &outside.sent()[mark..]
+    );
+    assert_eq!(tenant.mail_status().await.unwrap().waiting, 0);
+
+    t.close().await;
+}
