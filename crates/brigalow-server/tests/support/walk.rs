@@ -879,12 +879,20 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
         .partition(|r| r.method == "GET");
     changes.sort_by_key(|r| turn(r));
     let mut opened = std::collections::BTreeSet::new();
-    // The log has who was refused and who downloaded what, in the order that it happened. So the pages that show or count it come
-    // first, one at a time, as whoever can open them.
+    // The log has who was refused and who downloaded what, in the order that it happened. A file's page and the list of requests say
+    // who opened it last. So the pages that show or count any of that come first, one at a time, as whoever can open them.
     let (log, shows): (Vec<_>, Vec<_>) = shows.into_iter().partition(|r| {
-        ["/audit", "/audit/export", "/siem", "/downloads"]
-            .iter()
-            .any(|end| r.path.ends_with(end))
+        [
+            "/audit",
+            "/audit/export",
+            "/siem",
+            "/downloads",
+            "/requests",
+            "/scripts/{id}",
+            "/scripts/{id}/now",
+        ]
+        .iter()
+        .any(|end| r.path.ends_with(end))
     });
     for route in &log {
         for who in team.iter().filter(|p| matches!(p.who, "admin" | "auditor")) {
