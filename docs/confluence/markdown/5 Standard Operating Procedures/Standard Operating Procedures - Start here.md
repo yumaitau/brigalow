@@ -47,4 +47,4 @@ Where we haven’t rehearsed a procedure on Azure, it says so. Rehearse those on
 | [SOP 33 - When somebody leaves a team](SOP%2033%20-%20When%20somebody%20leaves%20a%20team.md) |
 | [SOP 34 - Stop using teams, or go back to a version without them](SOP%2034%20-%20Stop%20using%20teams%2C%20or%20go%20back%20to%20a%20version%20without%20them.md) |
 
-Version 1.122, 2 January 2027. Describes Brigalow 0.0.1, as at 2 January 2027.
+Version 1.123, 2 January 2027. Describes Brigalow 0.0.1, as at 2 January 2027.

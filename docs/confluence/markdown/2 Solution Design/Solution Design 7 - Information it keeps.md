@@ -17,7 +17,7 @@
 | `retention_changes` | How long files are kept, who chose that and when it starts | Add only |
 | `access` | Roles and file types given in Brigalow, and blocks | Yes, by administrators |
 | `project_roles` | Roles that somebody has in one project only, who gave each one and when, and whether it came from a group | Yes, by administrators, and at sign-in |
-| `people` | Names and sign-ins, to show on pages | Updated at sign-in |
+| `people` | Names and sign-ins, to show on pages, and which of a policy’s directory groups they’re in | Updated at sign-in |
 | `credentials` | Hashes of sessions and API tokens | Can be revoked. Sessions are deleted 30 days after they end |
 | `audit_entries` | What was done, and by whom. The *Administrator Guide*, guide 5, says what’s left out | Add only |
 | `event_feeds` | The last entry each SIEM accepted | Yes, by the feed |
@@ -39,3 +39,5 @@ Some names say *script* because scripts came first. Those tables hold every kind
 **Keeping organisations apart.** Every table that holds an organisation’s data records which one it belongs to. The database itself enforces that, so a mistake in the code can’t show one organisation another’s data.
 
 **Personal information.** Names, sign-in names, what people did and when. Scripts and programs may contain more, and Office files can contain anything that was in the document. Files are kept for good unless an administrator chooses a period on the **Retention** page. Then the file is deleted, and the record of what happened stays. Agree how long with your records team.
+
+**Directory groups.** At sign-in, the sign-in service sends the list of somebody’s groups. Brigalow uses it to work out their roles, and then keeps only the groups that a signing policy names as approvers, or a policy that waits for a second administrator. It needs them to check again, before it signs, that whoever approved a file is still in the group. Without such a policy, no groups are kept. Each one is kept as the sign-in service’s issuer and the group’s ID or name. No page shows who’s in which group, and only people who can read the database itself can see it, or a backup of it. **Users** only says if a policy’s group has too few people. The list is replaced at every sign-in, and cleared when somebody is blocked. If they never sign in again and nobody blocks them, it stays with their name until somebody deletes their row.

@@ -50,7 +50,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
 **Switch to it**
 
-9.  As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**. **If any say *In use for programs* or *In use for Office macros*, make a new one of each of those too.** Otherwise those files go on using the old key, and can’t be signed once it ends.
+9.  As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, whose **Limits** column says **In use for uploads that pass every check** and **In use for uploads a person has to approve** (or **In use for scripts a person has to approve**). **If any say *In use for programs*, *In use for Office macros* or *In use for Office macros and programs*, make a new one of each of those too.** Otherwise those files go on using the old key, and can’t be signed once it ends.
 
     **If builds use API tokens, make their new ones now,** with the new automatic policy’s ID (*Administrator Guide*, guide 12). They get nothing signed until step 10, so keep them ready, and don’t put them in place yet. **Users** lists the tokens that work now, with who made each one.
 
@@ -73,7 +73,7 @@ Both keys are connected during the change. Everything is signed with the old one
 
 14. Sign the files on your list from step 2 again. Upload the originals, because Brigalow doesn’t accept a script, program or installer that’s already signed.
 
-**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on. **Policies** shows the new ones as **In use for uploads**.
+**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on. **Policies** shows the new ones as **In use for uploads that pass every check** and **In use for uploads a person has to approve** (or **In use for scripts a person has to approve**, **In use for programs**, **In use for Office macros** or **In use for Office macros and programs** if you use separate policies for those).
 
 **If it goes wrong.** Before step 10, nothing has changed for anyone. After it, put the old names back in `--policies` and run the app command. Brigalow signs with the old key again, as long as you haven’t done step 12.
 

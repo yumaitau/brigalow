@@ -81,21 +81,75 @@ Administrators and project administrators can make policies. Only whoever runs t
 2.  Give it a name. Adding the month helps, such as `scripts-review-2027-02`.
 3.  Choose the key. A key made for uploaded files gives you a policy for uploaded files.
 4.  Choose the rest, using the table below.
-5.  Check everything, because you can’t change it later. Then choose **Create policy**.
+5.  Check everything, because you can’t change it later. Then choose **Create policy** (or **Propose policy**, if your site asks for a second person).
 6.  The page says whether uploads use it already, as on a new site. If they don’t yet, ask whoever runs the server to switch to the new policy. SOP 7 in the *Standard Operating Procedures* has the steps. Nothing changes until they do.
 
 | Setting | Our advice |
 |----|----|
 | **Timestamp** | Required, once you’ve set up a timestamp service. Without one, signatures stop working when the certificate ends |
 | **Hash in signatures** | SHA-256, unless your security team asks for another. See below |
-| **Who approves requests** | Anyone with the Approver role, so you manage reviewers on the **Users** page. If you name people instead, they need the Approver role too |
+| **Who approves requests** | Anyone with the Approver role, so you manage reviewers on the **Users** page. You can also name particular people, or one or more directory groups. People in a named group still need the Approver role too |
 | **How many must approve** | 1 to start. Use 2 if what you sign reaches important systems. The number applies to every kind of file that uses the policy. Programs and Office files can have one of their own |
 | **Hours they have to decide** | 168, which is a week and the longest allowed |
 | **Only these pipelines** | Leave it empty for uploaded files. Section 12 covers pipelines |
+| **Key for build records** | Only there if somebody has made a key for that. Leave it on None, unless you want a signed record of each build that sends a file |
+| **People and API tokens can use this policy too** | Beside that key. Keep it ticked if anybody uploads files themselves. Theirs are signed without a build record. Without the tick, they’re refused |
 
 One rejection always stops a request, however many people must approve.
 
-## 3.4 Choose another hash
+## 3.4 Use directory groups as approvers
+
+A policy can ask for people in one or more directory groups, such as a security team for programs and another team for scripts. You manage who’s in the group in your directory, and Brigalow hears about it when they sign in.
+
+**Who can do this:** administrators, and project administrators in the projects they manage.
+
+1.  Open **Policies** and choose **Create a policy**.
+2.  Choose the key, timestamp and hash as usual.
+3.  Under **Who approves requests**, choose **People in these directory groups**.
+4.  Tick the groups you want. The ones that give the Approver role in your sign-in settings are there already. Type any others under **Other directory group IDs or names**, **one on each line.** A comma can be part of a name, such as `CN=Reviewers,OU=Groups,DC=corp`. For Microsoft Entra ID, use the group’s object ID.
+5.  If your organisation has more than one sign-in service, choose which one the groups you typed are from. Two services can each have a group with the same name, and only the one you choose counts.
+6.  Set **How many must approve** and **Hours they have to decide**. Several approvals can come from one group.
+7.  Choose **Create policy**, or **Propose policy** if a second administrator has to confirm it.
+8.  **Ask everybody in the group to sign out and in again.** Brigalow only keeps the groups that a policy names, so it doesn’t know yet who’s in this one. Until they’ve signed in again, they don’t count, get no email and can’t approve.
+9.  Look at **Users**. If a policy that files use has a group where nobody can approve, or fewer people than it needs, it says so at the top.
+
+![Choosing who approves. The groups that are set up already are there to tick](images/policy-groups.png)
+
+*Figure 6. Choosing who approves. The groups that are set up already are there to tick*
+
+**Settings, defaults and limits:**
+
+- There’s nothing to turn on. Unless you choose a group, **Who approves requests** is **Anyone with the Approver role**, as before.
+- A policy can have up to 32 groups, and a group’s ID or name can have up to 256 characters.
+- If policies name more than 200 groups that one person is in, Brigalow keeps none of theirs, and says so in the server’s log. Their roles stay as they are.
+- Through the API (`POST /v1/orgs/{org}/projects/{project}/policies`), a group in `approval.approvers` is `group:` and then the sign-in service’s issuer and the group, as JSON. In the JSON of the request, that’s `"group:[\"https://login.microsoftonline.com/TENANT-ID/v2.0\",\"GROUP-ID\"]"`. The issuer has to be exactly the one in the server’s settings. A group from any other service is refused with 422.
+
+**What it does:**
+
+- **Being in a group never gives anybody the Approver role.** They need it as well, in the policy’s project or for the whole organisation. It can come from a group in your sign-in settings or from **Users**. Key custodians and whoever sent the file still can’t approve it.
+- **Emails go to the same people,** and only they can stop a signed file as its reviewers. Administrators, whoever sent the file and whoever looks after it can stop it as before.
+- **Brigalow hears that somebody has left a group when they next sign in.** An approval they already gave can count for up to 12 hours after their last sign-in, like any other. To end it at once, block them on **Users**. After they’ve signed in without the group, their approval of a waiting file stops counting, and the **Audit log** says that they left the approver group.
+- **What’s kept:** for each person, only the groups that a policy names, or a proposed policy. Nobody’s other groups are kept. They’re replaced at each sign-in, and cleared when you block somebody. No page lists them.
+
+**What to do when it goes wrong:**
+
+| Problem | What to check and do |
+|----|----|
+| The group’s members can’t approve | Have they signed in since the policy was made, and do they have the **Approver** role on **Users**? If Entra ID only sends **Groups assigned to the application**, assign this group to the Brigalow app too. Only people who are in it directly count, and not through another group (*Azure Deployment Guide*, section 6). Then ask them to sign in again |
+| Nobody in an Entra ID group can approve | Look at the group on **Policies**. Entra ID sends the object ID, not the name that people see. Make a new policy with the object ID, and switch to it (SOP 7) |
+| Somebody presses **Approve**, and reads that they weren’t in the group | Nothing was decided. If they should be in it, add them in your directory, and ask them to sign out and in again |
+| You get the email **Nobody can approve this** | It names the group, and anybody who’s named beside it. Give somebody in the group the Approver role, or add an approver to the group, and ask them to sign in again |
+| **Users** says someone is in too many groups to list | Entra ID left their groups out, so none of them counts. Have it send only the groups that Brigalow needs (*Azure Deployment Guide*, section 6) |
+| A group was typed wrong | A policy can’t be changed. Make a new one with the right group, and switch to it (SOP 7) |
+| A group is shown as from a sign-in service that isn’t set up here | The service was taken out of the server’s settings, or its issuer is different now. Nobody can approve for that group. Make a new policy (SOP 7) |
+
+**When you upgrade to 1.123, or go back:**
+
+- The upgrade adds a column for groups to the table of people. It stays empty until a policy names a group, and nothing else is different.
+- While two versions run side by side, wait with the first policy that names a group until every server has 1.123.
+- To go back to 1.122 or earlier, you need the copy of the database from before the upgrade (SOP 14).
+
+## 3.5 Choose another hash
 
 A signature covers a fingerprint of the file, and the hash is how that fingerprint is worked out. **SHA-256 is approved today and works everywhere we’ve tried, so keep it unless your security team asks for another.** The ISM prefers SHA-384 or SHA-512, and its guidelines say that SHA-256 won’t be approved beyond 2030.
 
@@ -105,11 +159,11 @@ A signature covers a fingerprint of the file, and the hash is how that fingerpri
 - **How to switch:** make a new automatic and a new review policy with the same hash, and a new one for programs if they have their own, then have whoever runs the server switch to them (SOP 7). Files that are signed already keep the signature they have, and it stays good.
 - **You can’t easily go back to a version before 1.115 after that.** SOP 14 says what it takes.
 
-## 3.5 Policies can’t be edited
+## 3.6 Policies can’t be edited
 
 This is deliberate. Each signature records the policy that allowed it, so changing a policy would change history. To change a rule, create a new policy with a new name and switch to it.
 
-## 3.6 What the page says after you make a policy
+## 3.7 What the page says after you make a policy
 
 - **A policy for uploaded files:** whether uploads use it already. If they don’t, ask whoever runs the server to put its name in the settings. If the settings want approvers for that name and the policy has none, uploads can’t use it, so make another one with a new name. If its key is offline, files are only signed while a release window is open. Outside one they fail, and have to be uploaded again.
 - **Any other policy:** pipelines can use it straight away. If its key is offline, they can only use it while a release window is open.

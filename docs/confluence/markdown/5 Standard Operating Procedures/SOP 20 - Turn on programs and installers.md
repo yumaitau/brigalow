@@ -2,7 +2,7 @@
 
 | Procedure |  |
 |----|----|
-| Purpose | Let people get programs (`.exe`), libraries (`.dll`) and installers (`.msi`) signed |
+| Purpose | Let people get programs (`.exe`), libraries (`.dll` and `.ocx`) and installers (`.msi`) signed |
 | Who | Azure operator, administrator, a reviewer and the Windows team |
 | When | Your security team agrees. Test site first, then production |
 | Time | 1 hour, and a short interruption. Rolling out App Control takes longer |

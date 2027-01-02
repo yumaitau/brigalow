@@ -209,7 +209,7 @@ For an auditor who has a file from a server and has to show who let it be signed
 
 2.  In Brigalow, open **Scripts**, then **Signed files**. Paste the fingerprint into the search box and choose **Search**. One result means that this exact file came from Brigalow.
 
-3.  Choose its name. The page says who uploaded it, who approved it and when, and what the checks found. **Passed every check** means that no person approved it.
+3.  Choose its name. The page says who uploaded it, who approved it and when, and what the checks found. Beside **Approved by**, **Brigalow’s automatic checks. They found nothing risky.** means that no person approved it.
 
 4.  Choose **See who downloaded it**. The fingerprint there is the signed copy’s, so it’s the one from step 1. The one on the file’s own page is the original’s, before the signature was added, so it’s different.
 

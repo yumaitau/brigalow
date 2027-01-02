@@ -184,13 +184,14 @@ A second approver is only worth having if both people are still approvers when t
 
 - has been blocked
 - wasn’t an approver the last time they signed in, or tried to, and hasn’t been given the role on the **Users** page
+- left the directory group that the policy names, by their last sign-in
 - hasn’t been confirmed by your sign-in in the last 12 hours.
 
 The new approval is still saved. The file goes on waiting, and any approver who hasn’t approved it yet can give the approval that’s missing. So can the first person, if they’re still an approver: the file is back on their **Approvals** page, and if email is on, they get one about it. A file from a folder is part of that folder’s daily email instead. Signing in to Brigalow for any reason starts their 12 hours again, so people who use it every day rarely notice.
 
-The first two are checked once more just before the file is signed. If someone has been blocked or has lost the role by then, it isn’t signed, and the author uploads it again.
+The first three are checked once more just before the file is signed. If someone has been blocked, has lost the role or has left the group by then, it isn’t signed, and the author uploads it again.
 
-**If an approved file had to wait for the timestamp or signing service,** all three are checked again before it’s signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
+**If an approved file had to wait for the timestamp or signing service,** all four are checked again before it’s signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
 
 **The morning after, reviewers see this:**
 

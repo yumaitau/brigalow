@@ -1,6 +1,6 @@
 # Administrator Guide 11 - Programs and installers
 
-Brigalow can sign Windows programs (`.exe`), libraries (`.dll`) and installers (`.msi`). It’s off until you turn it on.
+Brigalow can sign Windows programs (`.exe`), libraries (`.dll` and `.ocx`) and installers (`.msi`). It’s off until you turn it on.
 
 > **Warning:** **Signing programs is only half the job.** Without App Control, unsigned and altered programs still run. Guide 9 covers setting that up.
 

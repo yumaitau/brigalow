@@ -48,7 +48,7 @@ More problems that come up during an install:
 | `entra.json` has the wrong ID, or two roles with the same one | Nothing was changed. Making a group in section 6 failed, or one group was used twice. Look for the group in Entra ID, make it if it isn’t there, then run the rest of that step again. Each role needs its own group |
 | `--allow` isn’t a range, or is part of a bigger one | Nothing was changed. A wrong number after the slash can let in far more than you meant. Write what the message suggests |
 | `VaultAlreadyExists`, or a message about a deleted vault | You’ve installed in this resource group before. Use a different resource group name, or recover the old vault |
-| `--work must be private (0700)` | Run `chmod 700 "$W"` |
+| `--work must be a private directory (0700)` | Run `chmod 700 "$W"` |
 | Loading the certificate returns 422 | The certificate isn’t for this key, isn’t for code signing, or has expired. Load the signing certificate first in the list. If the reply says what Brigalow can’t check in the certificate, it can’t use that authority (section 9) |
 | Activating the key returns 409 | The certificates don’t lead to `root.pem`. Load them again with every issuing certificate. If `root.pem` was wrong, replace it and run `app-command` first |
 | Every script says **Couldn’t finish** | Look in the sandbox resource group. The usual causes are a quota for Container Instances or a policy that blocks them. If it’s empty, run `az provider register --subscription "$S" -n Microsoft.ContainerInstance --wait` |

@@ -9,7 +9,7 @@
 
 **Before you start.** Ask whoever owns the system whether everybody may see every team’s files again. That’s what a role for the whole organisation means. **If they may not, don’t give those roles back,** and accept that the people in teams can’t get in on the older version.
 
-1.  Open **Users** and choose **Download for Excel**. Its last columns say who had which role in which project. The older version can’t tell you, and the next upgrade doesn’t bring them back if the database goes back too.
+1.  Open **Users** and choose **Download for Excel**. **Roles in one project from groups**, **Roles in one project given in Brigalow** and **Whose files they can see** say who had which role in which project. The older version can’t tell you, and the next upgrade doesn’t bring them back if the database goes back too.
 2.  Check that two administrators have that role for the whole organisation. They’re the way back in.
 3.  **Take the list of groups out of the settings.** It’s `group_projects` in the identity file. On Azure, take `--teams` out of `app-command`, and add `--turn-off teams` for this one run. An older version won’t start with it.
 4.  Restart Brigalow. Each person loses the roles from those groups at their next sign-in.

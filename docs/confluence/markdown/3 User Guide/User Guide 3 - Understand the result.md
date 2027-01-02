@@ -9,6 +9,7 @@
 | **Needs review** | It could change something, or it’s an Office file, program or installer. A person has to decide | If you uploaded it, nothing |
 | **Signed** | It passed every check, or a reviewer approved it | Download the signed copy and use that one |
 | **Rejected** | A reviewer said no, and gave a reason | Make the change they asked for and upload it again |
+| **Withdrawn** | Whoever uploaded it took it back before it was signed | Nothing. If you still need it signed, upload it again |
 | **Blocked** | The checks found something Brigalow never signs | Fix it, or ask whoever made it to, and upload it again. Nobody can override a block |
 | **Not reviewed** | Nobody decided in time | Upload it again and let a reviewer know |
 | **Couldn’t finish** | Something went wrong with Brigalow, not your file | Follow the advice on the file’s page |

@@ -18,7 +18,7 @@ Anyone with the **Submitter** role.
 
 ## 2.3 Upload your script
 
-1.  Choose **Scripts** in the menu. If the page says **Nothing can be signed right now** or **Some files can’t be signed right now**, ask your administrator before you upload. If it says **Files can’t be signed here yet**, nobody has finished setting up your project, and Brigalow doesn’t take files for it until that’s done.
+1.  Choose **Scripts** in the menu. If the page says **Nothing can be signed right now**, **Some files can’t be signed right now** or **Signing isn’t set up yet**, ask your administrator before you upload. If it says **Files can’t be signed here yet**, nobody has finished setting up your project, and Brigalow doesn’t take files for it until that’s done.
 
     ![The Scripts page](images/scripts.png)
 

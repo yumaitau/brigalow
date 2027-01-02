@@ -32,7 +32,7 @@ You’re the new administrator, and nobody’s left to ask. In about an hour, th
 |----|----|----|
 | Which version this is | The bottom of **Help** | The version, and whether `docs/changes.md` has a newer one |
 | Who may approve, and who else is an administrator | **Users**. Choose **Download for Excel** | Every approver, administrator and custodian. Block anyone who’s left (SOP 3) |
-| What needs a person, and how many | **Policies**. The two that say **In use for uploads** | **Who approves**, and how many approvals |
+| What needs a person, and how many | **Policies**. The ones whose **Limits** column says **In use for uploads that pass every check** or **In use for uploads a person has to approve** (and any that say **In use for scripts a person has to approve**, **In use for programs**, **In use for Office macros**, or **In use for Office macros and programs**) | **Who approves**, and how many approvals |
 | Which certificate signs, and when it ends | **Keys**, then the key those policies use | The name it’s issued to, the authority that issued it, and the day it ends. Put that day in your calendar, two months early |
 | Whether anything’s wrong now | **Overview**. Then **SIEM**, **Email** and **Threat lists** | Anything that isn’t **Up to date** |
 | Which pipelines and tokens use it | **Users**, under **API tokens** and **Builds that need no token**. Then **Folders**, for what’s been sent lately | Who made each token, and when it stops. For the other builds, whether each is still wanted and who can change its branch |

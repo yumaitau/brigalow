@@ -41,6 +41,12 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 | `--programs` | Accepts programs and installers: `.exe`, `.dll`, `.ocx` and `.msi` files (section 10.8) |
 | `--without-review <choice>` | What can be signed with no person reading it: `nothing`, `plain` or `reports`. The command in section 8 has `nothing`, so a person reads every script to begin with. If it’s never been set, it’s `plain`. SOP 22 changes it |
 | `--windows-sandbox` | Also tries scripts on Windows, when the Linux sandbox can’t fully try them or a person has to read them. SOP 23 has the steps |
+| `--lock-after <1-60\|off>` | Locks an idle browser session after this many minutes, signs people out of Entra ID too, and records client network addresses in the audit log. Default is `15` on a new site (off on sites from before 1.109 until set) |
+| `--second-person <on\|off>` | Requires a second administrator to confirm new policies and a second key custodian to activate a key. Default is `off` |
+| `--marking <choice\|off>` | Shows a protective marking (`unofficial`, `official`, `official-sensitive`, `protected`) on pages and spreadsheets. Default is `off` |
+| `--revocation-list <url>` | Checks whether your authority has revoked a signing certificate, using up to 8 HTTP or HTTPS CRL addresses. Off by default |
+| `--checks-at-once <1-20>` | How many uploaded files are checked at the same time. Default is `6` |
+| `--gb-a-day <1-1000>` | How much one person or build can upload in a day, in GB. Default is `5` |
 | `--turn-off <options>` | Says that you mean to leave out options you had last time. Use it once, then take it out |
 | `--support-name`, `--support-email`, `--support-phone`, `--support-url` | Shows people where to get help, on every page |
 | `--logo <file>` | Shows your organisation’s logo on every page. A PNG or SVG file, 256 KB or less |
@@ -52,4 +58,4 @@ Brigalow checks 6 files at once, which is about as fast as Azure allows. The scr
 >
 > **If an option was there last time and isn’t now, the command stops.** It says what you’d lose, and changes nothing. If you mean to turn something off, name it once with `--turn-off`, such as `--turn-off macros`, then take that out of the file again. The tool remembers what’s on in `state.json`, in your private folder.
 >
-> `--without-review` is the exception. It stays as it was until you choose again, so a missing option can’t start signing scripts that people were meant to read.
+> Four options are exceptions: `--without-review`, `--lock-after`, `--second-person` and `--marking`. Each stays as it was until you choose again, so leaving one out won’t turn off a protection you turned on earlier. `--checks-at-once` returns to `6` if you leave it out.

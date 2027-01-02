@@ -134,7 +134,7 @@ You don’t have to do it in one day. People who still have a role for the whole
 
 1.  Open **Users**. Once there are teams, a line above the people says how many see every project’s files. Open it. It has everybody with a role for the whole organisation who has signed in, with what they see. **Whoever has “Every file, in every project” beside their name isn’t kept apart from any team,** so check that each one should be there. **Under it are the groups that give such a role. Look at who’s in each one, in your sign-in service.** Brigalow only knows people once they’ve signed in. If 40 people are in the approvers’ group and 12 have used Brigalow, it shows 12, and the other 28 see every team’s files the day they first sign in. If you take somebody out of a group while they’re signed in, they keep what it gave them until their session ends, within an hour. To end it now, open their name and choose **Only sign them out**.
 2.  Look at **Check who has these roles**. It says which projects have nobody who can approve, only one, or nobody who can upload.
-3.  Choose **Filter** and a project. That’s everybody with a role in it, and where each role comes from.
+3.  Choose **Filter**, pick a project and choose **Show**. That’s everybody with a role in it, and where each role comes from.
 4.  Open one person’s page. **What their roles come to** says in words which files they see.
 5.  **Sign in as somebody in the team,** or sit beside them:
     - **Scripts** and **Signed files** have their project’s files and no others. Searching for the name of another team’s file finds nothing.

@@ -26,4 +26,4 @@ This explains how each part works and how to use it. For step-by-step checklists
 | [Administrator Guide 14 - When something goes wrong](Administrator%20Guide%2014%20-%20When%20something%20goes%20wrong.md) |
 | [Administrator Guide 15 - Keep teams apart](Administrator%20Guide%2015%20-%20Keep%20teams%20apart.md) |
 
-Version 1.122, 2 January 2027. Describes Brigalow 0.0.1, as at 2 January 2027.
+Version 1.123, 2 January 2027. Describes Brigalow 0.0.1, as at 2 January 2027.

@@ -71,7 +71,7 @@ Create one group for each role:
 | `brigalow-admins` | Manage people, projects and policies, and read every upload and the audit log |
 | `brigalow-custodians` | Register signing keys. They can’t upload or approve |
 
-Two more roles, **Auditor** and **Project administrator**, don’t have a group. Give them on the **Users** page.
+For the whole organisation, **Auditor** and **Project administrator** don’t have a group in `entra.json`, so give them on the **Users** page. For one project only, you can map groups to those roles with `--teams`.
 
 ``` bash
 for role in admins custodians submitters approvers; do
@@ -96,7 +96,7 @@ Entra ID doesn’t list the groups of anyone in more than about 200, so those pe
 
 - **For everyone,** have Entra ID send only the groups Brigalow uses:
 
-  1.  In the Microsoft Entra admin centre, open **Enterprise applications**, then **Brigalow**, then **Users and groups**. Add the four groups, and each one in your `--teams` file if you have one (*Administrator Guide*, guide 15). This needs Entra ID P1.
+  1.  In the Microsoft Entra admin centre, open **Enterprise applications**, then **Brigalow**, then **Users and groups**. Add the four groups, each one in your `--teams` file if you have one (*Administrator Guide*, guide 15), and **each group that a policy names as approvers.** This needs Entra ID P1.
 
   2.  Then change what the app asks for:
 
@@ -106,4 +106,4 @@ Entra ID doesn’t list the groups of anyone in more than about 200, so those pe
 
   3.  Ask someone from each group to sign in, and check their roles on the **Users** page.
 
-> **Warning:** **People have to be in those groups directly.** With this setting, someone in a group that’s inside one of the four gets no role. These steps come from Microsoft’s documentation, and we haven’t tested them ourselves, so try them on your test site first. To go back, use `SecurityGroup` in step 2.
+> **Warning:** **People have to be in those groups directly.** With this setting, someone in a group that’s inside one of the four gets no role. It’s the same for a group that a policy names: if it isn’t assigned to the app, or somebody is only in it through another group, they can’t approve. When you make a policy with a new group, assign that group first. These steps come from Microsoft’s documentation, and we haven’t tested them ourselves, so try them on your test site first. To go back, use `SecurityGroup` in step 2.

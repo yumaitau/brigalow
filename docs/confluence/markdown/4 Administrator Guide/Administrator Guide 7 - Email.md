@@ -35,6 +35,7 @@ Brigalow can email people from a Microsoft 365 mailbox when something needs them
 | Administrators, including whoever did it | Somebody makes a signing policy or an API token. It says who, for which project, and for a policy, how many people have to approve. If nobody knows about it, block their account and tell your security team |
 | Administrators and key custodians, including whoever did it | A key is activated, so it can sign. It says who did it, and which certificate it has. If nobody knows about it, turn the key off (SOP 9) |
 | Administrators and key custodians | A signing certificate expires in 60, 30, 14, 7 or 1 days, or has expired. Certificates that renew themselves are left out |
+| Administrators and key custodians | An active signing key is turned off or deleted where it’s kept, such as in Azure Key Vault. It names the key and its project, and says what to do. Sent once while it stays off, including across a restart, and again if it’s turned back on and off later. People who only have roles in projects never get it |
 
 Several things for one person go in one email. It lists up to 30 of each kind, and says how many more there are. If something is dealt with before the email goes, it’s left out.
 

@@ -65,7 +65,7 @@ Once everything is sent, you can close the page. If your organisation has turned
 | **Needs review** | It could change something, so a person has to decide. Office files may need more people than scripts, and each file’s page says so | Wait for a reviewer. You can’t approve your own |
 | **In progress** | It’s being checked, or waiting its turn | Nothing |
 | **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
-| **Not signed** | It was blocked or rejected, nobody decided in time, or the checks couldn’t finish | Open it to see why. Fix the original, or stop using it |
+| **Not signed** | It was blocked, rejected or withdrawn, nobody decided in time, or the checks couldn’t finish | Open it to see why. Fix the original, or stop using it |
 | **Left out** | Brigalow didn’t check it. It may be already signed, too big, or a kind Brigalow doesn’t sign, such as `.bat`, `.vbs` or `.xls` files, Access databases and Python | Read the reason beside it. It says what to do about that kind |
 
 > **Warning:** **Left out doesn’t mean safe.** Brigalow hasn’t looked inside those files. It lists an Access, Outlook, Visio or Project file because it may have macros, not because it does. Files of other kinds, such as ordinary documents and pictures, aren’t listed at all.
