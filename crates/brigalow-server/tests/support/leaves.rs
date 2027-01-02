@@ -348,6 +348,61 @@ where
     job.abort();
     let _ = job.await;
 }
+/// These jobs go on for ever, and stopping one can cut it off between two things that it writes. So `Site::job` does one whole turn of
+/// each, with the same calls. This is every call in a turn, and how often it waits for something.
+const TURNS: [(&str, &str, &[&str], usize); 5] = [
+    (
+        "threats",
+        include_str!("../../src/threats.rs"),
+        &["tick(&tenant,&feeds)"],
+        2,
+    ),
+    (
+        "owners",
+        include_str!("../../src/owners.rs"),
+        &["refresh(&state,org)"],
+        2,
+    ),
+    (
+        "mail",
+        include_str!("../../src/mail.rs"),
+        &[
+            "mailer.plan(&state,&tenant)",
+            "mailer.deliver(&state,&tenant,45)",
+            "tenant.forget_old_mail()",
+        ],
+        5,
+    ),
+    (
+        "feeds",
+        include_str!("../../src/feeds.rs"),
+        &["feed.deliver(&tenant)", "tenant.feed(&feed.name)"],
+        3,
+    ),
+    (
+        "notifications",
+        include_str!("../../src/notifications.rs"),
+        &["self.send_next(&tenant)"],
+        5,
+    ),
+];
+fn turns_are_the_same() {
+    for (name, source, calls, waits) in TURNS {
+        let body = source.split("pub async fn run(").nth(1).unwrap();
+        // It ends where a line closes what the function's own line opened.
+        let end = body
+            .find("\n}\n")
+            .into_iter()
+            .chain(body.find("\n    }\n"))
+            .min();
+        let body: String = body[..end.unwrap()].split_whitespace().collect();
+        let here = calls.iter().all(|call| body.contains(call));
+        assert!(
+            here && body.matches(".await").count() == waits,
+            "{name}::run does something else now: do the same in `Site::job`, then say so in `TURNS`"
+        );
+    }
+}
 impl Site {
     async fn count(&self, sql: &str) -> i64 {
         let found = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -446,7 +501,6 @@ impl Site {
                 }
                 "threats::run(" => {
                     let lists = brigalow_server::threats::of(&portal.threats, *org);
-                    // Runs the exact body of `threats::run` to completion so `compare_signed` isn't aborted mid-pass.
                     loop {
                         brigalow_server::threats::tick(&tenant, &lists)
                             .await
@@ -471,9 +525,21 @@ impl Site {
                         .execute(&self.admin)
                         .await
                         .unwrap();
-                        // Runs the exact body of `mail::run` to completion so `email.sent` audit entries aren't aborted after `mail_done`.
                         while self.count(&waits).await > 0 {
                             mailer.deliver(state, &tenant, 45).await.unwrap();
+                            // One that failed waits a minute or more, so this would go on and never say why.
+                            let failed =
+                                format!("mail_status WHERE org_id='{org}' AND problem IS NOT NULL");
+                            if self.count(&failed).await > 0 {
+                                let problem: String = sqlx::query_scalar(
+                                    "SELECT problem FROM brigalow.mail_status WHERE org_id=$1",
+                                )
+                                .bind(org)
+                                .fetch_one(&self.admin)
+                                .await
+                                .unwrap();
+                                panic!("an email didn't go to the stand-in: {problem}");
+                            }
                         }
                         tenant.forget_old_mail().await.unwrap();
                     }
@@ -485,7 +551,6 @@ impl Site {
                 }
                 "feeds::run(" => {
                     for feed in portal.feeds.iter().filter(|f| f.org == *org) {
-                        // Runs to completion so `feed_sent` commits after delivery.
                         while feed.deliver(&tenant).await.unwrap() {}
                     }
                 }
@@ -498,6 +563,7 @@ impl Site {
 /// AT-TEN-05: a job does the same for one team whether or not there's another, and what it sends says nothing about the other.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn at_ten_05_every_job_does_the_same_without_the_other_team() {
+    turns_are_the_same();
     // Only what this knows about may be in `main.rs`.
     let main = include_str!("../../src/main.rs");
     let main: String = main

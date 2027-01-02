@@ -7,7 +7,7 @@ use super::sites::{
 use super::TOGETHER;
 use super::*;
 use brigalow_server::routes::{all, Route, Rule};
-use futures_util::future::join_all;
+use futures_util::StreamExt;
 
 /// What one request asks for, and sends.
 pub(crate) struct Ask {
@@ -66,43 +66,41 @@ impl Answer {
         let recent = |seconds: i64| seconds > auth::now() - 600;
         let clock = |t: &str| {
             // Postgres says how far it is from UTC as well.
-            let t = t.split(['+', '-']).next().unwrap_or_default();
+            let t = t.split('+').next().unwrap_or_default();
             let parts: Vec<&str> = t.split(':').collect();
             (2..4).contains(&parts.len()) && parts.iter().all(|p| p.parse::<f32>().is_ok())
         };
         let rfc = &time::format_description::well_known::Rfc3339;
-        // Postgres `timestamptz::text` (`YYYY-MM-DD HH:MM:SS.fff+00`) and CSV timestamps have a space
-        // between date and time, so crossing midnight UTC would otherwise leave the date different on
-        // `with` and `without`. Normalize the whole pair only when it's recent; older dates stay as-is.
-        let recent_spaced = |text: &str| -> Option<usize> {
-            let b = text.as_bytes();
-            if b.len() < 19
-                || b[4] != b'-'
-                || b[7] != b'-'
-                || b[10] != b' '
-                || !b[..4].iter().all(u8::is_ascii_digit)
-                || !b[5..7].iter().all(u8::is_ascii_digit)
-                || !b[8..10].iter().all(u8::is_ascii_digit)
-            {
+        // Postgres writes a space between the date and the time, so they come as two words. At midnight UTC the date would be another
+        // one on the second site. So both go together, if it's just now. A time that's whole days ahead keeps how many, because
+        // another end is a difference that has to show. Any other date stays.
+        let spaced = |text: &str| -> Option<(String, usize)> {
+            let (date, rest) = (text.get(..10)?, text.get(10..)?.strip_prefix(' ')?);
+            let digits =
+                |range: std::ops::Range<usize>| date[range].bytes().all(|b| b.is_ascii_digit());
+            let dashes = date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-';
+            if !date.is_ascii() || !dashes || !digits(0..4) || !digits(5..7) || !digits(8..10) {
                 return None;
             }
-            let tail = &text[11..];
-            let len = tail.find(|c| !part(c)).unwrap_or(tail.len());
-            let time_part = &tail[..len];
-            if !clock(time_part) {
+            let word = &rest[..rest.find(|c| !part(c)).unwrap_or(rest.len())];
+            if !clock(word) {
                 return None;
             }
-            let candidate = if let Some(pos) = time_part.rfind(['+', '-']) {
-                let (hms, off) = time_part.split_at(pos);
-                match off.len() {
-                    3 => format!("{}T{hms}{off}:00", &text[..10]),
-                    _ => format!("{}T{hms}{off}", &text[..10]),
-                }
-            } else {
-                format!("{}T{time_part}Z", &text[..10])
+            let zone = match word.split_once('+') {
+                None => "Z",
+                Some((_, hours)) if hours.len() == 2 => ":00",
+                Some(_) => "",
             };
-            let parsed = time::OffsetDateTime::parse(&candidate, rfc).ok()?;
-            recent(parsed.unix_timestamp()).then_some(11 + len)
+            let time = time::OffsetDateTime::parse(&format!("{date}T{word}{zone}"), rfc).ok()?;
+            let ahead = time.unix_timestamp() - auth::now();
+            let days = (ahead + 43_200).div_euclid(86_400);
+            let near = (ahead - days * 86_400).abs() < 600;
+            let said = match days {
+                0 if near => "TIME".to_string(),
+                1.. if near => format!("TIME, {days} days ahead"),
+                _ => return None,
+            };
+            Some((said, 11 + word.len()))
         };
         let even = |t: &str| {
             let hex = t.bytes().all(|b| b.is_ascii_hexdigit());
@@ -132,9 +130,9 @@ impl Answer {
         let text = std::mem::take(&mut self.text);
         let mut rest = text.as_str();
         while !rest.is_empty() {
-            if let Some(span) = recent_spaced(rest) {
-                self.text.push_str("TIME");
-                rest = &rest[span..];
+            if let Some((said, length)) = spaced(rest) {
+                self.text.push_str(&said);
+                rest = &rest[length..];
                 continue;
             }
             let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
@@ -811,6 +809,36 @@ const NO_KEY: &str =
 const MADE_UP: [&str; 2] = ["/v1/orgs/{org}/projects/{id}/keys", "/v1/orgs/{org}/tokens"];
 /// The one refusal that depends on another team: somebody's own file, if that team has the same one. See decision 0023, point 6.
 const SAME_FILE: &str = "/orgs/{org}/scripts/{id}/stop";
+/// What's evened out is only the moment itself. Another day, or another end, still shows.
+#[test]
+fn a_time_is_evened_out_and_another_one_still_shows() {
+    let said = |seconds: i64| {
+        let time = time::OffsetDateTime::from_unix_timestamp(auth::now() + seconds).unwrap();
+        let (date, clock) = (time.date(), time.time());
+        let (h, m, s) = clock.as_hms();
+        let text = format!("row ({date} {h:02}:{m:02}:{s:02}.25+00,x)");
+        Answer { status: 0, text }.even().text
+    };
+    const DAY: i64 = 86_400;
+    assert_eq!(said(0), "row (TIME,x)");
+    assert_eq!(said(0), said(-120));
+    assert_eq!(said(30 * DAY), said(30 * DAY - 120));
+    for (one, other) in [
+        (0, DAY),
+        (30 * DAY, 31 * DAY),
+        (30 * DAY, 7 * DAY),
+        (0, -DAY),
+        (-DAY, -2 * DAY),
+        (DAY / 2, 3 * DAY / 2),
+    ] {
+        assert_ne!(said(one), said(other), "{one} and {other}");
+    }
+}
+/// Asks all of it, in order, without more at once than the server has room for. It has eight connections to the database, and turns
+/// away whoever waits three seconds for one. On a busy computer that's a refusal on one site only, and nothing to do with teams.
+async fn a_few_at_a_time<F: std::future::Future>(each: impl Iterator<Item = F>) -> Vec<F::Output> {
+    futures_util::stream::iter(each).buffered(6).collect().await
+}
 /// Stops with everything that's wrong, not only the first.
 pub(crate) fn nothing_wrong(wrong: Vec<String>) {
     let many = wrong.len();
@@ -839,7 +867,7 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
                 .iter()
                 .map(move |who| Box::pin(with.ask(Some(who), one)))
         });
-        join_all(each).await;
+        a_few_at_a_time(each).await;
     }
     let before = with.rows_of(&A).await;
     let mut wrong = vec![];
@@ -893,7 +921,7 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
                 })
             })
         });
-        for (path, more, yes) in join_all(each).await {
+        for (path, more, yes) in a_few_at_a_time(each).await {
             wrong.extend(more);
             if yes {
                 opened.insert(path);
@@ -979,7 +1007,7 @@ async fn at_ten_03_the_walk_finds_every_word_as_somebody_who_may_see_it() {
                 .iter()
                 .map(move |who| Box::pin(with.ask(Some(who), one)))
         });
-        for answer in join_all(each).await {
+        for answer in a_few_at_a_time(each).await {
             seen += &answer.text;
         }
     }
@@ -1097,7 +1125,7 @@ async fn at_ten_07_a_long_list_has_nothing_of_another_team_on_any_page() {
                 })
             })
         });
-        for (path, more, deepest) in join_all(each).await {
+        for (path, more, deepest) in a_few_at_a_time(each).await {
             wrong.extend(more);
             let most = deep.entry(path).or_insert(0);
             *most = deepest.max(*most);
