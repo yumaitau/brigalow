@@ -245,7 +245,7 @@ Entra ID doesn't list the groups of anyone in more than about 200, so those peop
 - **For one or two people,** give them roles on the **Users** page. That works for every role except **Key custodian**.
 - **For everyone,** have Entra ID send only the groups Brigalow uses:
 
-  1. In the Microsoft Entra admin centre, open **Enterprise applications**, then **Brigalow**, then **Users and groups**. Add the four groups, and each one in your `--teams` file if you have one (*Administrator Guide*, guide 15). This needs Entra ID P1.
+  1. In the Microsoft Entra admin centre, open **Enterprise applications**, then **Brigalow**, then **Users and groups**. Add the four groups, each one in your `--teams` file if you have one (*Administrator Guide*, guide 15), and **each group that a policy names as approvers.** This needs Entra ID P1.
   2. Then change what the app asks for:
 
      ```bash
@@ -255,7 +255,7 @@ Entra ID doesn't list the groups of anyone in more than about 200, so those peop
   3. Ask someone from each group to sign in, and check their roles on the **Users** page.
 
 ::: warning
-**People have to be in those groups directly.** With this setting, someone in a group that's inside one of the four gets no role. These steps come from Microsoft's documentation, and we haven't tested them ourselves, so try them on your test site first. To go back, use `SecurityGroup` in step 2.
+**People have to be in those groups directly.** With this setting, someone in a group that's inside one of the four gets no role. It's the same for a group that a policy names: if it isn't assigned to the app, or somebody is only in it through another group, they can't approve. When you make a policy with a new group, assign that group first. These steps come from Microsoft's documentation, and we haven't tested them ourselves, so try them on your test site first. To go back, use `SecurityGroup` in step 2.
 :::
 
 # Protect sign-in

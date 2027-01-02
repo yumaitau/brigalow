@@ -16,9 +16,10 @@ So when an approval would complete the number that's needed, Brigalow looks at e
 | --- | --- |
 | They're blocked | `blocked` |
 | They had no Approver role at their last sign-in, and an administrator hasn't given it to them | `no_role` |
+| The policy goes by a directory group, and they weren't in it at their last sign-in (from 1.123) | `left_group` |
 | The sign-in service last confirmed them over 12 hours ago | `not_confirmed` |
 
-The new approval is saved and the request keeps waiting. Another approver can complete it, or the first can sign in and approve again. The first two reasons are checked again just before signing, from tables that the request's own record can't change.
+The new approval is saved and the request keeps waiting. Another approver can complete it, or the first can sign in and approve again. The first three reasons are checked again just before signing, from tables that the request's own record can't change.
 
 Twelve hours covers two people on the same working day. A longer time would leave a leaver's approval counting overnight. A shorter one would ask people again who approved before lunch.
 

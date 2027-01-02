@@ -36,7 +36,7 @@ A role counted for the whole organisation. An approver in Payroll could read and
 | One page for teams | No. A team is a project, and roles are on **Users** | A second place to change access is a second place to forget |
 | Save both kinds of role at once | Yes, in one transaction | Somebody who moves to a team would have both, or neither, if the second half failed |
 | Show the audit log to auditors in teams | Not yet | An entry has no project. A table beside the log could say which, without touching the chain |
-| Groups as approvers in a policy | Yes, in 1.123 | A policy can name one or more directory groups (`group:<id>`), so different policies in one project can go to different groups of reviewers. Members still need the Approver role in the project or for the whole organisation |
+| Groups as approvers in a policy | Yes, in 1.123 | A policy can name one or more directory groups (each with the sign-in service it's from), so different policies in one project can go to different groups of reviewers. Members still need the Approver role in the project or for the whole organisation |
 | Handing over a file gives access to just that one | Not yet | It would change decision 0022 |
 
 ## How it works
