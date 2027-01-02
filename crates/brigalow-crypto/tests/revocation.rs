@@ -141,8 +141,13 @@ fn a_list_from_the_right_authority_decides() {
         "ca -batch -notext -config ca.cnf -extensions leaf -days 1 -in short.csr -out short.pem",
     );
     let short = chain("short");
+    // Issued after `now`, so check it at a clock read after OpenSSL signed it.
+    let short_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let day = |days: u64| {
-        let t = std::time::Duration::from_secs(now + days * 86_400);
+        let t = std::time::Duration::from_secs(short_at + days * 86_400);
         let t = der::DateTime::from_unix_duration(t).unwrap();
         let (h, m, s) = (t.hour(), t.minutes(), t.seconds());
         format!(
@@ -154,8 +159,14 @@ fn a_list_from_the_right_authority_decides() {
     };
     let dates = format!(" -crl_lastupdate {} -crl_nextupdate {}", day(2), day(9));
     let later = List::read(&publish(d, "issuer", &dates)).unwrap();
-    assert_eq!(ask(&short, &[&later], 3 * 86_400), Standing::Unknown);
-    assert_eq!(ask(&two, &[&later], 3 * 86_400), Standing::Good);
+    assert_eq!(
+        standing(&short, &root, &[&later], short_at, short_at + 3 * 86_400).unwrap(),
+        Standing::Unknown
+    );
+    assert_eq!(
+        standing(&two, &root, &[&later], short_at, short_at + 3 * 86_400).unwrap(),
+        Standing::Good
+    );
 
     // What isn't a list is an error, and so is a chain that leads nowhere.
     for bad in [&b"<html>"[..], &[], &der(d, "one"), &pem[..pem.len() / 2]] {
