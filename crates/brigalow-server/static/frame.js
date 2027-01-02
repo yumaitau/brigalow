@@ -21,9 +21,12 @@
     }
   });
   // A click, not the press before it: on a phone, closing moves the page up, and the finger would land on another file.
+  // composedPath keeps what the click started inside even if another listener (such as clearing the lock or news notice)
+  // removed the target from the page before the event reached window.
   addEventListener("click", (event) => {
-    if (event.target.closest?.(".lock-warning")) return;
-    for (const filter of lists()) if (!filter.contains(event.target)) filter.open = false;
+    const path = event.composedPath();
+    if (path.some((node) => node.matches?.(".lock-warning"))) return;
+    for (const filter of lists()) if (!path.includes(filter)) filter.open = false;
   });
   // A page that nobody is using locks. The server decides, and this hides what's on the screen. Reading sends nothing by
   // itself, so this says every half minute whether somebody has used the page since. Another tab may be in use, so it asks.

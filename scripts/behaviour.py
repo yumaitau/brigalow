@@ -274,6 +274,19 @@ def pressing_it_at_once_closes_nothing(site, chrome):
     assert chrome.run("document.querySelector('.filter').open"), "the filters closed"
 
 
+def holding_keep_it_open_closes_nothing(site, chrome):
+    # If the server answers between mouse down and mouse up, the button is already gone when the click reaches window.
+    opened(site, chrome, "scripts-with-everything" if 'class="filter"' in site.page("scripts-with-everything") else "audit-log", "/list")
+    chrome.run("document.querySelector('.filter').open = true")
+    chrome.after(790)
+    x, y = chrome.middle(BUTTON)
+    chrome.ask("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
+    chrome.until(f"{WARNING}.innerText.includes('This page will stay open')")
+    chrome.ask("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+    chrome.until(f"!{WARNING}.matches(':popover-open')")
+    assert chrome.run("document.querySelector('.filter').open"), "the filters closed"
+
+
 def the_warning_goes_by_itself_and_only_when_the_server_agrees(site, chrome):
     _, active = opened(site, chrome, "script-review")
     chrome.move(600, 400)
@@ -410,6 +423,7 @@ def a_folder_carries_on_after_the_session_ends(site, chrome):
 TESTS = (
     a_mouse_can_press_keep_it_open,
     pressing_it_at_once_closes_nothing,
+    holding_keep_it_open_closes_nothing,
     the_warning_goes_by_itself_and_only_when_the_server_agrees,
     folders_lock_like_any_page,
     a_waiting_folder_shows_the_decision,
