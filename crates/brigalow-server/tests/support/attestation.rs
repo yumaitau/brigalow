@@ -975,7 +975,11 @@ async fn at_att_02_web_form_timestamps_macros_and_retention() {
         ..base
     });
     f.identity = Identity::new(trusted, Mode::Lab).unwrap();
-    f.router = application(super::intake::state(&f, service));
+    // Its first policy needs a timestamp.
+    f.router = application(AppState {
+        tsa: Some(f.tsa.clone()),
+        ..super::intake::state(&f, service)
+    });
 
     let gh_token = mint(
         &f,
@@ -1093,6 +1097,12 @@ async fn at_att_02_web_form_timestamps_macros_and_retention() {
     );
 
     // 4. Retention deletion -> /attestation returns 410 Gone and status_api has_attestation is false.
+    // The database refuses to delete a file before its time, so this goes around that.
+    let mut early = f.admin.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *early)
+        .await
+        .unwrap();
     sqlx::query(
         "UPDATE brigalow.script_intakes SET content = NULL, deleted_at = clock_timestamp() WHERE org_id = $1 AND id = $2",
     )
