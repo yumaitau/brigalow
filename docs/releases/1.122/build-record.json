@@ -1,0 +1,50 @@
+{
+ "signed": false,
+ "note": "Nobody has signed this. It says how this version was put together, and it doesn't prove who did it.",
+ "version": "1.122",
+ "commit_before_these_files": "5f08aaa175cab1a58b3f295c9cc3e42cca6ebbe1",
+ "made": "2027-01-02T03:16:12Z",
+ "files": 1590,
+ "tools": {
+  "git": "git version 2.56.1",
+  "rust": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+  "python": "3.15.2"
+ },
+ "base_images": [
+  {
+   "name": "rust:1-bookworm",
+   "digest": "sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c",
+   "used_by": [
+    "Dockerfile"
+   ]
+  },
+  {
+   "name": "debian:bookworm-slim",
+   "digest": "sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc",
+   "used_by": [
+    "Dockerfile",
+    "deploy/sandbox/Dockerfile"
+   ]
+  },
+  {
+   "name": "mcr.microsoft.com/windows/servercore:ltsc2022",
+   "digest": null,
+   "used_by": [
+    "deploy/sandbox-windows/Dockerfile"
+   ]
+  },
+  {
+   "name": "docker.io/library/postgres:16-alpine",
+   "digest": "sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+   "used_by": [
+    "deploy/azure/deploy.py"
+   ]
+  }
+ ],
+ "not_pinned": [
+  "Debian packages are the newest on the day an image is built",
+  "The Windows base image is the newest for its tag, so that it gets security updates"
+ ],
+ "images": "Each organisation builds its own from this source. `release_files.py built` records what's in them"
+}
