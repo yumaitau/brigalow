@@ -10,7 +10,7 @@ Brigalow checks files, asks a person when it matters, and signs them with a key 
 | --- | --- | --- |
 | **PowerShell scripts** | People upload them in a browser. Harmless ones are signed straight away, risky ones go to a reviewer, and dangerous ones are blocked | On when you set up the portal |
 | **Macros in Word, Excel and PowerPoint files** | The same way. A person reads every one | Off |
-| **Programs and installers** (`.exe`, `.dll`, `.msi`) | The same way. A person approves every one | Off |
+| **Programs and installers** (`.exe`, `.dll`, `.ocx`, `.msi`) | The same way. A person approves every one | Off |
 | **Anything from a build system** | The build sends only a fingerprint, and the file stays where it is. Brigalow checks who's asking and what your policy allows | On |
 
 Signing keys stay in a hardware security module (HSM), and uploads, decisions, signatures and downloads go into a log. Entries are linked, so a change shows when you compare it with a saved checkpoint or the copy in your SIEM.

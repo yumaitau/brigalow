@@ -225,7 +225,7 @@ A signed file keeps working wherever it is, even if you block whoever uploaded i
    - Do they still work here, in the same job?
    - Have they used it in the last three months? Sort the list by **Days since then**.
    - Does each submitter still need every type of file they can upload? Look hardest at programs and installers.
-   - **If you keep teams apart,** is everybody who sees every project's files meant to? The last column says **Every project** for them, and **Users** lists them above the people. That's only who has signed in. **Users** also names the groups that give such a role, so go through the members of each one in your sign-in service.
+   - **If you keep teams apart,** is everybody who sees every project's files meant to? **Whose files they can see** says **Every project** for them, and **Users** lists them above the people. That's only who has signed in. **Users** also names the groups that give such a role, so go through the members of each one in your sign-in service.
    - Does **Users** say **Check who has these roles**? It shows if anyone is both an administrator and a key custodian, or if there's only one administrator or approver. It also shows if somebody else signs in with a leaver's address now. Put those right.
 4. Change or block people with SOPs 2 and 3.
 5. **See who approves whom.** Open **Scripts**, **Signed files**, then **Who approves whom**. It shows how often each reviewer approved each author in the last 90 days, how often it went the other way, and how many were approved within a minute of being ready.
@@ -356,7 +356,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 
 **Switch to it**
 
-9. As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, which say **In use for uploads**. **If any say *In use for programs* or *In use for Office macros*, make a new one of each of those too.** Otherwise those files go on using the old key, and can't be signed once it ends.
+9. As an administrator, open **Policies** and create two policies with the new key, such as `scripts-auto-2027-02` and `scripts-review-2027-02`. Copy the other settings from the ones you use now, whose **Limits** column says **In use for uploads that pass every check** and **In use for uploads a person has to approve** (or **In use for scripts a person has to approve**). **If any say *In use for programs*, *In use for Office macros* or *In use for Office macros and programs*, make a new one of each of those too.** Otherwise those files go on using the old key, and can't be signed once it ends.
 
     **If builds use API tokens, make their new ones now,** with the new automatic policy's ID (*Administrator Guide*, guide 12). They get nothing signed until step 10, so keep them ready, and don't put them in place yet. **Users** lists the tokens that work now, with who made each one.
 10. If your site asks for a second person, check on **Policies** that all the new ones are confirmed. Put the new names in `--policies` in `$W/app-command`, and in `--program-policy` and `--macro-policy` if it has them. If pipelines use Brigalow, put the new automatic policy's ID in `pipelines.json` too. Then run `source "$W/app-command"`. New uploads now use the new key.
@@ -376,7 +376,7 @@ We rehearsed these steps on a test site in Azure, with a throwaway certificate a
 13. Leave the old key **active** on the **Keys** page for as long as people need to download files it signed. It can't sign anything new, because it's no longer connected. Brigalow doesn't warn you about its certificate any more.
 14. Sign the files on your list from step 2 again. Upload the originals, because Brigalow doesn't accept a script, program or installer that's already signed.
 
-**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on. **Policies** shows the new ones as **In use for uploads**.
+**Check it worked.** A newly signed script and an old one both show `Valid` on a normal computer. If you sign programs, a new one and an old one both run where App Control is on. **Policies** shows the new ones as **In use for uploads that pass every check** and **In use for uploads a person has to approve** (or **In use for scripts a person has to approve**, **In use for programs**, **In use for Office macros** or **In use for Office macros and programs** if you use separate policies for those).
 
 **If it goes wrong.** Before step 10, nothing has changed for anyone. After it, put the old names back in `--policies` and run the app command. Brigalow signs with the old key again, as long as you haven't done step 12.
 
@@ -1146,7 +1146,7 @@ AZKVAuditLogs
 ::: card
 | Procedure | |
 |---|---|
-| Purpose | Let people get programs (`.exe`), libraries (`.dll`) and installers (`.msi`) signed |
+| Purpose | Let people get programs (`.exe`), libraries (`.dll` and `.ocx`) and installers (`.msi`) signed |
 | Who | Azure operator, administrator, a reviewer and the Windows team |
 | When | Your security team agrees. Test site first, then production |
 | Time | 1 hour, and a short interruption. Rolling out App Control takes longer |
@@ -1724,7 +1724,7 @@ Brigalow asks the owners and writes down what they say. **It doesn't stop anythi
 
 **Before you start.** Ask whoever owns the system whether everybody may see every team's files again. That's what a role for the whole organisation means. **If they may not, don't give those roles back,** and accept that the people in teams can't get in on the older version.
 
-1. Open **Users** and choose **Download for Excel**. Its last columns say who had which role in which project. The older version can't tell you, and the next upgrade doesn't bring them back if the database goes back too.
+1. Open **Users** and choose **Download for Excel**. **Roles in one project from groups**, **Roles in one project given in Brigalow** and **Whose files they can see** say who had which role in which project. The older version can't tell you, and the next upgrade doesn't bring them back if the database goes back too.
 2. Check that two administrators have that role for the whole organisation. They're the way back in.
 3. **Take the list of groups out of the settings.** It's `group_projects` in the identity file. On Azure, take `--teams` out of `app-command`, and add `--turn-off teams` for this one run. An older version won't start with it.
 4. Restart Brigalow. Each person loses the roles from those groups at their next sign-in.

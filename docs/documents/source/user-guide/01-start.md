@@ -106,7 +106,7 @@ Anyone with the **Submitter** role.
 
 ## Upload your script
 
-1. Choose **Scripts** in the menu. If the page says **Nothing can be signed right now** or **Some files can't be signed right now**, ask your administrator before you upload. If it says **Files can't be signed here yet**, nobody has finished setting up your project, and Brigalow doesn't take files for it until that's done.
+1. Choose **Scripts** in the menu. If the page says **Nothing can be signed right now**, **Some files can't be signed right now** or **Signing isn't set up yet**, ask your administrator before you upload. If it says **Files can't be signed here yet**, nobody has finished setting up your project, and Brigalow doesn't take files for it until that's done.
 
    ![The Scripts page](images/scripts.png)
 
@@ -259,6 +259,7 @@ The audit log keeps your name, the script's name, the ticket number, the result 
 | **Needs review** | It could change something, or it's an Office file, program or installer. A person has to decide | If you uploaded it, nothing |
 | **Signed** | It passed every check, or a reviewer approved it | Download the signed copy and use that one |
 | **Rejected** | A reviewer said no, and gave a reason | Make the change they asked for and upload it again |
+| **Withdrawn** | Whoever uploaded it took it back before it was signed | Nothing. If you still need it signed, upload it again |
 | **Blocked** | The checks found something Brigalow never signs | Fix it, or ask whoever made it to, and upload it again. Nobody can override a block |
 | **Not reviewed** | Nobody decided in time | Upload it again and let a reviewer know |
 | **Couldn't finish** | Something went wrong with Brigalow, not your file | Follow the advice on the file's page |
@@ -1608,7 +1609,7 @@ Once everything is sent, you can close the page. If your organisation has turned
 | **Needs review** | It could change something, so a person has to decide. Office files may need more people than scripts, and each file's page says so | Wait for a reviewer. You can't approve your own |
 | **In progress** | It's being checked, or waiting its turn | Nothing |
 | **Signed** | The checks found nothing risky, or a reviewer approved it | Download the signed copy |
-| **Not signed** | It was blocked or rejected, nobody decided in time, or the checks couldn't finish | Open it to see why. Fix the original, or stop using it |
+| **Not signed** | It was blocked, rejected or withdrawn, nobody decided in time, or the checks couldn't finish | Open it to see why. Fix the original, or stop using it |
 | **Left out** | Brigalow didn't check it. It may be already signed, too big, or a kind Brigalow doesn't sign, such as `.bat`, `.vbs` or `.xls` files, Access databases and Python | Read the reason beside it. It says what to do about that kind |
 
 ::: warning

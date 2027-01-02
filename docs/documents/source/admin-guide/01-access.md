@@ -427,7 +427,7 @@ Administrators and project administrators can make policies. Only whoever runs t
 2. Give it a name. Adding the month helps, such as `scripts-review-2027-02`.
 3. Choose the key. A key made for uploaded files gives you a policy for uploaded files.
 4. Choose the rest, using the table below.
-5. Check everything, because you can't change it later. Then choose **Create policy**.
+5. Check everything, because you can't change it later. Then choose **Create policy** (or **Propose policy**, if your site asks for a second person).
 6. The page says whether uploads use it already, as on a new site. If they don't yet, ask whoever runs the server to switch to the new policy. SOP 7 in the *Standard Operating Procedures* has the steps. Nothing changes until they do.
 
 | Setting | Our advice |
@@ -789,7 +789,7 @@ For an auditor who has a file from a server and has to show who let it be signed
 
    `Valid` means nobody has changed it since it was signed.
 2. In Brigalow, open **Scripts**, then **Signed files**. Paste the fingerprint into the search box and choose **Search**. One result means that this exact file came from Brigalow.
-3. Choose its name. The page says who uploaded it, who approved it and when, and what the checks found. **Passed every check** means that no person approved it.
+3. Choose its name. The page says who uploaded it, who approved it and when, and what the checks found. Beside **Approved by**, **Brigalow's automatic checks. They found nothing risky.** means that no person approved it.
 4. Choose **See who downloaded it**. The fingerprint there is the signed copy's, so it's the one from step 1. The one on the file's own page is the original's, before the signature was added, so it's different.
 5. Open **Audit log** and search for the file's name. Choose **Entry** beside the approval to see it exactly as it was stored.
 6. To show that the log hasn't been changed, get the evidence file and check it, as in the next section.
@@ -1403,7 +1403,7 @@ These settings come from Microsoft's guides to [macros from the internet](https:
 
 # Programs and installers
 
-Brigalow can sign Windows programs (`.exe`), libraries (`.dll`) and installers (`.msi`). It's off until you turn it on.
+Brigalow can sign Windows programs (`.exe`), libraries (`.dll` and `.ocx`) and installers (`.msi`). It's off until you turn it on.
 
 ::: warning
 **Signing programs is only half the job.** Without App Control, unsigned and altered programs still run. Guide 9 covers setting that up.
@@ -1792,7 +1792,7 @@ You're the new administrator, and nobody's left to ask. In about an hour, this t
 |---|---|---|
 | Which version this is | The bottom of **Help** | The version, and whether `docs/changes.md` has a newer one |
 | Who may approve, and who else is an administrator | **Users**. Choose **Download for Excel** | Every approver, administrator and custodian. Block anyone who's left (SOP 3) |
-| What needs a person, and how many | **Policies**. The two that say **In use for uploads** | **Who approves**, and how many approvals |
+| What needs a person, and how many | **Policies**. The ones whose **Limits** column says **In use for uploads that pass every check** or **In use for uploads a person has to approve** (and any that say **In use for scripts a person has to approve**, **In use for programs**, **In use for Office macros**, or **In use for Office macros and programs**) | **Who approves**, and how many approvals |
 | Which certificate signs, and when it ends | **Keys**, then the key those policies use | The name it's issued to, the authority that issued it, and the day it ends. Put that day in your calendar, two months early |
 | Whether anything's wrong now | **Overview**. Then **SIEM**, **Email** and **Threat lists** | Anything that isn't **Up to date** |
 | Which pipelines and tokens use it | **Users**, under **API tokens** and **Builds that need no token**. Then **Folders**, for what's been sent lately | Who made each token, and when it stops. For the other builds, whether each is still wanted and who can change its branch |
@@ -2152,7 +2152,7 @@ You don't have to do it in one day. People who still have a role for the whole o
    **Under it are the groups that give such a role. Look at who's in each one, in your sign-in service.** Brigalow only knows people once they've signed in. If 40 people are in the approvers' group and 12 have used Brigalow, it shows 12, and the other 28 see every team's files the day they first sign in.
    If you take somebody out of a group while they're signed in, they keep what it gave them until their session ends, within an hour. To end it now, open their name and choose **Only sign them out**.
 2. Look at **Check who has these roles**. It says which projects have nobody who can approve, only one, or nobody who can upload.
-3. Choose **Filter** and a project. That's everybody with a role in it, and where each role comes from.
+3. Choose **Filter**, pick a project and choose **Show**. That's everybody with a role in it, and where each role comes from.
 4. Open one person's page. **What their roles come to** says in words which files they see.
 5. **Sign in as somebody in the team,** or sit beside them:
    - **Scripts** and **Signed files** have their project's files and no others. Searching for the name of another team's file finds nothing.
