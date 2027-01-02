@@ -182,6 +182,7 @@ mod tests {
             human: false,
             claims: claims.clone(),
             in_projects: Default::default(),
+            groups: Default::default(),
         };
         SignRequest {
             submission: Submission {

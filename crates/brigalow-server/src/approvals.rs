@@ -1343,6 +1343,7 @@ mod tests {
             human: true,
             claims: BTreeMap::new(),
             in_projects: Default::default(),
+            groups: Default::default(),
         });
         // Human upload isn't blocked when attestation key is off.
         assert!(!request_key_off(&att_req, &active));
@@ -1360,6 +1361,7 @@ mod tests {
             human: false,
             claims: BTreeMap::from([("repository".into(), "acme/scripts".into())]),
             in_projects: Default::default(),
+            groups: Default::default(),
         });
         assert!(request_key_off(&att_req, &active));
         let mut both_active = active.clone();

@@ -387,6 +387,7 @@ mod tests {
             human: true,
             claims: BTreeMap::new(),
             in_projects: Default::default(),
+            groups: Default::default(),
         };
         let token = Principal {
             actor: format!("api:{}", Uuid::new_v4()),
