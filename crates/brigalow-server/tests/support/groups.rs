@@ -5,7 +5,7 @@ use super::intake::{fetch, settle};
 use super::operate::change;
 use super::*;
 use brigalow_core::{
-    approvals::{group_entry, MAX_GROUPS, MAX_GROUP_CHARS},
+    approvals::{group_key, MAX_GROUP_CHARS},
     intake::WithoutReview,
     policy::RequestState,
     rbac::Role,
@@ -14,6 +14,77 @@ use brigalow_server::intake::{Binding, Service};
 use brigalow_store::Why;
 
 type Who = (String, String);
+
+/// A group of the sign-in service that the tests have, as it's kept for a person and as a policy names it.
+fn key_of(f: &Fixture, id: &str) -> String {
+    group_key(&f.issuer, id)
+}
+fn entry_of(f: &Fixture, id: &str) -> String {
+    format!("group:{}", key_of(f, id))
+}
+/// What's really in the table.
+async fn kept(f: &Fixture, actor: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT groups FROM brigalow.people WHERE org_id=$1 AND actor=$2")
+        .bind(f.orgs[0])
+        .bind(actor)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap()
+}
+/// An upload policy through the API, with what the answer was.
+async fn policy(
+    f: &Fixture,
+    who: &Who,
+    project: Uuid,
+    key: Uuid,
+    name: &str,
+    approval: Value,
+) -> u16 {
+    let path = format!("/v1/orgs/{}/projects/{project}/policies", f.orgs[0]);
+    let policy = json!({"name": name, "key": key, "purpose": "intake", "claims": {}, "algorithms": ["rsa3072"],
+        "timestamp": "disabled", "approval": approval});
+    json_as(f, &path, who, policy).await.0.as_u16()
+}
+/// A server that takes files for this project, and has these two policies for them.
+async fn takes_files(
+    f: &Fixture,
+    mut state: AppState,
+    project: Uuid,
+    auto: &str,
+    review: &str,
+) -> AppState {
+    let binding = Binding {
+        org: f.orgs[0],
+        project,
+        auto_policy: auto.into(),
+        review_policy: review.into(),
+        macro_policy: None,
+        program_policy: None,
+        macros: false,
+        programs: false,
+        without_review: WithoutReview::Plain,
+    };
+    state.intake = Some(Service::new(vec![binding], scanner().await, 3, 5).unwrap());
+    state
+}
+/// Somebody presses a button on a page. Returns the page they get.
+async fn presses(f: &Fixture, who: &Who, path: &str, fields: &str) -> (u16, String) {
+    let form = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("cookie", &who.0)
+        .header("origin", "https://brigalow.test")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(format!("csrf={}&{fields}", who.1)))
+        .unwrap();
+    let answer = f.router.clone().oneshot(form).await.unwrap();
+    let status = answer.status().as_u16();
+    let page = answer.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8(page.to_vec()).unwrap())
+}
+async fn sees(f: &Fixture, who: &Who, path: &str) -> String {
+    String::from_utf8(fetch(f, who, path).await.2).unwrap()
+}
 
 /// Creates a browser session for `actor` with `wide` roles, `inside` project roles, and directory `groups`.
 async fn member(
@@ -27,7 +98,12 @@ async fn member(
 ) -> Who {
     let all = f.store.whole(org, Why::Tests);
     let login = format!("{actor}@example.test");
-    let group_vec: Vec<String> = groups.iter().map(|g| (*g).to_string()).collect();
+    // One that's from another service comes whole.
+    let whole = |g: &&str| match g.starts_with('[') {
+        true => g.to_string(),
+        false => key_of(f, g),
+    };
+    let group_vec: Vec<String> = groups.iter().map(whole).collect();
     all.remember_sign_in(
         actor,
         &format!("{actor} Example"),
@@ -128,6 +204,7 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
         ("bad-prefix", "groups", "group:sec-approvers"),
         ("bad-disguise", "groups", "sec\u{200b}approvers"),
         ("bad-long", "groups", too_long_group.as_str()),
+        ("bad-comma", "named", "sec-approvers"),
     ] {
         assert_eq!(
             change(
@@ -149,6 +226,28 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
             "expected 422 for {name}"
         );
     }
+    // A made-up form can't get a group in as if it were a person, or a box for a group that isn't from here.
+    let (as_a_person, elsewhere) = (
+        entry_of(&f, "sec-approvers"),
+        format!("group:{}", group_key("https://elsewhere.test", "x")),
+    );
+    for (review, field, value) in [
+        ("named", "approver", &as_a_person),
+        ("groups", "approver_group", &elsewhere),
+        ("groups", "approver_group", &"sec-approvers".to_string()),
+    ] {
+        let fields = [
+            ("name", "made-up"),
+            ("key", key_str.as_str()),
+            ("timestamp", "disabled"),
+            ("review", review),
+            (field, value.as_str()),
+            ("required", "1"),
+            ("hours", "24"),
+        ];
+        let made = change(&f, &admin, &policies_form, &fields).await;
+        assert_eq!(made, 422, "{review} {field} {value}");
+    }
     assert_eq!(
         change(
             &f,
@@ -169,12 +268,24 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
     );
 
     // Negative API policy creation: invalid group entries, duplicates, >32 groups, >MAX_GROUP_CHARS, disguise chars.
+    let group_entry = |id: &str| entry_of(&f, id);
     let too_many_groups: Vec<String> = (0..33).map(|i| group_entry(&format!("g-{i}"))).collect();
     for (name, approvers) in [
         ("api-empty-grp", vec!["group:".to_string()]),
         ("api-space-grp", vec!["group: leading".to_string()]),
         ("api-disguise-grp", vec!["group:bad\u{200b}id".to_string()]),
         ("api-long-grp", vec![group_entry(&too_long_group)]),
+        ("api-bare-grp", vec!["group:sec-approvers".to_string()]),
+        ("api-no-name-grp", vec![group_entry("")]),
+        ("api-space-in-grp", vec![group_entry(" leading")]),
+        ("api-hidden-in-grp", vec![group_entry("bad\u{200b}id")]),
+        (
+            "api-elsewhere-grp",
+            vec![format!(
+                "group:{}",
+                group_key("https://elsewhere.test", "sec-approvers")
+            )],
+        ),
         ("api-dup-grp", vec![group_entry("dup"), group_entry("dup")]),
         ("api-33-grps", too_many_groups),
     ] {
@@ -401,15 +512,26 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
         true,
         Some("mem-a@example.test"),
         (&[], &[(Role::Approver, payroll)]),
-        &["other-group".into()],
+        &[key_of(&f, "other-group")],
         false,
         i64::from(i32::MAX),
     )
     .await
     .unwrap();
 
-    // Member A (left group, without overage) can no longer approve.
+    // Member A (left group, without overage) can no longer approve, and the page says why.
     assert_eq!(decides(&f, org, &member_a, file).await, 403);
+    let button = format!("/orgs/{org}/scripts/{file}/decisions");
+    let (status, page) = presses(&f, &member_a, &button, "decision=approve").await;
+    assert_eq!(status, 403);
+    for words in [
+        "You can\u{2019}t decide about this one",
+        "Nothing was decided.",
+        "only lets people in group sec-approvers approve it, and you weren\u{2019}t in it when you last signed in",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    assert!(!page.contains(&f.issuer) && !page.contains("You can\u{2019}t do that"));
 
     // Member B approves -> Member A's earlier approval LAPSES with `left_group`, request stays pending!
     assert_eq!(decides(&f, org, &member_b, file).await, 200);
@@ -432,7 +554,7 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
         true,
         Some("mem-a@example.test"),
         (&[], &[(Role::Approver, payroll)]),
-        &["sec-approvers".into()],
+        &[key_of(&f, "sec-approvers")],
         true,
         i64::from(i32::MAX),
     )
@@ -451,7 +573,7 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
         true,
         Some("mem-a@example.test"),
         (&[], &[(Role::Approver, payroll)]),
-        &["other-group".into()],
+        &[key_of(&f, "other-group")],
         false,
         i64::from(i32::MAX),
     )
@@ -496,7 +618,7 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
         true,
         Some("mem-a@example.test"),
         (&[], &[(Role::Approver, payroll)]),
-        &["sec-approvers".into()],
+        &[key_of(&f, "sec-approvers")],
         false,
         i64::from(i32::MAX),
     )
@@ -510,7 +632,7 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
         true,
         Some("mem-a@example.test"),
         (&[], &[(Role::Approver, payroll)]),
-        &["other-group".into()],
+        &[key_of(&f, "other-group")],
         false,
         i64::from(i32::MAX),
     )
@@ -644,8 +766,10 @@ async fn at_apr_09_oidc_second_person_and_cross_team_groups() {
     assert_eq!(json_as(&f, &policies_api, &admin1, auto).await.0, 201);
 
     // Enable `second_person = true` and attach the identity config + intake service.
-    let mut portal = brigalow_server::portal::Portal::default();
-    portal.second_person = true;
+    let portal = brigalow_server::portal::Portal {
+        second_person: true,
+        ..Default::default()
+    };
     f.router = application(AppState {
         intake: Some(
             Service::new(
@@ -703,18 +827,20 @@ async fn at_apr_09_oidc_second_person_and_cross_team_groups() {
     let (status, _, fin_html) = fetch(&f, &fin_admin, &policies_form).await;
     assert_eq!(status, 200);
     let fin_html = String::from_utf8(fin_html).unwrap();
-    assert!(fin_html.contains("value=\"finance-grp\""), "{fin_html}");
+    let ticks = |id: &str| format!("value=\"{}\"", entry_of(&f, id).replace('"', "&#34;"));
+    assert!(fin_html.contains(&ticks("finance-grp")), "{fin_html}");
     assert!(!fin_html.contains("payroll-grp"), "{fin_html}");
 
     let (status, _, pay_html) = fetch(&f, &pay_admin, &policies_form).await;
     assert_eq!(status, 200);
     let pay_html = String::from_utf8(pay_html).unwrap();
-    assert!(pay_html.contains("value=\"payroll-grp\""), "{pay_html}");
+    assert!(pay_html.contains(&ticks("payroll-grp")), "{pay_html}");
     assert!(!pay_html.contains("finance-grp"), "{pay_html}");
 
     // `second_person = true`: propose group policy via ticked `approver_group` checkbox, verify waiting view,
     // proposer refused on confirm, second admin confirms, policy becomes active!
     let key_str = pay_key.to_string();
+    let payroll_grp = entry_of(&f, "payroll-grp");
     assert_eq!(
         change(
             &f,
@@ -725,7 +851,7 @@ async fn at_apr_09_oidc_second_person_and_cross_team_groups() {
                 ("key", &key_str),
                 ("timestamp", "disabled"),
                 ("review", "groups"),
-                ("approver_group", "payroll-grp"),
+                ("approver_group", &payroll_grp),
                 ("required", "1"),
                 ("hours", "24"),
             ],
@@ -756,8 +882,13 @@ async fn at_apr_09_oidc_second_person_and_cross_team_groups() {
         "single-group proposal must not repeat group ID"
     );
 
+    let done = format!("{policies_form}?policy={prop_id}&done=proposed");
+    let proposed = sees(&f, &admin1, &done).await;
+    assert!(proposed.contains("Policy proposed") && proposed.contains("sign out and in again"));
+
     let confirm_path = format!("/orgs/{org}/policies/{prop_id}/confirm");
-    assert_eq!(change(&f, &admin1, &confirm_path, &[]).await, 403);
+    let (status, page) = presses(&f, &admin1, &confirm_path, "").await;
+    assert!(status == 422 && page.contains("another administrator has to confirm it"));
     assert_eq!(change(&f, &admin2, &confirm_path, &[]).await, 303);
     assert!(all
         .policy_named(payroll, "oidc-review")
@@ -841,8 +972,10 @@ async fn at_apr_09_oidc_second_person_and_cross_team_groups() {
     assert_eq!(st, 200);
     assert_eq!(
         all.person_groups(&oidc_actor).await.unwrap(),
-        vec!["extra-grp", "payroll-grp"]
+        [key_of(&f, "payroll-grp")]
     );
+    // The other one is nobody's business, and isn't in the table either.
+    assert_eq!(kept(&f, &oidc_actor).await, [key_of(&f, "payroll-grp")]);
     let rev_session: Who = (cookie.unwrap(), body["csrf"].as_str().unwrap().to_string());
     let file1 = sends(&f, org, &sender, payroll, "Oidc1.ps1", "RISKY oidc 1").await;
     assert!(decides(&f, org, &rev_session, file1).await < 300);
@@ -857,10 +990,7 @@ async fn at_apr_09_oidc_second_person_and_cross_team_groups() {
     // 2. Real IdP token WITHOUT `payroll-grp`: updates `people.groups`, session gets 403 on approve!
     let (st, cookie, body) = mint_and_sign_in(json!({"groups": ["other-grp"]})).await;
     assert_eq!(st, 200);
-    assert_eq!(
-        all.person_groups(&oidc_actor).await.unwrap(),
-        vec!["other-grp"]
-    );
+    assert!(kept(&f, &oidc_actor).await.is_empty());
     let rev_without: Who = (cookie.unwrap(), body["csrf"].as_str().unwrap().to_string());
     let file2 = sends(&f, org, &sender, payroll, "Oidc2.ps1", "RISKY oidc 2").await;
     assert_eq!(decides(&f, org, &rev_without, file2).await, 403);
@@ -896,23 +1026,322 @@ async fn at_apr_09_oidc_second_person_and_cross_team_groups() {
     let rev_hasgroups: Who = (cookie.unwrap(), body["csrf"].as_str().unwrap().to_string());
     assert_eq!(decides(&f, org, &rev_hasgroups, file2).await, 403);
 
-    // 5. Real IdP token with > MAX_GROUPS (201 groups) -> fails closed as `groups_left_out = true`, `people.groups` empty, 403!
-    let mut over_200: Vec<String> = (0..MAX_GROUPS).map(|i| format!("g-{i:03}")).collect();
-    over_200.push("payroll-grp".into());
-    let (st, cookie, body) = mint_and_sign_in(json!({"groups": over_200})).await;
+    // 5. Real IdP token with 250 groups, which is the whole list: every one gives its role, as in 1.122, and the policy's group counts.
+    all.set_project_roles("priya", &oidc_actor, &[])
+        .await
+        .unwrap();
+    let mut many: Vec<String> = (0..248).map(|i| format!("g-{i:03}")).collect();
+    many.extend(["payroll-grp".into(), "admins".into()]);
+    let (st, cookie, body) = mint_and_sign_in(json!({"groups": many})).await;
     assert_eq!(st, 200);
-    assert!(all.person_groups(&oidc_actor).await.unwrap().is_empty());
-    let user = all
-        .users()
+    let users = all.users().await.unwrap();
+    let user = users.into_iter().find(|u| u.actor == oidc_actor).unwrap();
+    assert!(!user.groups_left_out);
+    assert_eq!(user.group_roles, [Role::OrgAdmin]);
+    assert!(user.approves_in().eq([payroll]));
+    assert_eq!(kept(&f, &oidc_actor).await, [key_of(&f, "payroll-grp")]);
+    let rev_250: Who = (cookie.unwrap(), body["csrf"].as_str().unwrap().to_string());
+    assert!(decides(&f, org, &rev_250, file2).await < 300);
+    assert_eq!(settle(&f, &rev_250, file2).await["status"], "signed");
+
+    // 6. Blocked, nothing is kept, and trying to sign in again doesn't bring it back.
+    let blocked = brigalow_store::access::Access {
+        blocked: true,
+        ..Default::default()
+    };
+    all.set_access("priya", &oidc_actor, &blocked)
+        .await
+        .unwrap();
+    assert!(kept(&f, &oidc_actor).await.is_empty());
+    let (st, ..) = mint_and_sign_in(json!({"groups": ["payroll-grp"]})).await;
+    assert_eq!(st, 403);
+    assert!(kept(&f, &oidc_actor).await.is_empty());
+
+    f.store.close().await;
+    f.admin.close().await;
+}
+
+/// AT-APR-09 (part 3): an organisation with two sign-in services that each have a group called `reviewers`. Only the one that the
+/// policy means counts: on the page, for a decision, for stopping a file, and in the database just before signing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_apr_09_a_group_belongs_to_its_own_sign_in_service() {
+    const OTHER: &str = "https://okta.example.test";
+    let mut f = fixture().await;
+    let (org, payroll) = (f.orgs[0], f.objects[0][0]);
+    let all = f.store.whole(org, Why::Tests);
+    let admin = role_session(&f, "priya", vec![Role::OrgAdmin]).await;
+    let custodian = role_session(&f, "cara", vec![Role::KeyCustodian]).await;
+    let key = upload_key_in(&f, &custodian, payroll).await;
+    assert_eq!(
+        policy(&f, &admin, payroll, key, "two-auto", Value::Null).await,
+        201
+    );
+
+    let service = |name: &str, issuer: &str| Authority {
+        org_id: org,
+        name: name.into(),
+        issuer: issuer.into(),
+        jwks_url: format!("{issuer}/jwks"),
+        human: Some(HumanConfig {
+            client_id: "two".into(),
+            scope: "openid".into(),
+            authorization_url: format!("{issuer}/authorize"),
+            token_url: format!("{issuer}/token"),
+            logout_url: None,
+            group_roles: BTreeMap::from([("reviewers".into(), Role::Approver)]),
+            group_projects: vec![],
+            subject_claim: "sub".into(),
+            cli: None,
+        }),
+        workloads: vec![],
+    };
+    let config = IdentityConfig {
+        public_url: "https://brigalow.test".into(),
+        ca_file: Some(std::env::var("BRIGALOW_TEST_DB_CA_FILE").unwrap().into()),
+        authorities: vec![service("entra", &f.issuer), service("okta", OTHER)],
+    };
+    let outside = Outside::start();
+    let mailer = tokio::task::block_in_place(|| outside.mailer(org));
+    let mut state = sending(&f, &mailer);
+    state.identity = Some(Identity::new(config, Mode::Lab).unwrap());
+    let state = takes_files(&f, state, payroll, "two-auto", "two-review").await;
+    f.router = application(state);
+
+    // The form asks which service a typed group is from, and both are there to tick.
+    let form = format!("/orgs/{org}/policies");
+    let html = sees(&f, &admin, &form).await;
+    for words in [
+        "reviewers (entra)",
+        "reviewers (okta)",
+        "Where the groups you typed are from",
+    ] {
+        assert!(html.contains(words), "{words}");
+    }
+    let key_text = key.to_string();
+    for (from, expected) in [("", 422), ("nowhere", 422), (OTHER, 422), ("entra", 303)] {
+        let fields = [
+            ("name", "two-review"),
+            ("key", key_text.as_str()),
+            ("timestamp", "disabled"),
+            ("review", "groups"),
+            ("approver_groups", "reviewers"),
+            ("approver_service", from),
+            ("required", "1"),
+            ("hours", "24"),
+        ];
+        assert_eq!(change(&f, &admin, &form, &fields).await, expected, "{from}");
+    }
+    let made = all
+        .policy_named(payroll, "two-review")
         .await
         .unwrap()
-        .into_iter()
-        .find(|u| u.actor == oidc_actor)
         .unwrap();
-    assert!(user.groups_left_out);
-    let rev_201: Who = (cookie.unwrap(), body["csrf"].as_str().unwrap().to_string());
-    assert_eq!(decides(&f, org, &rev_201, file2).await, 403);
+    assert_eq!(
+        made.approval.unwrap().approvers,
+        [entry_of(&f, "reviewers")]
+    );
+    // A comma is part of a name, and a line is one group.
+    let fields = [
+        ("name", "two-commas"),
+        ("key", key_text.as_str()),
+        ("timestamp", "disabled"),
+        ("review", "groups"),
+        (
+            "approver_groups",
+            "CN=Reviewers,OU=Groups,DC=corp\r\nsecond\r\n",
+        ),
+        ("approver_service", "okta"),
+        ("required", "1"),
+        ("hours", "24"),
+    ];
+    assert_eq!(change(&f, &admin, &form, &fields).await, 303);
+    let made = all
+        .policy_named(payroll, "two-commas")
+        .await
+        .unwrap()
+        .unwrap();
+    let okta = |id: &str| format!("group:{}", group_key(OTHER, id));
+    assert_eq!(
+        made.approval.unwrap().approvers,
+        [okta("CN=Reviewers,OU=Groups,DC=corp"), okta("second")]
+    );
+    let html = sees(
+        &f,
+        &admin,
+        &format!("{form}?policy={}&done=policy", made.id),
+    )
+    .await;
+    assert!(html.contains("sign out and in again") && html.contains("group reviewers (entra)"));
+    // The API has both in one, however the JSON is spaced, and nothing from a service that isn't here.
+    let spaced = format!("group:[\"{OTHER}\", \"reviewers\"]");
+    for (name, group, expected) in [
+        ("two-api", spaced, 201),
+        (
+            "two-elsewhere",
+            format!("group:{}", group_key("https://elsewhere.test", "reviewers")),
+            422,
+        ),
+    ] {
+        let approval = json!({"approvers": [group], "required": 1, "ttl_seconds": 3600});
+        assert_eq!(
+            policy(&f, &admin, payroll, key, name, approval).await,
+            expected,
+            "{name}"
+        );
+    }
+    let made = all.policy_named(payroll, "two-api").await.unwrap().unwrap();
+    assert_eq!(made.approval.unwrap().approvers, [okta("reviewers")]);
 
+    // Each is an approver, and in the `reviewers` of their own service.
+    let there = group_key(OTHER, "reviewers");
+    let approver = [Role::Approver];
+    let sam = member(&f, org, "sam-two", &[Role::Submitter], &[], &[], false).await;
+    let ann = member(&f, org, "ann-entra", &approver, &[], &["reviewers"], false).await;
+    let ola = member(&f, org, "ola-okta", &approver, &[], &[&there], false).await;
+    assert_eq!(kept(&f, "ola-okta").await, std::slice::from_ref(&there));
+    let file = sends(&f, org, &sam, payroll, "Two.ps1", "RISKY two").await;
+    let page = format!("/orgs/{org}/scripts/{file}");
+    let button = format!("{page}/decisions");
+    let theirs = sees(&f, &ola, &page).await;
+    assert!(!theirs.contains(&button), "she can't decide");
+    assert!(sees(&f, &ann, &page).await.contains(&button));
+    assert_eq!(decides(&f, org, &ola, file).await, 403);
+    let (status, refused) = presses(&f, &ola, &button, "decision=approve").await;
+    assert_eq!(status, 403);
+    assert!(refused.contains("group reviewers (entra)"), "{refused}");
+    for text in [&theirs, &refused] {
+        assert!(!text.contains(&f.issuer) && !text.contains(OTHER));
+    }
+
+    // In the database, also if her approval gets in some other way.
+    assert!(decides(&f, org, &ann, file).await < 300);
+    assert_eq!(settle(&f, &sam, file).await["status"], "signed");
+    sqlx::query("INSERT INTO brigalow.approval_decisions (org_id,request_id,actor,decision) VALUES ($1,$2,'ola-okta','approve')")
+        .bind(org)
+        .bind(file)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let mut facts = all.fixed_facts(file).await.unwrap().unwrap().1;
+    facts.sort();
+    assert_eq!(
+        facts,
+        [
+            ("ann-entra".into(), true, false),
+            ("ola-okta".into(), true, true)
+        ]
+    );
+
+    let stop = format!("{page}/stop");
+    let why = [("reason", "Found a bug in it")];
+    assert_eq!(change(&f, &ola, &stop, &why).await, 403);
+    assert_eq!(change(&f, &ann, &stop, &why).await, 303);
+    f.store.close().await;
+    f.admin.close().await;
+}
+
+/// AT-APR-09 (part 4): a group with too few people in it. **Users** says so before anything waits, administrators get an email that
+/// says what to do once something does, and a file that was approved isn't signed if somebody left the group meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_apr_09_a_group_with_too_few_people() {
+    let mut f = fixture().await;
+    let (org, payroll) = (f.orgs[0], f.objects[0][0]);
+    let all = f.store.whole(org, Why::Tests);
+    let admin = member(&f, org, "priya-few", &[Role::OrgAdmin], &[], &[], false).await;
+    let custodian = role_session(&f, "cara", vec![Role::KeyCustodian]).await;
+    let key = upload_key_in(&f, &custodian, payroll).await;
+    assert_eq!(
+        policy(&f, &admin, payroll, key, "few-auto", Value::Null).await,
+        201
+    );
+    // Two from the group, or Nia, who's named beside it and never signed in with the role.
+    member(&f, org, "nia-named", &[Role::Submitter], &[], &[], false).await;
+    let approval = json!({"approvers": [entry_of(&f, "night-shift"), "nia-named"], "required": 2, "ttl_seconds": 3600});
+    assert_eq!(
+        policy(&f, &admin, payroll, key, "few-review", approval).await,
+        201
+    );
+    let outside = Outside::start();
+    let mailer = tokio::task::block_in_place(|| outside.mailer(org));
+    let state = takes_files(&f, sending(&f, &mailer), payroll, "few-auto", "few-review").await;
+    f.router = application(state.clone());
+
+    let users = format!("/orgs/{org}/users");
+    let said = sees(&f, &admin, &users).await;
+    assert!(
+        said.contains("Nobody can approve under the policy few-review"),
+        "{said}"
+    );
+    assert!(said.contains("people in group night-shift") && !said.contains(&f.issuer));
+    let approver = [Role::Approver];
+    let ann = member(&f, org, "ann-few", &approver, &[], &["night-shift"], false).await;
+    let said = sees(&f, &admin, &users).await;
+    assert!(
+        said.contains("Only one person can approve under the policy few-review, and it needs 2"),
+        "{said}"
+    );
+
+    let sam = member(&f, org, "sam-few", &[Role::Submitter], &[], &[], false).await;
+    let file = sends(&f, org, &sam, payroll, "Few.ps1", "RISKY few").await;
+    assert_eq!(decides(&f, org, &ann, file).await, 200);
+    mailer.plan(&state, &all).await.unwrap();
+    mailer.deliver(&state, &all, 0).await.unwrap();
+    let sent = outside.sent();
+    // It may be together with other news, and then the subject is about all of it.
+    let about = |(to, _, body): &&(String, String, String)| {
+        to == "priya-few@example.test" && body.contains("Nobody can approve this")
+    };
+    let heard: Vec<_> = sent.iter().map(|(to, subject, _)| (to, subject)).collect();
+    let (.., body) = sent
+        .iter()
+        .find(about)
+        .unwrap_or_else(|| panic!("{heard:?}"));
+    for words in [
+        "somebody in group night-shift, or nia-named Example",
+        "They need the Approver role too",
+    ] {
+        assert!(body.contains(words), "{words}: {body}");
+    }
+    assert!(!body.contains(&f.issuer));
+
+    // Ben joins, and now it's enough. With a third there's nothing left to say.
+    let ben = member(&f, org, "ben-few", &approver, &[], &["night-shift"], false).await;
+    assert!(sees(&f, &admin, &users)
+        .await
+        .contains("Only 2 people can approve under the policy few-review"));
+    member(&f, org, "cat-few", &approver, &[], &["night-shift"], false).await;
+    assert!(!sees(&f, &admin, &users)
+        .await
+        .contains("under the policy few-review"));
+    assert!(decides(&f, org, &ben, file).await < 300);
+    assert_eq!(settle(&f, &sam, file).await["status"], "signed");
+
+    // Both approve another one. Ann leaves the group before the signer gets to it.
+    let late = sends(&f, org, &sam, payroll, "Late.ps1", "RISKY late").await;
+    let approve = brigalow_core::approvals::Decision::Approve;
+    for who in ["ann-few", "ben-few"] {
+        let p = brigalow_core::rbac::Principal {
+            org_id: org,
+            credential_owner: None,
+            actor: who.into(),
+            roles: vec![Role::Approver],
+            scope: None,
+            human: true,
+            claims: Default::default(),
+            in_projects: Default::default(),
+            groups: vec![key_of(&f, "night-shift")],
+        };
+        // Only the decision, so that nothing starts signing yet.
+        all.decide(&p, late, approve, None, true).await.unwrap();
+    }
+    member(&f, org, "ann-few", &approver, &[], &[], false).await;
+    brigalow_server::signing::recover_jobs(&state, org)
+        .await
+        .unwrap();
+    let done = finished(&f, org, late).await;
+    assert_eq!(done.state, RequestState::Failed);
+    assert_eq!(done.failure.as_deref(), Some("approver_blocked"));
+    assert!(done.output.is_none());
     f.store.close().await;
     f.admin.close().await;
 }
