@@ -263,6 +263,10 @@ impl People {
                 }
             })
     }
+    /// Whether there's anybody else to name. `whom_to_ask` says what to do if there isn't.
+    pub(crate) fn knows_others(&self, approval: &Approval, project: Uuid) -> bool {
+        !self.others(approval, project).is_empty()
+    }
     /// For the page of the file itself, with how to reach them.
     pub(crate) fn whom_to_ask(&self, approval: &Approval, project: Uuid) -> Option<String> {
         const MOST: usize = 6;
@@ -427,12 +431,15 @@ mod tests {
         );
         let asked = people.whom_to_ask(&approval, Uuid::nil()).unwrap();
         assert!(asked.starts_with("Someone else with the Approver role"));
+        // So a refusal doesn't say "You can ask", and then that there's nobody.
+        assert!(!people.knows_others(&approval, Uuid::nil()));
         // Never the author, even if they have the role, or anyone who has already decided.
         people.approvers = Approvers::everywhere(["sam", "jo", "alex"].map(String::from).to_vec());
         assert_eq!(
             people.who_can(&approval, Uuid::nil()).unwrap(),
             "Jo Nguyen or Alex Chen"
         );
+        assert!(people.knows_others(&approval, Uuid::nil()));
         assert_eq!(
             people.whom_to_ask(&approval, Uuid::nil()).unwrap(),
             "Jo Nguyen (jo@example.test) or Alex Chen (alex@example.test)"

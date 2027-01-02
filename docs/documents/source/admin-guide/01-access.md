@@ -460,6 +460,8 @@ A policy can ask for people in one or more directory groups, such as a security 
 8. **Ask everybody in the group to sign out and in again.** Brigalow only keeps the groups that a policy names, so it doesn't know yet who's in this one. Until they've signed in again, they don't count, get no email and can't approve.
 9. Look at **Users**. If a policy that files use has a group where nobody can approve, or fewer people than it needs, it says so at the top.
 
+![Choosing who approves. The groups that are set up already are there to tick](images/policy-groups.png){.part}
+
 **Settings, defaults and limits:**
 
 - There's nothing to turn on. Unless you choose a group, **Who approves requests** is **Anyone with the Approver role**, as before.

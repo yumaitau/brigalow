@@ -11,7 +11,7 @@ How Brigalow relates to the controls in the Australian Government's [Information
 | **Agency's task** | Brigalow does nothing for this one |
 | **Not applicable** | The control is about something Brigalow doesn't have |
 
-Evidence was checked against the source on 2 January 2027, for version 1.122. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
+Evidence was checked against the source on 2 January 2027, for version 1.123. `AT-…` is a test in [the acceptance tests](../acceptance-tests.md), which run for every change.
 
 ## Application control
 

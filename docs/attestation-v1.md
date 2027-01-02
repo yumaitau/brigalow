@@ -66,7 +66,20 @@ Version 1.122 could make a record for an upload whose subject is the Authenticod
 
 Consumers must pin the expected attestation public key independently, verify the DSSE signature and payload type, compare the subject digest to their local signed file, and check issuer, repository, commit and workflow claims against their own policy. `keyid` alone isn't a trust anchor.
 
-To verify `<file>.dsse.json` against a pinned DER public key (`attestation.der`) and the downloaded signed file (`<file>`):
+First get the public key of the key that signs the records, and keep it somewhere safe. Somebody who can open **Keys** does this once:
+
+1. Sign in to Brigalow, open **Keys** and choose the key for build records. Its ID is the last part of the page's address.
+2. In the same browser, open `https://<your Brigalow>/v1/orgs/<organisation ID>/keys/<key ID>`, and save the page as `key.json`.
+3. Take the public key out of it, and work out its fingerprint:
+
+   ```sh
+   python3 -c "import json, pathlib; pathlib.Path('attestation.der').write_bytes(bytes(json.loads(pathlib.Path('key.json').read_text())['public_key']))"
+   openssl dgst -sha256 attestation.der
+   ```
+
+4. Compare that with **Public key's SHA-256** on the key's page. It's the same number, without the colons.
+
+Then, for each file, verify `<file>.dsse.json` against that DER public key (`attestation.der`) and the downloaded signed file (`<file>`):
 
 ```bash
 python3 -c "

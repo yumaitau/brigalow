@@ -1,6 +1,6 @@
 # Known limits
 
-What Brigalow 1.122 doesn't do, and what that means for you. None of these has a date.
+What Brigalow 1.123 doesn't do, and what that means for you. None of these has a date.
 
 ## Access
 

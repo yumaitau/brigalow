@@ -685,7 +685,10 @@ fn refusal(
         WhyNot::NotNamed => "You aren\u{2019}t one of its named reviewers.".into(),
     };
     match people.whom_to_ask(approval, project) {
-        Some(names) => format!("{reason} You can ask: {names}."),
+        Some(names) if people.knows_others(approval, project) => {
+            format!("{reason} You can ask: {names}.")
+        }
+        Some(_) => format!("{reason} Brigalow doesn\u{2019}t know of anybody else who can approve it, so ask your administrator."),
         None => format!(
             "{reason} Nobody else is set up to approve it, so ask your administrator to add a reviewer."
         ),
