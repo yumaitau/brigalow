@@ -2132,6 +2132,11 @@ pub(crate) fn attestation_key_id(request: &brigalow_core::policy::SignRequest) -
             })
         })
 }
+/// The build record of a signed upload, if it's about the file that people download.
+fn file_record(request: &brigalow_core::policy::SignRequest) -> Option<&serde_json::Value> {
+    let record = request.attestation.as_ref()?;
+    brigalow_crypto::attestation::is_about_a_file(record).then_some(record)
+}
 /// Whether the key that signed (or must sign) this request's build record is still active.
 pub(crate) async fn attestation_key_on(
     tenant: &brigalow_store::Tenant,
@@ -2251,10 +2256,7 @@ async fn attestation(state: &AppState, p: &Principal, id: Uuid) -> Result<(Strin
     if listed.blocked_since {
         return Err(WebError(StatusCode::CONFLICT));
     }
-    let envelope = request
-        .attestation
-        .as_ref()
-        .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let envelope = file_record(&request).ok_or(WebError(StatusCode::NOT_FOUND))?;
     if !attestation_key_on(&tenant, &request).await? {
         return Err(WebError(StatusCode::CONFLICT));
     }
@@ -3497,7 +3499,7 @@ async fn page(
         } else if !key_of(&tenant, request.as_ref()).await? {
             page.key_off();
         } else if let Some(request) = request.filter(|_| page.can_download) {
-            if request.attestation.is_some() && attestation_key_on(&tenant, &request).await? {
+            if file_record(&request).is_some() && attestation_key_on(&tenant, &request).await? {
                 page.has_attestation = true;
                 if let Some(key_id) = attestation_key_id(&request) {
                     let can_open = crate::manage::may_see_in(p, listed.intake.project);
@@ -4336,7 +4338,7 @@ async fn status_api(
         let request = tenant.sign_request(id).await?;
         let signed = request
             .as_ref()
-            .filter(|r| r.state == RequestState::Signed && r.attestation.is_some());
+            .filter(|r| r.state == RequestState::Signed && file_record(r).is_some());
         match signed {
             Some(r) => key_of(&tenant, Some(r)).await? && attestation_key_on(&tenant, r).await?,
             None => false,

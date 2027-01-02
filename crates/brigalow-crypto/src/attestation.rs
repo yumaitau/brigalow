@@ -9,6 +9,17 @@ use serde_json::{json, Value};
 
 pub const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 
+/// Whether a build record is about the signed file that people download, and not only about the hash that was signed. Version
+/// 1.122 made the second kind for uploads too. Nobody can compare those with their file.
+pub fn is_about_a_file(envelope: &Value) -> bool {
+    let payload = envelope["payload"].as_str();
+    let payload = payload.and_then(|p| STANDARD.decode(p).ok());
+    let statement = payload.and_then(|p| serde_json::from_slice::<Value>(&p).ok());
+    statement.is_some_and(|s| {
+        let made_from = &s["predicate"]["buildDefinition"]["internalParameters"]["unsignedSha256"];
+        made_from.as_str().is_some_and(is_sha256_hex)
+    })
+}
 fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
@@ -346,6 +357,7 @@ mod tests {
             assert_eq!(bd["externalParameters"]["workflow"], expected_wf);
             assert_eq!(bd["externalParameters"]["ref"], json!(expected_ref));
             assert_eq!(bd["internalParameters"]["unsignedSha256"], unsigned_hex);
+            assert!(is_about_a_file(&env));
             // Attacker metadata never leaks into the build record.
             assert!(!statement.to_string().contains("attacker"));
         }
@@ -370,6 +382,9 @@ mod tests {
             ],
             DigestAlgorithm::Sha256,
         );
+        // A record of the hash that was signed, as 1.122 made for uploads too, and something that isn't a record.
+        let hash_only = provenance(&backend, &att_key, &req).unwrap();
+        assert!(!is_about_a_file(&hash_only) && !is_about_a_file(&json!({"payload": "no"})));
         let good = "a".repeat(64);
         assert!(provenance_for_file(&backend, &intake_key, &req, "a.ps1", &good, &good).is_err());
         assert!(provenance_for_file(&backend, &att_key, &req, "a.ps1", "short", &good).is_err());

@@ -7,6 +7,7 @@
 use super::alerts::Outside;
 use super::TOGETHER;
 use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use brigalow_core::rbac::Principal;
 use brigalow_crypto::artifact;
 use brigalow_server::{feeds, intake, threats};
@@ -1205,11 +1206,13 @@ impl Fill {
             let hash = format!("{:x}", Sha256::digest(copy));
             SIGNED_COPIES.lock().unwrap().push((t.mark, hash));
         }
+        // Only one that's about the file itself is offered to anybody.
+        let about = json!({"predicate":{"buildDefinition":{"internalParameters":{"unsignedSha256":"ab".repeat(32)}}}});
         let attestation =
             (signed && (id == t.thing("collected") || id == t.thing("unread"))).then(|| {
                 json!({
                     "payloadType": "application/vnd.in-toto+json",
-                    "payload": "e30=",
+                    "payload": STANDARD.encode(about.to_string()),
                     "signatures": [{"keyid": t.thing("attestkey").to_string(), "sig": "AA=="}]
                 })
             });

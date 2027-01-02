@@ -882,11 +882,16 @@ pub async fn object(
                     .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake);
                 let sign_key_off =
                     intake && !crate::intake::key_of(&tenant, Some(&request)).await?;
+                let file = match intake {
+                    true => tenant.intake_only(id).await?,
+                    false => None,
+                };
+                let deleted = file.is_some_and(|f| f.deleted_at.is_some());
                 if blocked || sign_key_off {
                     (request.output, request.timestamp, request.attestation) = (None, None, None);
                 } else if intake
                     && request.attestation.is_some()
-                    && !crate::intake::attestation_key_on(&tenant, &request).await?
+                    && (deleted || !crate::intake::attestation_key_on(&tenant, &request).await?)
                 {
                     request.attestation = None;
                 }
