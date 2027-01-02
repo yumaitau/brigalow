@@ -4598,6 +4598,8 @@ fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
             claims: vec![],
             gates: "None".into(),
             attestation: false,
+            attestation_note_tone: "",
+            attestation_note: String::new(),
         },
         timestamp: "Needed",
         named: vec![],
