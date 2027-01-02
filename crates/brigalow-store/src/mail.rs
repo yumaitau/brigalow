@@ -257,6 +257,27 @@ impl Whole {
         tx.commit().await?;
         Ok(())
     }
+    /// Forgets "key-off" alerts that were marked as done without being sent, for keys that are still off, so they're queued again.
+    /// A version before 1.123 that's still running during an upgrade doesn't know this kind, and marks it as not needed. That
+    /// can happen at any time until it stops. `every` also takes the ones that ended for another reason, such as no address.
+    pub async fn forget_unsent_key_off(&self, keys: &[String], every: bool) -> Result<(), Error> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.begin().await?;
+        sqlx::query(
+            "DELETE FROM brigalow.outbox
+             WHERE org_id=$1 AND kind='key-off' AND subject=ANY($2) AND done_at IS NOT NULL
+               AND outcome IS DISTINCT FROM 'sent' AND ($3 OR outcome='not needed any more')",
+        )
+        .bind(self.org_id)
+        .bind(keys)
+        .bind(every)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
     /// `outcome` is "sent", or why it wasn't needed any more.
     pub async fn mail_done(&self, ids: &[Uuid], outcome: &str) -> Result<(), Error> {
         if ids.is_empty() {
