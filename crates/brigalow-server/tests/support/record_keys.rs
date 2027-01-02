@@ -210,6 +210,10 @@ async fn at_att_03_a_record_key_thats_off_costs_no_signature() {
     );
     let page = s.page(file).await;
     assert!(page.contains("Your organisation has turned off the key for its build record."));
+    // A list doesn't look up which of the two it was, so it doesn't say that it was the one that signs.
+    let list = fetch(&s.f, &s.admin, &format!("/orgs/{}/scripts", s.f.orgs[0])).await;
+    let list = String::from_utf8(list.2).unwrap();
+    assert!(list.contains("turned off the signing key, or the key for its build record."));
     assert_eq!(vault.made_by(&s.sign_key), before + 2);
     s.close().await;
 }

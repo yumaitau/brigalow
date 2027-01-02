@@ -85,6 +85,7 @@ fn unsigned(state: RequestState, failure: Option<&str>, id: Uuid) -> Why {
         (RequestState::Expired, _) => "nobody approved it in time",
         (_, Some("approval_denied")) => "a reviewer said no",
         (_, Some("withdrawn")) => "whoever sent it withdrew it",
+        (_, Some("either_key_off")) => "the signing key, or the key for its build record, has been turned off. Policies in Brigalow says which",
         (_, Some("key_off")) => "the signing key has been turned off",
         (_, Some("certificate_expired")) => "the signing certificate has expired",
         (_, Some("certificate_revoked")) => "the certificate authority has revoked the signing certificate",
@@ -251,7 +252,11 @@ impl Remote {
                 .map_err(|why| format!("{why} Request {id} may still be signed. {LOOK_FIRST}"))?;
         }
         if result.state != RequestState::Signed {
-            return Err(unsigned(result.state, result.failure.as_deref(), id));
+            let failure = match result.failure.as_deref() {
+                Some("key_off") if result.record_key().is_some() => Some("either_key_off"),
+                failure => failure,
+            };
+            return Err(unsigned(result.state, failure, id));
         }
         let odd = || {
             format!("Brigalow\u{2019}s signature for request {id} doesn\u{2019}t match what was sent, so it wasn\u{2019}t used. Tell your administrator.")
@@ -314,6 +319,7 @@ mod tests {
         for failure in [
             "approval_denied",
             "key_off",
+            "either_key_off",
             "certificate_expired",
             "timestamp_unavailable",
             "timestamp_untrusted",

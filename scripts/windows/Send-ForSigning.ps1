@@ -245,7 +245,11 @@ function Get-FailureText {
         'gate_failed' { return 'A required automatic check failed.' }
         'release_window_required_or_exhausted' { return 'No release window was open.' }
         'withdrawn' { return 'Whoever sent it withdrew it in Brigalow, so it wasn''t signed.' }
-        'key_off' { return 'Your organisation has turned off the signing key.' }
+        'key_off' {
+            # A build's file can need two keys, and both end it the same way.
+            if ($Pipeline) { return 'Your organisation has turned off the signing key, or the key for its build record. Its page in Brigalow says which.' }
+            return 'Your organisation has turned off the signing key.'
+        }
         'record_changed' { return 'What was waiting to be signed no longer matched what was uploaded and approved. Tell your administrator straight away.' }
         'approver_blocked' { return 'Someone who approved this is not an approver any more, so it needs a new decision.' }
         'certificate_expired' { return 'The signing certificate has expired.' }

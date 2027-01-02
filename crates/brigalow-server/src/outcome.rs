@@ -802,6 +802,9 @@ fn blocked(listed: &Listed, page: usize, reading: &Reading) -> Outcome {
         again: !malware,
     }
 }
+/// For a list, when a build's file ended because a key was turned off.
+const EITHER_KEY: &str =
+    "Your organisation has turned off the signing key, or the key for its build record.";
 /// The same story in a few words, for lists.
 pub(crate) fn note(listed: &Listed, p: &Principal, now: i64, people: &People) -> String {
     let progress = listed.request.as_ref();
@@ -835,6 +838,13 @@ pub(crate) fn note(listed: &Listed, p: &Principal, now: i64, people: &People) ->
             .find(|r| r.severity == Severity::High)
             .map(|r| brief(&crate::intake::visible_line(&r.detail)))
             .unwrap_or_default(),
+        // A build's file can need two keys. Its own page looks up which one it was.
+        "failed"
+            if progress.is_some_and(|p| p.failure.as_deref() == Some("key_off"))
+                && brigalow_core::build::Build::of(&listed.intake.principal).is_some() =>
+        {
+            EITHER_KEY.into()
+        }
         state => match progress {
             Some(progress) => settled(state, progress, people),
             None => fault(listed.intake.failure.as_deref().unwrap_or_default())

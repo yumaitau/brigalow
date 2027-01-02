@@ -265,6 +265,14 @@ fn failed_gate_names(gate_results: &[brigalow_core::gates::Result]) -> Vec<&str>
     names
 }
 
+/// Either key ends a request with the same code. If it needed a build record, nobody here can tell which one it was.
+fn which_key(request: &SignRequest) -> Option<&str> {
+    match request.failure.as_deref() {
+        Some("key_off") if request.record_key().is_some() => Some("either_key_off"),
+        failure => failure,
+    }
+}
+
 fn check_terminal_state(
     state: RequestState,
     failure: Option<&str>,
@@ -280,6 +288,9 @@ fn check_terminal_state(
             Some("withdrawn") => {
                 Cow::Borrowed("signing request was withdrawn by the person who sent it")
             }
+            Some("either_key_off") => Cow::Borrowed(
+                "signing request was rejected: signing key, or the key for its build record, is disabled or retired; Policies in Brigalow says which; ask a key custodian or switch to a policy with active keys",
+            ),
             Some("key_off") => Cow::Borrowed(
                 "signing request was rejected: signing key is disabled or retired; ask a key custodian or switch to a policy with an active key",
             ),
@@ -359,6 +370,9 @@ fn check_terminal_state(
             ),
             Some("gate_interrupted") => Cow::Borrowed(
                 "signing request failed: pre-sign check was interrupted before finishing; check request status before retrying",
+            ),
+            Some("either_key_off") => Cow::Borrowed(
+                "signing request failed: signing key, or the key for its build record, is disabled or retired; Policies in Brigalow says which; ask a key custodian or switch to a policy with active keys",
             ),
             Some("key_off") => Cow::Borrowed(
                 "signing request failed: signing key is disabled or retired; ask a key custodian or switch to a policy with an active key",
@@ -705,11 +719,7 @@ pub async fn run(args: &[OsString]) -> Result<(), Cow<'static, str>> {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         result = patient(look, deadline, AGAIN).await.map_err(Trouble::why)?;
     }
-    check_terminal_state(
-        result.state,
-        result.failure.as_deref(),
-        &result.gate_results,
-    )?;
+    check_terminal_state(result.state, which_key(&result), &result.gate_results)?;
     if !answers(&result, &submission, project) {
         return Err(Cow::Borrowed("signature response does not match request"));
     }
@@ -854,6 +864,31 @@ mod tests {
     }
 
     #[test]
+    fn a_key_thats_off_is_only_named_if_there_is_just_one() {
+        let request = |attestation: Option<Uuid>| -> SignRequest {
+            serde_json::from_value(serde_json::json!({
+                "submission": {"request_id": Uuid::from_u128(1), "policy": Uuid::from_u128(2), "digest_alg": "sha256",
+                    "digest": vec![1; 32], "artifact_name": "tool", "format": "raw", "metadata": {}},
+                "project": Uuid::from_u128(3), "requester": "build", "verified_claims": {}, "state": "rejected",
+                "policy": {"id": Uuid::from_u128(2), "name": "release", "project": Uuid::from_u128(3), "key": Uuid::from_u128(4),
+                    "purpose": "release", "claims": {}, "algorithms": ["rsa3072"], "timestamp": "disabled", "approval": null,
+                    "gates": [], "attestation": attestation.is_some(), "attestation_key": attestation},
+                "key": null, "output": null, "timestamp": null, "failure": "key_off", "approval": null, "window": null,
+                "gate_results": [], "attestation": null, "principal": null
+            }))
+            .unwrap()
+        };
+        let says = |r: &SignRequest| {
+            check_terminal_state(r.state, which_key(r), &[])
+                .unwrap_err()
+                .into_owned()
+        };
+        assert!(says(&request(None)).contains("rejected: signing key is disabled"));
+        let either = says(&request(Some(Uuid::from_u128(5))));
+        assert!(either.contains("signing key, or the key for its build record, is disabled"));
+    }
+
+    #[test]
     fn terminal_states_report_actionable_errors() {
         assert!(check_terminal_state(RequestState::Signed, None, &[]).is_ok());
         assert_eq!(
@@ -876,6 +911,7 @@ mod tests {
         for (code, expected) in [
             ("approval_denied", "denied by an approver"),
             ("key_off", "signing key is disabled or retired"),
+            ("either_key_off", "or the key for its build record"),
             ("key_binding", "policy key binding is invalid"),
             ("algorithm", "key algorithm is not permitted"),
             ("role", "lacks the Submitter role"),
@@ -979,6 +1015,7 @@ mod tests {
             ("signing_outcome_unknown", "do not blindly resubmit"),
             ("gate_interrupted", "pre-sign check was interrupted"),
             ("key_off", "signing key is disabled or retired"),
+            ("either_key_off", "or the key for its build record"),
             ("signing_unavailable", "signing service was unavailable"),
         ] {
             let err = check_terminal_state(RequestState::Failed, Some(code), &[]).unwrap_err();

@@ -497,7 +497,7 @@ try {
     $diagIssues1 = @($diag1.Said -split "`r?`n" | Where-Object { $_ -like '##vso*' })
     Check 'a build emits errors for failed uploads with plain-English failure text' (
         $diag1.Code -eq 3 -and
-        @($diagIssues1 | Where-Object { $_ -like '##vso?task.logissue type=error;sourcepath=diag/KeyOff.ps1;linenumber=1;*Your organisation has turned off the signing key.' }).Count -eq 1 -and
+        @($diagIssues1 | Where-Object { $_ -like '##vso?task.logissue type=error;sourcepath=diag/KeyOff.ps1;linenumber=1;*Your organisation has turned off the signing key, or the key for its build record. Its page in Brigalow says which.' }).Count -eq 1 -and
         @($diagIssues1 | Where-Object { $_ -like "##vso?task.logissue type=error;sourcepath=diag/TsaDown.ps1;linenumber=1;*The timestamp service isn't available." }).Count -eq 1 -and
         -not @(& $orders $diag1).Count
     )
@@ -547,7 +547,7 @@ try {
     Check 'GitLab CI names the folder with project path and pipeline ID and reports errors' (
         $gitlab.Code -eq 3 -and
         @($glLog | Where-Object { $_.What -eq 'folder' })[0].Name -eq 'example-org tools, pipeline 42' -and
-        $gitlab.Said -like '*gitlab-src/KeyOff.ps1(1): error: Your organisation has turned off the signing key.*' -and
+        $gitlab.Said -like '*gitlab-src/KeyOff.ps1(1): error: Your organisation has turned off the signing key, or the key for its build record.*' -and
         -not @(& $orders $gitlab).Count -and
         $gitlab.Said -notlike "*$glToken*"
     )
