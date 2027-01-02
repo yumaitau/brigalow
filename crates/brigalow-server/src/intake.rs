@@ -2118,6 +2118,30 @@ pub(crate) async fn key_of(
         None => Ok(false),
     }
 }
+/// The key that signed (or must sign) this request's build record.
+pub(crate) fn attestation_key_id(request: &brigalow_core::policy::SignRequest) -> Option<Uuid> {
+    request
+        .policy
+        .as_ref()
+        .and_then(|p| p.attestation_key)
+        .or_else(|| {
+            request.attestation.as_ref().and_then(|att| {
+                att["signatures"][0]["keyid"]
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+            })
+        })
+}
+/// Whether the key that signed (or must sign) this request's build record is still active.
+pub(crate) async fn attestation_key_on(
+    tenant: &brigalow_store::Tenant,
+    request: &brigalow_core::policy::SignRequest,
+) -> Result<bool> {
+    match attestation_key_id(request) {
+        Some(id) => key_is_on(tenant, id).await,
+        None => Ok(false),
+    }
+}
 /// Why a request that's waiting for a reviewer can never be signed, if that's so.
 pub(crate) async fn never_signed(
     tenant: &brigalow_store::Tenant,
@@ -2127,13 +2151,26 @@ pub(crate) async fn never_signed(
         Some(key) => tenant.key(key.key.id).await?,
         None => None,
     };
-    Ok(match key.filter(|k| k.state == KeyState::Active) {
+    let why = match key.filter(|k| k.state == KeyState::Active) {
         None => Some("Your organisation has turned off the key it needs."),
         Some(key) if crate::manage::has_ended(&key, crate::auth::now()) => {
             Some("The signing certificate it needs has expired.")
         }
         Some(_) => None,
-    })
+    };
+    if why.is_some() {
+        return Ok(why);
+    }
+    // A build upload under an attestation policy also needs its build-record key to be active.
+    // People and API tokens don't get build records, so they aren't blocked when it's turned off.
+    if let Some(req) = request.filter(|r| crate::signing::wants_attestation(r)) {
+        if !attestation_key_on(tenant, req).await? {
+            return Ok(Some(
+                "Your organisation has turned off the build-record key it needs.",
+            ));
+        }
+    }
+    Ok(None)
 }
 /// `ticket` is what a build says it's collecting this for. It's only written down, so one that's no use is left out.
 pub(crate) async fn signed(
@@ -2208,6 +2245,7 @@ async fn attestation(state: &AppState, p: &Principal, id: Uuid) -> Result<(Strin
         .ok_or(WebError(StatusCode::CONFLICT))?;
     let key = request
         .key
+        .as_ref()
         .ok_or(WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
     if !key_is_on(&tenant, key.key.id).await? {
         return Err(WebError(StatusCode::CONFLICT));
@@ -2215,9 +2253,18 @@ async fn attestation(state: &AppState, p: &Principal, id: Uuid) -> Result<(Strin
     if listed.blocked_since {
         return Err(WebError(StatusCode::CONFLICT));
     }
-    let envelope = request.attestation.ok_or(WebError(StatusCode::NOT_FOUND))?;
+    let envelope = request
+        .attestation
+        .as_ref()
+        .ok_or(WebError(StatusCode::NOT_FOUND))?;
+    if !attestation_key_on(&tenant, &request).await? {
+        return Err(WebError(StatusCode::CONFLICT));
+    }
+    if listed.deleted_at.is_some() {
+        return Err(WebError(StatusCode::GONE));
+    }
     let bytes =
-        serde_json::to_vec(&envelope).map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+        serde_json::to_vec(envelope).map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
     Ok((format!("{}.dsse.json", listed.intake.name), bytes))
 }
 pub(crate) fn attachment((name, bytes): (String, Vec<u8>)) -> Response {
@@ -3452,18 +3499,9 @@ async fn page(
         } else if !key_of(&tenant, request.as_ref()).await? {
             page.key_off();
         } else if let Some(request) = request.filter(|_| page.can_download) {
-            if let Some(att) = &request.attestation {
+            if request.attestation.is_some() && attestation_key_on(&tenant, &request).await? {
                 page.has_attestation = true;
-                let key_id = request
-                    .policy
-                    .as_ref()
-                    .and_then(|p| p.attestation_key)
-                    .or_else(|| {
-                        att["signatures"][0]["keyid"]
-                            .as_str()
-                            .and_then(|s| Uuid::parse_str(s).ok())
-                    });
-                if let Some(key_id) = key_id {
+                if let Some(key_id) = attestation_key_id(&request) {
                     let can_open = crate::manage::may_see_in(p, listed.intake.project);
                     page.attestation_key =
                         Some((key_id, crate::manage::short_id(key_id), can_open));
@@ -4292,7 +4330,10 @@ async fn status_api(
         let signed = request
             .as_ref()
             .filter(|r| r.state == RequestState::Signed && r.attestation.is_some());
-        signed.is_some() && key_of(&tenant, signed).await?
+        match signed {
+            Some(r) => key_of(&tenant, Some(r)).await? && attestation_key_on(&tenant, r).await?,
+            None => false,
+        }
     } else {
         false
     };

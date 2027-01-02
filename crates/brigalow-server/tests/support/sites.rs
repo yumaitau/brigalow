@@ -1121,7 +1121,7 @@ impl Fill {
     /// An upload, and the request it became if it got that far.
     async fn upload(&self, id: Uuid, name: &str, content: &[u8], d: Decided) {
         let (t, project) = (self.t, self.t.thing("project"));
-        let built = id == t.thing("built");
+        let built = id == t.thing("built") || id == t.thing("unread");
         let sender = match built {
             true => self.build(),
             false if id == t.thing("parting") => self.principal("leaver", &[Role::Submitter]),
@@ -1205,13 +1205,14 @@ impl Fill {
             let hash = format!("{:x}", Sha256::digest(copy));
             SIGNED_COPIES.lock().unwrap().push((t.mark, hash));
         }
-        let attestation = (signed && id == t.thing("collected")).then(|| {
-            json!({
-                "payloadType": "application/vnd.in-toto+json",
-                "payload": "e30=",
-                "signatures": [{"keyid": t.thing("attestkey").to_string(), "sig": "AA=="}]
-            })
-        });
+        let attestation =
+            (signed && (id == t.thing("collected") || id == t.thing("unread"))).then(|| {
+                json!({
+                    "payloadType": "application/vnd.in-toto+json",
+                    "payload": "e30=",
+                    "signatures": [{"keyid": t.thing("attestkey").to_string(), "sig": "AA=="}]
+                })
+            });
         let record = json!({"submission":{"request_id":id,"policy":policy["id"],"digest_alg":"sha256","digest":vec![1; 32],
                 "artifact_name":name,"format":format,"metadata":{}},
             "project":project,"requester":sender["actor"],"verified_claims":sender["claims"],"state":d.state,"policy":policy,"key":key,

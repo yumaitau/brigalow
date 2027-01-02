@@ -419,6 +419,10 @@ fn error_page(status: StatusCode, path: &str, changing: bool) -> Option<Response
             "There\u{2019}s no signed copy to download",
             "The file isn\u{2019}t signed, it\u{2019}s been blocked since, or its signing key has been turned off. Its page says which.",
         ),
+        StatusCode::CONFLICT if path.ends_with("/attestation") => (
+            "There\u{2019}s no build record to download",
+            "The file isn\u{2019}t signed, it\u{2019}s been blocked since, or a key it needs has been turned off. Its page says which.",
+        ),
         StatusCode::GONE => (
             "This file has been deleted",
             "It was older than your organisation keeps files. Its page still says what happened to it. Copies already on computers keep working.",
@@ -499,7 +503,10 @@ fn return_path(org: Uuid, path: &str) -> Option<String> {
     let home = format!("/orgs/{org}");
     let rest = path.strip_prefix(&home)?;
     // Return to the script's page instead of starting a download.
-    let rest = rest.strip_suffix("/download").unwrap_or(rest);
+    let rest = rest
+        .strip_suffix("/download")
+        .or_else(|| rest.strip_suffix("/attestation"))
+        .unwrap_or(rest);
     let safe = rest.len() <= 200
         && (rest.is_empty() || rest.starts_with('/'))
         && !rest.contains("//")
@@ -865,12 +872,24 @@ pub async fn object(
             }
             // The signature on its own is enough to sign the original again.
             let mut request = request;
-            if request.state == brigalow_core::policy::RequestState::Signed
-                && crate::again::blocked(&state, org, &[id])
+            if request.state == brigalow_core::policy::RequestState::Signed {
+                let blocked = crate::again::blocked(&state, org, &[id])
                     .await?
-                    .contains(&id)
-            {
-                (request.output, request.timestamp) = (None, None);
+                    .contains(&id);
+                let intake = request
+                    .policy
+                    .as_ref()
+                    .is_some_and(|p| p.purpose == brigalow_core::Purpose::Intake);
+                let sign_key_off =
+                    intake && !crate::intake::key_of(&tenant, Some(&request)).await?;
+                if blocked || sign_key_off {
+                    (request.output, request.timestamp, request.attestation) = (None, None, None);
+                } else if intake
+                    && request.attestation.is_some()
+                    && !crate::intake::attestation_key_on(&tenant, &request).await?
+                {
+                    request.attestation = None;
+                }
             }
             return Ok(Json(
                 serde_json::to_value(request)
@@ -1749,6 +1768,13 @@ mod tests {
             false,
         );
         assert!(refused.await.contains("different account"));
+        let att_conflict = page(
+            StatusCode::CONFLICT,
+            format!("/orgs/{org}/scripts/{}/attestation", Uuid::from_u128(9)),
+            false,
+        )
+        .await;
+        assert!(att_conflict.contains("no build record to download"));
     }
     #[test]
     fn someone_signed_out_in_the_middle_comes_back_to_the_page() {
@@ -1793,6 +1819,7 @@ mod tests {
             ("/requests", Some("/requests")),
             ("/scripts/0a-1b", Some("/scripts/0a-1b")),
             ("/scripts/0a-1b/download", Some("/scripts/0a-1b")),
+            ("/scripts/0a-1b/attestation", Some("/scripts/0a-1b")),
             ("/sign-in", None),
             ("/signed-out", None),
             ("/logout", None),

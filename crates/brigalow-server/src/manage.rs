@@ -569,6 +569,8 @@ pub(crate) struct PolicyRow {
     pub claims: Vec<(String, String)>,
     pub gates: String,
     pub attestation: bool,
+    pub attestation_note_tone: &'static str,
+    pub attestation_note: String,
 }
 
 pub(crate) struct WindowRow {
@@ -1286,6 +1288,7 @@ pub(crate) fn key_detail_view(
 fn keys_to_offer(
     keys: &[KeyRecord],
     projects: &[(Uuid, String)],
+    bound_attestation: &HashSet<Uuid>,
     lab: bool,
 ) -> (Vec<KeyOption>, Vec<KeyOption>, Option<String>) {
     let project_names: BTreeMap<Uuid, &str> =
@@ -1313,7 +1316,11 @@ fn keys_to_offer(
 
     let attestation = keys
         .iter()
-        .filter(|k| k.state == KeyState::Active && k.key.purpose == Purpose::Attestation)
+        .filter(|k| {
+            k.state == KeyState::Active
+                && k.key.purpose == Purpose::Attestation
+                && !bound_attestation.contains(&k.key.id)
+        })
         .map(|k| KeyOption {
             id: k.key.id,
             label: format!(
@@ -1381,6 +1388,19 @@ fn policy_row(
         Timestamp::Optional => "Optional",
         Timestamp::Disabled => "Disabled",
     };
+    let (mut attestation_note_tone, attestation_note) = match p.attestation_key {
+        Some(id) => {
+            let (tone, note) = policy_key_note(keys.iter().find(|k| k.key.id == id), said, now);
+            match tone {
+                "bad" | "warn" => (tone, format!("Build-record key: {}", note.to_lowercase())),
+                _ => ("", String::new()),
+            }
+        }
+        None => ("", String::new()),
+    };
+    if uploads.is_some() && !used {
+        attestation_note_tone = "";
+    }
     PolicyRow {
         name: p.name.clone(),
         project: projects
@@ -1409,6 +1429,8 @@ fn policy_row(
             p.gates.join(", ")
         },
         attestation: p.attestation,
+        attestation_note_tone,
+        attestation_note,
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -1520,7 +1542,10 @@ pub(crate) fn policies_view(
         })
         .collect();
 
-    let (active_keys, attestation_keys, left_out) = keys_to_offer(keys, projects, lab);
+    let bound_attestation: HashSet<Uuid> =
+        policies.iter().filter_map(|p| p.attestation_key).collect();
+    let (active_keys, attestation_keys, left_out) =
+        keys_to_offer(keys, projects, &bound_attestation, lab);
     let offline_keys = keys
         .iter()
         .filter(|k| k.state == KeyState::Active && k.offline)
@@ -2755,8 +2780,13 @@ pub(crate) async fn policies_page(
     // Somebody can see a key without making policies for its project, because they look after every key.
     let theirs = |key: &&KeyRecord| p.allows_in(Action::ManageProject, key.project);
     let theirs: Vec<KeyRecord> = keys.iter().filter(theirs).cloned().collect();
+    let bound_attestation: HashSet<Uuid> = policies
+        .iter()
+        .filter_map(|p| p.attestation_key)
+        .chain(proposals.iter().filter_map(|pr| pr.policy.attestation_key))
+        .collect();
     (page.active_keys, page.attestation_keys, page.left_out) =
-        keys_to_offer(&theirs, &projects, lab);
+        keys_to_offer(&theirs, &projects, &bound_attestation, lab);
     let waiting = proposals.iter().map(|proposal| Waiting {
         id: proposal.policy.id,
         row: policy_row(
@@ -3040,9 +3070,6 @@ pub async fn create_policy_form(
         return render_err("Only a policy for uploaded files can use SHA-384 or SHA-512.".into())
             .await;
     }
-    if !digest.is_usual() && attestation_key.is_some() {
-        return render_err("A policy that keeps a build record has to use SHA-256.".into()).await;
-    }
     if !digest.suits(key_record.key.algorithm) {
         return render_err("Only an RSA key can use SHA-384 or SHA-512.".into()).await;
     }
@@ -3083,10 +3110,22 @@ pub async fn create_policy_form(
             Ok(Redirect::to(&to).into_response())
         }
         Err(brigalow_store::Error::Conflict) => {
+            let att_taken = if let Some(att_id) = policy.attestation_key {
+                let existing = tenant.policies().await?.into_iter();
+                let waiting = tenant.proposals().await?.into_iter().map(|p| p.policy);
+                existing
+                    .chain(waiting)
+                    .any(|p| p.attestation_key == Some(att_id))
+            } else {
+                false
+            };
             render_err(
-                match state.portal.second_person {
-                    true => "This project already has a policy with that name, or one that waits for a second administrator.",
-                    false => "This project already has a policy with that name.",
+                if att_taken {
+                    "That build-record key is already bound to another policy. Create a new build-record key for this policy."
+                } else if state.portal.second_person {
+                    "This project already has a policy with that name, or one that waits for a second administrator."
+                } else {
+                    "This project already has a policy with that name."
                 }
                 .into(),
             )
@@ -4148,5 +4187,85 @@ pub(crate) mod tests {
         let xss_html = xss_view.render().unwrap();
         assert!(!xss_html.contains(xss_name));
         assert!(xss_html.contains("&#60;script&#62;alert(1)&#60;/script&#62;"));
+    }
+
+    #[test]
+    fn disabled_attestation_key_shows_on_policies_and_bound_keys_are_excluded() {
+        let project = Uuid::from_u128(2);
+        let projects = [(project, "Internal scripts".to_string())];
+        let sign_key = test_key(
+            50,
+            KeyState::Active,
+            Purpose::Intake,
+            TrustTier::Lab,
+            vec![],
+        );
+        let att_active = test_key(
+            51,
+            KeyState::Active,
+            Purpose::Attestation,
+            TrustTier::Untrusted,
+            vec![],
+        );
+        let att_bound = test_key(
+            52,
+            KeyState::Active,
+            Purpose::Attestation,
+            TrustTier::Untrusted,
+            vec![],
+        );
+        let att_off = test_key(
+            53,
+            KeyState::Disabled,
+            Purpose::Attestation,
+            TrustTier::Untrusted,
+            vec![],
+        );
+        let keys = [
+            sign_key.clone(),
+            att_active.clone(),
+            att_bound.clone(),
+            att_off.clone(),
+        ];
+        let mut policy_off = test_policy(500, "uploads-auto", sign_key.key.id, Purpose::Intake);
+        policy_off.attestation = true;
+        policy_off.attestation_key = Some(att_off.key.id);
+        let mut policy_ok = test_policy(501, "uploads-review", sign_key.key.id, Purpose::Intake);
+        policy_ok.attestation = true;
+        policy_ok.attestation_key = Some(att_bound.key.id);
+
+        let in_use = [
+            (project, "uploads-auto".to_string(), Uses::AUTOMATIC),
+            (project, "uploads-review".to_string(), Uses::REVIEWED),
+        ];
+        let view = policies_view(
+            test_shell("policies"),
+            &projects,
+            (&keys, &Said::default()),
+            &[policy_off, policy_ok],
+            &[],
+            &in_use,
+            vec![],
+            (Entered::default(), Entered::default()),
+            true,
+            true,
+            true,
+            TEST_NOW,
+            None,
+            None,
+        );
+        // Bound and disabled attestation keys are excluded from the dropdown; free active key remains.
+        assert_eq!(view.attestation_keys.len(), 1);
+        assert_eq!(view.attestation_keys[0].id, att_active.key.id);
+        // Active upload policy with disabled attestation key gets a bad badge; healthy one gets no note.
+        assert_eq!(view.policies[0].attestation_note_tone, "bad");
+        assert_eq!(
+            view.policies[0].attestation_note,
+            "Build-record key: disabled"
+        );
+        assert_eq!(view.policies[1].attestation_note_tone, "");
+        assert_eq!(view.policies[1].attestation_note, "");
+        let html = view.render().unwrap();
+        assert!(html.contains("Build-record key: disabled"));
     }
 }

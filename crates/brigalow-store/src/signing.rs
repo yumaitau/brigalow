@@ -297,6 +297,22 @@ impl Tenant {
         .bind(&policy.name)
         .fetch_one(&mut *tx)
         .await?;
+        let att_taken: bool = match policy.attestation_key {
+            Some(id) => {
+                sqlx::query_scalar(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM brigalow.policies WHERE org_id=$1 AND record->>'attestation_key'=$2
+                        UNION ALL
+                        SELECT 1 FROM brigalow.policy_proposals WHERE org_id=$1 AND record->>'attestation_key'=$2
+                    )",
+                )
+                .bind(self.org_id)
+                .bind(id.to_string())
+                .fetch_one(&mut *tx)
+                .await?
+            }
+            None => false,
+        };
         let kept = sqlx::query(
             "INSERT INTO brigalow.policy_proposals (org_id,id,project_id,name,record,proposed_by)
             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
@@ -309,7 +325,7 @@ impl Tenant {
         .bind(actor)
         .execute(&mut *tx)
         .await?;
-        if taken || kept.rows_affected() != 1 {
+        if taken || att_taken || kept.rows_affected() != 1 {
             return Err(Error::Conflict);
         }
         self.append(

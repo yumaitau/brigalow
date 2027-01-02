@@ -177,7 +177,7 @@ pub async fn confirm_policy(
         }
         Err(brigalow_store::Error::Forbidden) => "You proposed this policy, so another administrator has to confirm it.",
         Err(brigalow_store::Error::NotFound) => "Somebody has confirmed or removed that policy already.",
-        Err(brigalow_store::Error::Conflict) => "This project has a policy with that name now. Remove this one, and propose it again with another name.",
+        Err(brigalow_store::Error::Conflict) => "This project has a policy with that name now, or another policy already uses its build-record key. Remove this one, and propose it again with a new name or build-record key.",
         Err(brigalow_store::Error::Invalid) => "The key can\u{2019}t be used in a policy any more. Remove this one, and propose it again with a key that works.",
         Err(other) => return Err(other.into()),
     };

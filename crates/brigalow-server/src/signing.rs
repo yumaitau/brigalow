@@ -779,7 +779,7 @@ async fn attestor(
 /// Whether this signing request needs a signed build record.
 /// For digest policies, every request under an attestation policy needs one.
 /// For upload policies, only verified build systems get one; humans and API tokens do not.
-fn wants_attestation(request: &SignRequest) -> bool {
+pub(crate) fn wants_attestation(request: &SignRequest) -> bool {
     let Some(policy) = request.policy.as_ref() else {
         return false;
     };

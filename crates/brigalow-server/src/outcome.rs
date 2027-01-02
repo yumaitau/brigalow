@@ -334,6 +334,10 @@ fn fault(code: &str) -> (&'static str, bool) {
             "The build that sent it is set up for a signing policy that uploads don\u{2019}t use now. That happens when the signing key is replaced. An administrator has to give it a new API token, or put the new policy in pipelines.json.",
             false,
         ),
+        "attestation_claims_required" => (
+            "The build system didn\u{2019}t send all the details needed for a signed build record.",
+            false,
+        ),
         c if c.starts_with("claim:") || c.ends_with("_required") => (
             "This account isn\u{2019}t allowed to use the signing policy.",
             false,

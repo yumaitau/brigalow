@@ -518,13 +518,22 @@ impl QueueTemplate {
         can().find(|r| r.open_by.is_none()).or_else(|| can().next())
     }
 }
-/// Whether a pending request's signing key is no longer active.
+/// Whether a pending request's signing key (or required build-record key) is no longer active.
 fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
-    r.key
+    let sign_off = r
+        .key
         .as_ref()
         .map(|k| k.key.id)
         .or_else(|| r.policy.as_ref().map(|p| p.key))
-        .is_none_or(|id| !active.contains(&id))
+        .is_none_or(|id| !active.contains(&id));
+    if sign_off {
+        return true;
+    }
+    crate::signing::wants_attestation(r)
+        && r.policy
+            .as_ref()
+            .and_then(|p| p.attestation_key)
+            .is_none_or(|id| !active.contains(&id))
 }
 /// Puts files from one folder together, where the first one was, so a big folder can't push everything else out
 /// of sight. Each file still needs its own decision. Signable items stay ahead of ones whose signing key is off.
@@ -1293,5 +1302,45 @@ mod tests {
         // Missing both fails closed.
         req.policy = None;
         assert!(request_key_off(&req, &active));
+
+        // Disabled attestation key blocks waiting CI build uploads, not human uploads under the same policy.
+        let att_id = Uuid::from_u128(300);
+        let mut att_policy = make_policy(key_id);
+        att_policy.attestation = true;
+        att_policy.attestation_key = Some(att_id);
+        let mut att_req = req.clone();
+        att_req.policy = Some(att_policy);
+        att_req.key = Some(make_key(key_id));
+        att_req.principal = Some(Principal {
+            org_id: Uuid::from_u128(1),
+            credential_owner: None,
+            actor: serde_json::to_string(&("https://idp.test", "sam")).unwrap(),
+            roles: vec![brigalow_core::rbac::Role::Submitter],
+            scope: None,
+            human: true,
+            claims: BTreeMap::new(),
+            in_projects: Default::default(),
+        });
+        // Human upload isn't blocked when attestation key is off.
+        assert!(!request_key_off(&att_req, &active));
+        // Verified build upload IS blocked when attestation key is off, and unblocked when it's active.
+        att_req.principal = Some(Principal {
+            org_id: Uuid::from_u128(1),
+            credential_owner: None,
+            actor: serde_json::to_string(&(
+                "https://token.actions.githubusercontent.com",
+                "repo:acme/scripts:ref:refs/heads/main",
+            ))
+            .unwrap(),
+            roles: vec![brigalow_core::rbac::Role::Submitter],
+            scope: None,
+            human: false,
+            claims: BTreeMap::from([("repository".into(), "acme/scripts".into())]),
+            in_projects: Default::default(),
+        });
+        assert!(request_key_off(&att_req, &active));
+        let mut both_active = active.clone();
+        both_active.insert(att_id);
+        assert!(!request_key_off(&att_req, &both_active));
     }
 }

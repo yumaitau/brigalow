@@ -425,13 +425,13 @@ fi
 
 In the browser, choose **Download build record** on the file's page (`GET /orgs/$ORG/scripts/$ID/attestation`).
 
-To check the build record independently, pin the attestation key's public key from Brigalow and follow the OpenSSL steps in [Brigalow provenance v1](../attestation-v1.md#verifying-a-build-record). Check that the signature verifies, that `subject[0].digest.sha256` matches the SHA-256 of the downloaded signed file, and that `externalParameters` matches the repository, commit and workflow you expect.
+To check the build record independently, have an administrator, project administrator, key custodian or auditor fetch and pin the attestation key's public key (`GET /v1/orgs/$ORG/keys/<attestation_key_id>`, or from **Keys** in the browser; scoped build tokens get 404 on key routes). Then follow the OpenSSL steps in [Brigalow provenance v1](../attestation-v1.md#verifying-a-build-record). Check that the signature verifies, that `subject[0].digest.sha256` matches the SHA-256 of the downloaded signed file, and that `externalParameters` matches the repository, commit and workflow you expect.
 
 ### Limits
 
 - **People and API tokens don't get build records.** They can still upload under an upload policy that has a build-record key; Brigalow signs their files as usual, `has_attestation` is `false`, and `/attestation` returns 404.
 - **One key per policy.** You can't share one attestation key between two policies.
-- **Stopped or disabled files.** If a file is stopped, named on a threat list, or its signing key is turned off, `/attestation` returns 409 (just like `/signed`) and `has_attestation` becomes `false`.
+- **Stopped, disabled or deleted files.** If a file is stopped, named on a threat list, or its signing key or attestation key is turned off, `/attestation` returns 409 and `has_attestation` becomes `false` (`GET /v1/orgs/$ORG/requests/$ID` also omits `attestation`). Once retention deletes a file, `/attestation` returns 410 Gone and `has_attestation` becomes `false`.
 - **SHA-384 and SHA-512 upload policies work.** The build record's subject is always the SHA-256 of the downloaded signed file, even when Authenticode signs with SHA-384 or SHA-512.
 
 ### When something goes wrong
@@ -439,9 +439,10 @@ To check the build record independently, pin the attestation key's public key fr
 | Symptom | Cause and what to do |
 | --- | --- |
 | Build upload fails with `attestation_claims_required` | The build system's OIDC token missed one of the required claims (`iss`, `sub`, repository, commit, or workflow/pipeline name). Check the pipeline's OIDC settings; user-supplied ticket or origin fields are never used instead. |
-| Build upload fails to sign (`signing_or_timestamp_failed`) while human uploads still work | The policy's attestation key is disabled, retired, or unreachable in the backend. A key custodian should check the attestation key on **Keys**. Nothing is signed until it's active again. |
+| Build upload fails to sign (`signing_or_timestamp_failed`) while human uploads still work | The policy's attestation key is disabled, retired, or unreachable in the backend. A key custodian should check the attestation key on **Keys** (and **Policies** flags the policy). Nothing is signed for builds until it's active again. |
 | `/attestation` returns 404 on a signed file | The file was uploaded by a person or an API token, or under a policy without a build-record key. |
-| `/attestation` returns 409 | The file isn't signed yet, was stopped, is on a threat list, or its signing key has been turned off. |
+| `/attestation` returns 409 | The file isn't signed yet, was stopped, is on a threat list, or its signing key or attestation key has been turned off. |
+| `/attestation` returns 410 | Retention has deleted the file, so neither the signed file nor its build record can be downloaded. |
 
 ### Upgrading
 
@@ -511,7 +512,7 @@ API tokens are covered too. An entry says if a token was turned off, has expired
 
 ## Stop trusting one
 
-Take its block out of `pipelines.json` and run `$W/app-command`. It can't sign in once the new version of the site has started, which takes a minute or two. To stop them all, take `--pipelines` out of the command.
+Take its block out of `pipelines.json` and run `$W/app-command`. It can't sign in once the new version of the site has started, which takes a minute or two. To stop them all, take `--pipelines` out of the command and add `--turn-off pipelines` this once.
 
 ## Other build systems
 

@@ -56,7 +56,7 @@ Once an uploaded file from a verified build is signed, anyone who can download t
 - API: `GET /v1/orgs/{org}/scripts/{id}/attestation`.
 - Status API (`GET /v1/orgs/{org}/scripts/{id}`): `has_attestation` is `true` only while the file is signed, downloadable and has a build record.
 
-If the file isn't signed, has been stopped, is on a threat list, or its signing key has been disabled, the attestation route returns HTTP 409 (matching the signed-file download). If the file was signed for a person or API token without a build record, it returns HTTP 404.
+If the file isn't signed, has been stopped, is on a threat list, or its signing key or attestation key has been disabled, the attestation route returns HTTP 409 (and `GET /v1/orgs/{org}/requests/{id}` omits `attestation`). If retention has deleted the file, the attestation route returns HTTP 410 Gone (matching the signed-file download) and `has_attestation` is `false`. If the file was signed for a person or API token without a build record, it returns HTTP 404.
 
 ## Verifying a build record
 

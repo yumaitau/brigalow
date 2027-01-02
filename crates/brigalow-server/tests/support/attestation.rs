@@ -655,8 +655,25 @@ async fn at_att_02_build_records_for_uploaded_files() {
     )
     .unwrap();
     assert_eq!(stopped_status["has_attestation"], false);
+    // GET /v1/orgs/{org}/requests/{id} must also strip output, timestamp, and attestation once stopped.
+    let (st_req, _, stopped_req_body) = request(
+        &s.f,
+        "GET",
+        &format!("/v1/orgs/{org}/requests/{gh_id}"),
+        Some(&s.admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st_req, 200);
+    let stopped_req: Value = serde_json::from_str(&stopped_req_body).unwrap();
+    assert!(stopped_req["output"].is_null());
+    assert!(stopped_req["timestamp"].is_null());
+    assert!(stopped_req["attestation"].is_null());
 
-    // Disabling the attestation key fails build signing closed, while human signing still succeeds.
+    // Disabling the attestation key fails new build signing closed, stops serving its existing build records,
+    // strips attestation from /requests/{id}, hides the download button, flags Policies, while human signing still succeeds.
     assert_eq!(
         json_as(
             &s.f,
@@ -668,6 +685,71 @@ async fn at_att_02_build_records_for_uploaded_files() {
         .0,
         200
     );
+    let (gl_id, gl_token) = &signed_ids[1];
+    assert_eq!(
+        api_get(
+            &s.f,
+            gl_token,
+            &format!("/v1/orgs/{org}/scripts/{gl_id}/attestation")
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(
+        fetch(
+            &s.f,
+            &s.admin,
+            &format!("/orgs/{org}/scripts/{gl_id}/attestation")
+        )
+        .await
+        .0,
+        409
+    );
+    // The signed file itself is still downloadable because the signing key is still active.
+    assert_eq!(
+        api_get(
+            &s.f,
+            gl_token,
+            &format!("/v1/orgs/{org}/scripts/{gl_id}/signed")
+        )
+        .await
+        .0,
+        200
+    );
+    let att_off_status: Value = serde_json::from_slice(
+        &api_get(&s.f, gl_token, &format!("/v1/orgs/{org}/scripts/{gl_id}"))
+            .await
+            .2,
+    )
+    .unwrap();
+    assert_eq!(att_off_status["has_attestation"], false);
+    let (st_req, _, att_off_req_body) = request(
+        &s.f,
+        "GET",
+        &format!("/v1/orgs/{org}/requests/{gl_id}"),
+        Some(&s.admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st_req, 200);
+    let att_off_req: Value = serde_json::from_str(&att_off_req_body).unwrap();
+    assert!(att_off_req["attestation"].is_null());
+    assert!(!att_off_req["output"].is_null());
+    let (st_html, _, html_att_off) =
+        fetch(&s.f, &s.admin, &format!("/orgs/{org}/scripts/{gl_id}")).await;
+    assert_eq!(st_html, 200);
+    assert!(!String::from_utf8(html_att_off)
+        .unwrap()
+        .contains("Download build record"));
+    let (st_pol, _, html_policies) = fetch(&s.f, &s.admin, &format!("/orgs/{org}/policies")).await;
+    assert_eq!(st_pol, 200);
+    assert!(String::from_utf8(html_policies)
+        .unwrap()
+        .contains("Build-record key: disabled"));
+
     let fail_build_id = api_upload(
         &s.f,
         gh_token,
@@ -698,8 +780,8 @@ async fn at_att_02_build_records_for_uploaded_files() {
     let human2_id = id_from(&loc);
     assert_eq!(settle(&s.f, &s.author, human2_id).await["status"], "signed");
 
-    // Disabling the signing key makes /attestation return 409 on previously signed files too.
-    let (gl_id, gl_token) = &signed_ids[1];
+    // Disabling the signing key makes /attestation return 409 and strips output/attestation on /requests/{id}.
+    let (ado_id, ado_token) = &signed_ids[2];
     assert_eq!(
         json_as(
             &s.f,
@@ -714,8 +796,8 @@ async fn at_att_02_build_records_for_uploaded_files() {
     assert_eq!(
         api_get(
             &s.f,
-            gl_token,
-            &format!("/v1/orgs/{org}/scripts/{gl_id}/attestation")
+            ado_token,
+            &format!("/v1/orgs/{org}/scripts/{ado_id}/attestation")
         )
         .await
         .0,
@@ -725,20 +807,384 @@ async fn at_att_02_build_records_for_uploaded_files() {
         fetch(
             &s.f,
             &s.admin,
-            &format!("/orgs/{org}/scripts/{gl_id}/attestation")
+            &format!("/orgs/{org}/scripts/{ado_id}/attestation")
         )
         .await
         .0,
         409
     );
     let keyoff_status: Value = serde_json::from_slice(
-        &api_get(&s.f, gl_token, &format!("/v1/orgs/{org}/scripts/{gl_id}"))
+        &api_get(&s.f, ado_token, &format!("/v1/orgs/{org}/scripts/{ado_id}"))
             .await
             .2,
     )
     .unwrap();
     assert_eq!(keyoff_status["has_attestation"], false);
+    let (st_req, _, keyoff_req_body) = request(
+        &s.f,
+        "GET",
+        &format!("/v1/orgs/{org}/requests/{ado_id}"),
+        Some(&s.admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(st_req, 200);
+    let keyoff_req: Value = serde_json::from_str(&keyoff_req_body).unwrap();
+    assert!(keyoff_req["output"].is_null());
+    assert!(keyoff_req["attestation"].is_null());
 
     s.f.store.close().await;
     s.f.admin.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_att_02_web_form_timestamps_macros_and_retention() {
+    let mut f = fixture().await;
+    let (org, project) = (f.orgs[0], f.objects[0][0]);
+    let custodian = role_session(&f, "att2-custodian", vec![Role::KeyCustodian]).await;
+    let admin = role_session(&f, "att2-admin", vec![Role::OrgAdmin]).await;
+    let author = role_session(&f, "att2-author", vec![Role::Submitter]).await;
+    let reviewer = role_session(&f, "att2-reviewer", vec![Role::Approver]).await;
+
+    let sign_key_id = upload_key(&f, &custodian).await;
+    let sign_key: KeyRecord = serde_json::from_str(
+        &request(
+            &f,
+            "GET",
+            &format!("/v1/orgs/{org}/keys/{sign_key_id}"),
+            Some(&custodian.0),
+            None,
+            None,
+            Value::Null,
+        )
+        .await
+        .2,
+    )
+    .unwrap();
+    let auto_attest = make_attestation_key(&f, &custodian, "p256").await;
+    let review_attest = make_attestation_key(&f, &custodian, "p256").await;
+
+    // 1. Create a SHA-384 timestamped upload policy with an attestation key through the Web UI form.
+    let post_policy = |form_body: String| {
+        let router = f.router.clone();
+        let cookie = admin.0.clone();
+        async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri(format!("/orgs/{org}/policies"))
+                .header("cookie", cookie)
+                .header("origin", "https://brigalow.test")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(form_body))
+                .unwrap();
+            let res = router.oneshot(req).await.unwrap();
+            let status = res.status().as_u16();
+            let body =
+                String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
+                    .unwrap();
+            (status, body)
+        }
+    };
+    let (st, body) = post_policy(format!(
+        "csrf={}&name=web-att-auto&key={sign_key_id}&timestamp=required&digest=sha384&review=none&attestation_key={}",
+        admin.1, auto_attest.key.id
+    ))
+    .await;
+    assert_eq!(st, 303, "{body}");
+
+    // Bound attestation key is no longer offered in the Web UI dropdown, and reusing it returns an accurate error.
+    let (st_pol, _, pol_html) = fetch(&f, &admin, &format!("/orgs/{org}/policies")).await;
+    assert_eq!(st_pol, 200);
+    let pol_html = String::from_utf8(pol_html).unwrap();
+    assert!(!pol_html.contains(&format!("value=\"{}\"", auto_attest.key.id)));
+    assert!(pol_html.contains(&format!("value=\"{}\"", review_attest.key.id)));
+
+    let (st_dup, dup_body) = post_policy(format!(
+        "csrf={}&name=web-att-dup&key={sign_key_id}&timestamp=disabled&digest=sha256&review=none&attestation_key={}",
+        admin.1, auto_attest.key.id
+    ))
+    .await;
+    assert_eq!(st_dup, 422);
+    assert!(
+        dup_body.contains("already bound to another policy"),
+        "{dup_body}"
+    );
+
+    // Create the review policy via the Web UI form too (for macros + waiting build/human checks).
+    let (st, body) = post_policy(format!(
+        "csrf={}&name=web-att-review&key={sign_key_id}&timestamp=disabled&digest=sha256&review=anyone&required=1&hours=24&attestation_key={}",
+        admin.1, review_attest.key.id
+    ))
+    .await;
+    assert_eq!(st, 303, "{body}");
+
+    let auto_pol: brigalow_core::policy::Policy = serde_json::from_str(
+        &request(
+            &f,
+            "GET",
+            &format!("/v1/orgs/{org}/projects/{project}/policies/web-att-auto"),
+            Some(&admin.0),
+            None,
+            None,
+            Value::Null,
+        )
+        .await
+        .2,
+    )
+    .unwrap();
+
+    // Duplicate attestation key is also rejected by propose_policy (two-person mode).
+    let mut dup_prop = auto_pol.clone();
+    dup_prop.id = Uuid::new_v4();
+    dup_prop.name = "web-att-dup-prop".into();
+    let prop_err = f
+        .store
+        .whole(org, brigalow_store::Why::Tests)
+        .propose_policy("att2-admin", &dup_prop, true)
+        .await;
+    assert!(matches!(prop_err, Err(brigalow_store::Error::Conflict)));
+
+    let binding = Binding {
+        org,
+        project,
+        auto_policy: "web-att-auto".into(),
+        review_policy: "web-att-review".into(),
+        macro_policy: None,
+        program_policy: None,
+        macros: true,
+        programs: false,
+        without_review: WithoutReview::Plain,
+    };
+    let service = Service::new(vec![binding], scanner().await, 3, 5).unwrap();
+    let mut trusted = f.identity.config.clone();
+    let base = trusted.authorities[0].clone();
+    trusted.authorities.push(Authority {
+        name: "github".into(),
+        issuer: GH_ISSUER.into(),
+        human: None,
+        workloads: vec![WorkloadRule {
+            project,
+            policy: auto_pol.id,
+            claims: serde_json::from_value(
+                json!({"repository": "acme/scripts", "ref": "refs/heads/main"}),
+            )
+            .unwrap(),
+        }],
+        ..base
+    });
+    f.identity = Identity::new(trusted, Mode::Lab).unwrap();
+    f.router = application(super::intake::state(&f, service));
+
+    let gh_token = mint(
+        &f,
+        json!({
+            "iss": GH_ISSUER,
+            "aud": format!("brigalow:{org}"),
+            "sub": "repo:acme/scripts:ref:refs/heads/main",
+            "repository": "acme/scripts",
+            "ref": "refs/heads/main",
+            "ref_protected": "true",
+            "sha": COMMIT_GH,
+            "workflow": "Sign scripts",
+            "run_id": "4004"
+        }),
+        false,
+        "RS256",
+    )
+    .await;
+
+    // 2. Timestamp-enabled (`timestamp: required`) SHA-384 build upload -> signed bytes match subject sha256.
+    let ts_orig = b"Write-Output 'timestamped'\r\n";
+    let ts_id = api_upload(&f, &gh_token, "name=Stamped.ps1", ts_orig).await;
+    let ts_settled = settle(&f, &admin, ts_id).await;
+    assert_eq!(ts_settled["status"], "signed", "{ts_settled}");
+    assert_eq!(ts_settled["has_attestation"], true);
+    let (_, _, ts_req_body) = request(
+        &f,
+        "GET",
+        &format!("/v1/orgs/{org}/requests/{ts_id}"),
+        Some(&admin.0),
+        None,
+        None,
+        Value::Null,
+    )
+    .await;
+    let ts_req: Value = serde_json::from_str(&ts_req_body).unwrap();
+    assert!(
+        !ts_req["timestamp"].is_null(),
+        "expected RFC 3161 timestamp on signed request"
+    );
+    let (st, _, ts_signed) = api_get(
+        &f,
+        &gh_token,
+        &format!("/v1/orgs/{org}/scripts/{ts_id}/signed"),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let (st, _, ts_att) = api_get(
+        &f,
+        &gh_token,
+        &format!("/v1/orgs/{org}/scripts/{ts_id}/attestation"),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let ts_stmt = verify_dsse_with_openssl(
+        &serde_json::from_slice(&ts_att).unwrap(),
+        &auto_attest,
+        &sign_key,
+    );
+    assert_eq!(
+        ts_stmt["subject"][0]["digest"]["sha256"],
+        format!("{:x}", Sha256::digest(&ts_signed))
+    );
+    assert_eq!(
+        ts_stmt["predicate"]["buildDefinition"]["internalParameters"]["unsignedSha256"],
+        format!("{:x}", Sha256::digest(ts_orig))
+    );
+
+    // 3. Non-PS1 file (.xlsm macro workbook) -> reviewer approves -> signed bytes match subject sha256.
+    let xlsm = brigalow_crypto::office::sample::Sample::new(
+        "xlsm",
+        "Sub Run()\r\n    MsgBox 1\r\nEnd Sub\r\n",
+    )
+    .build();
+    let xlsm_id = api_upload(&f, &gh_token, "name=Report.xlsm", &xlsm).await;
+    assert_eq!(
+        settle(&f, &reviewer, xlsm_id).await["status"],
+        "awaiting_approval"
+    );
+    let approve = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/requests/{xlsm_id}/decisions"),
+        &reviewer,
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(approve.0, 201, "{}", approve.2);
+    let (st, _, xlsm_signed) = api_get(
+        &f,
+        &gh_token,
+        &format!("/v1/orgs/{org}/scripts/{xlsm_id}/signed"),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let (st, _, xlsm_att) = api_get(
+        &f,
+        &gh_token,
+        &format!("/v1/orgs/{org}/scripts/{xlsm_id}/attestation"),
+    )
+    .await;
+    assert_eq!(st, 200);
+    let xlsm_stmt = verify_dsse_with_openssl(
+        &serde_json::from_slice(&xlsm_att).unwrap(),
+        &review_attest,
+        &sign_key,
+    );
+    assert_eq!(xlsm_stmt["subject"][0]["name"], "Report.xlsm");
+    assert_eq!(
+        xlsm_stmt["subject"][0]["digest"]["sha256"],
+        format!("{:x}", Sha256::digest(&xlsm_signed))
+    );
+    assert_eq!(
+        xlsm_stmt["predicate"]["buildDefinition"]["internalParameters"]["unsignedSha256"],
+        format!("{:x}", Sha256::digest(&xlsm))
+    );
+
+    // 4. Retention deletion -> /attestation returns 410 Gone and status_api has_attestation is false.
+    sqlx::query(
+        "UPDATE brigalow.script_intakes SET content = NULL, deleted_at = clock_timestamp() WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(ts_id)
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        api_get(
+            &f,
+            &gh_token,
+            &format!("/v1/orgs/{org}/scripts/{ts_id}/attestation")
+        )
+        .await
+        .0,
+        410
+    );
+    assert_eq!(
+        fetch(
+            &f,
+            &admin,
+            &format!("/orgs/{org}/scripts/{ts_id}/attestation")
+        )
+        .await
+        .0,
+        410
+    );
+    let del_status: Value = serde_json::from_slice(
+        &api_get(&f, &gh_token, &format!("/v1/orgs/{org}/scripts/{ts_id}"))
+            .await
+            .2,
+    )
+    .unwrap();
+    assert_eq!(del_status["has_attestation"], false);
+
+    // 5. Waiting build vs waiting human when review policy's attestation key is disabled.
+    let wait_build_id = api_upload(&f, &gh_token, "name=Wait-Build.ps1", b"RISKY build\r\n").await;
+    assert_eq!(
+        settle(&f, &reviewer, wait_build_id).await["status"],
+        "awaiting_approval"
+    );
+    let (st, loc, _) = upload(&f, &author, &[("Wait-Human.ps1", b"RISKY human\r\n")]).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let wait_human_id = id_from(&loc);
+    assert_eq!(
+        settle(&f, &reviewer, wait_human_id).await["status"],
+        "awaiting_approval"
+    );
+
+    assert_eq!(
+        json_as(
+            &f,
+            &format!("/v1/orgs/{org}/keys/{}/disable", review_attest.key.id),
+            &custodian,
+            json!({})
+        )
+        .await
+        .0,
+        200
+    );
+    let (st_b, _, html_build_wait) = fetch(
+        &f,
+        &reviewer,
+        &format!("/orgs/{org}/scripts/{wait_build_id}"),
+    )
+    .await;
+    assert_eq!(st_b, 200);
+    assert!(String::from_utf8(html_build_wait)
+        .unwrap()
+        .contains("turned off the build-record key"));
+
+    let (st_h, _, html_human_wait) = fetch(
+        &f,
+        &reviewer,
+        &format!("/orgs/{org}/scripts/{wait_human_id}"),
+    )
+    .await;
+    assert_eq!(st_h, 200);
+    assert!(!String::from_utf8(html_human_wait)
+        .unwrap()
+        .contains("turned off the build-record key"));
+    // Human waiting request still approves and signs cleanly even with the attestation key off.
+    let approve_human = json_as(
+        &f,
+        &format!("/v1/orgs/{org}/requests/{wait_human_id}/decisions"),
+        &reviewer,
+        json!({"decision": "approve"}),
+    )
+    .await;
+    assert_eq!(approve_human.0, 201, "{}", approve_human.2);
+
+    f.store.close().await;
+    f.admin.close().await;
 }
