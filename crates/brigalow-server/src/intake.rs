@@ -972,6 +972,40 @@ pub(crate) async fn zip_turn(state: &AppState) -> Result<tokio::sync::OwnedSemap
     let turn = service(state)?.zips.clone().acquire_owned().await;
     turn.map_err(|_| WebError(StatusCode::SERVICE_UNAVAILABLE))
 }
+/// The policies that files go to a person under now, in one project or in all, each with what to call it.
+pub(crate) async fn reviewing_policies(
+    state: &AppState,
+    p: &Principal,
+    names: &[(Uuid, String)],
+    only: Option<Uuid>,
+) -> Result<Vec<(String, brigalow_core::policy::Policy)>> {
+    let tenant = state.store.acting_for(p);
+    let mut in_use = policies_in_use(state, p.org_id);
+    in_use.retain(|(project, _, uses)| {
+        uses.by_a_person()
+            && p.allows_in(Action::Read, *project)
+            && only.is_none_or(|one| one == *project)
+    });
+    let mut all: Vec<(String, brigalow_core::policy::Policy)> = vec![];
+    for (project, name, _) in in_use {
+        if all
+            .iter()
+            .any(|(_, a)| a.project == project && a.name == name)
+        {
+            continue;
+        }
+        if let Some(policy) = tenant.policy_named(project, &name).await? {
+            let several = names.len() > 1;
+            let project = names.iter().find(|(id, _)| *id == project && several);
+            let called = match project {
+                Some((_, project)) => format!("{name} in {project}"),
+                None => name,
+            };
+            all.push((called, policy));
+        }
+    }
+    Ok(all)
+}
 /// Whether some files go to particular people instead of anyone with the Approver role.
 pub(crate) async fn names_reviewers(state: &AppState, p: &Principal) -> Result<bool> {
     let tenant = state.store.acting_for(p);

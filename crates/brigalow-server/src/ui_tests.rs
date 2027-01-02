@@ -4222,6 +4222,13 @@ fn pages() -> Vec<(&'static str, String)> {
                 .render(),
             ),
         ),
+        ("users-group-gaps", {
+            let mut page = users_with_teams(None);
+            let mut policy = any_policy("payroll-reviewed", Uuid::from_u128(1));
+            policy.approval = Some(Rule { approvers: vec![directory_group("payroll-approvers")], required: 2, ttl_seconds: 60 });
+            page.gaps = crate::teams::group_gaps(Uuid::from_u128(7), &[], &[("payroll-reviewed".into(), policy)], &services(&["entra"]));
+            render(page.render())
+        }),
         ("policies-by-kind", render(policies_by_kind(Some(2)).render())),
         ("policies-program-missing", render(policies_by_kind(None).render())),
         ("marked", {

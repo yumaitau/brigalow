@@ -6,7 +6,10 @@ use crate::{
     web::Result,
     AppState,
 };
-use brigalow_core::rbac::{Action, Principal, Role};
+use brigalow_core::{
+    policy::Policy,
+    rbac::{Action, Principal, Role},
+};
 use brigalow_store::{access::User, Tenant};
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -320,6 +323,56 @@ pub(crate) fn gaps(
         "Nobody can upload to",
         " yet, because the server\u{2019}s settings don\u{2019}t name it. Whoever runs the server adds it under intake.bindings.",
     );
+    said
+}
+/// Policies that go by a directory group, and that too few people can approve for. `policies` are the ones that files use now, each
+/// with what to call it.
+pub(crate) fn group_gaps(
+    org: Uuid,
+    users: &[User],
+    policies: &[(String, Policy)],
+    services: &crate::people::Services,
+) -> Vec<String> {
+    const HOW: &str =
+        "They need the Approver role, and to have signed in since the policy was made.";
+    let here = users
+        .iter()
+        .filter(|u| !u.access.blocked && !u.address_moved);
+    let people: Vec<Principal> = here.map(|u| crate::mail::principal(org, u)).collect();
+    let mut said = vec![];
+    for (name, policy) in policies {
+        let by_group = |r: &&brigalow_core::approvals::Rule| r.has_groups() && !r.any_reviewer();
+        let Some(rule) = policy.approval.as_ref().filter(by_group) else {
+            continue;
+        };
+        let able = people
+            .iter()
+            .filter(|p| p.allows_in(Action::Approve, policy.project) && rule.permits(p));
+        let able: Vec<&Principal> = able.collect();
+        let required = usize::from(rule.required);
+        let groups = crate::manage::list_groups(&services.groups(rule));
+        match able.len() {
+            0 => {
+                said.push(format!("Nobody can approve under the policy {name}, so nothing that needs it can be signed. It asks for people in {groups}. {HOW}"));
+                continue;
+            }
+            1 if required == 1 => said.push(format!("Only one person can approve under the policy {name}, and they can\u{2019}t approve their own files.")),
+            n if n == required => said.push(format!("Only {n} people can approve under the policy {name}, and it needs {n}. None of them can approve their own files.")),
+            n if n < required => {
+                let who = if n == 1 { "one person".into() } else { format!("{n} people") };
+                said.push(format!("Only {who} can approve under the policy {name}, and it needs {required}. It asks for people in {groups}. {HOW}"));
+            }
+            _ => {}
+        }
+        // Otherwise nobody would notice until the people in the other groups are away.
+        let empty = rule
+            .groups()
+            .filter(|key| !able.iter().any(|p| p.groups.iter().any(|g| g == key)));
+        said.extend(empty.map(|key| {
+            let group = services.group(key);
+            format!("Nobody in group {group} can approve under the policy {name}. {HOW}")
+        }));
+    }
     said
 }
 /// Projects where fewer than two people could make a policy, when that takes two.
@@ -637,6 +690,71 @@ mod tests {
             few.ends_with("there aren\u{2019}t two for Finance."),
             "{few}"
         );
+    }
+    /// AT-APR-09
+    #[test]
+    fn a_policy_that_goes_by_a_group_is_checked_for_who_is_in_it() {
+        use brigalow_core::approvals::{group_entry, group_key, Rule};
+        const IDP: &str = "https://idp.test";
+        let org = Uuid::from_u128(9);
+        let services = crate::people::Services(vec![(IDP.into(), "entra".into())]);
+        let policy = |approvers: Vec<String>, required| {
+            let mut policy = crate::ui_tests::any_policy("payroll-reviewed", PAYROLL);
+            policy.approval = Some(Rule {
+                approvers,
+                required,
+                ttl_seconds: 60,
+            });
+            [("payroll-reviewed".to_string(), policy)]
+        };
+        let member = |name: &str, project: Uuid, group: &str| User {
+            groups: vec![group_key(IDP, group)],
+            ..person(name, &[], &[(Role::Approver, project, false)])
+        };
+        let say = |users: &[User], groups: &[&str], required| {
+            let groups = groups.iter().map(|g| group_entry(IDP, g)).collect();
+            group_gaps(org, users, &policy(groups, required), &services)
+        };
+        let mut team = vec![
+            // An approver in another project, one who isn't in the group, and one without the role.
+            member("fay", FINANCE, "pay"),
+            member("sam", PAYROLL, "other"),
+            User {
+                groups: vec![group_key(IDP, "pay")],
+                ..person("pat", &[], &[(Role::Submitter, PAYROLL, false)])
+            },
+        ];
+        let none = say(&team, &["pay"], 1);
+        assert_eq!(none.len(), 1, "{none:?}");
+        assert!(none[0].starts_with("Nobody can approve under the policy payroll-reviewed,"));
+        assert!(none[0].contains("people in group pay.") && !none[0].contains(IDP));
+        team.push(member("kim", PAYROLL, "pay"));
+        let one = say(&team, &["pay"], 1);
+        assert!(
+            one[0].starts_with("Only one person can approve under"),
+            "{one:?}"
+        );
+        let short = say(&team, &["pay"], 2);
+        assert!(
+            short[0].contains("and it needs 2. It asks for"),
+            "{short:?}"
+        );
+        team.push(member("lee", PAYROLL, "pay"));
+        assert!(say(&team, &["pay"], 1).is_empty());
+        let exact = say(&team, &["pay"], 2);
+        assert!(
+            exact[0].starts_with("Only 2 people can approve"),
+            "{exact:?}"
+        );
+        // Enough altogether, and nobody in one of them.
+        let empty = say(&team, &["pay", "night"], 1);
+        assert_eq!(empty.len(), 1, "{empty:?}");
+        assert!(empty[0].starts_with("Nobody in group night can approve under"));
+        // A blocked person doesn't count, and a policy that goes by the role is somebody else's check.
+        team[3].access.blocked = true;
+        assert_eq!(say(&team, &["pay"], 1).len(), 1);
+        let anyone = policy(vec!["role:approver".into()], 9);
+        assert!(group_gaps(org, &team, &anyone, &services).is_empty());
     }
     #[test]
     fn moving_to_a_team_is_no_new_power_and_a_new_team_is() {

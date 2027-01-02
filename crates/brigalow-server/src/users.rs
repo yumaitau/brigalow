@@ -468,7 +468,7 @@ pub async fn list(
     };
     let uploads = state.intake.as_ref().map(|s| s.projects(org));
     let uploads = uploads.as_deref().filter(|all| !all.is_empty());
-    let gaps = match (wanted.is_empty(), only) {
+    let mut gaps = match (wanted.is_empty(), only) {
         (true, None) => {
             let mut all = gaps(&rows, on);
             if on {
@@ -480,6 +480,12 @@ pub async fn list(
         (true, Some(_)) => teams::gaps(org, &rows, &names, uploads, only),
         _ => vec![],
     };
+    if wanted.is_empty() {
+        let p = &session.principal;
+        let policies = crate::intake::reviewing_policies(&state, p, &names, only).await?;
+        let services = crate::people::Services::of(&state, org);
+        gaps.extend(teams::group_gaps(org, &rows, &policies, &services));
+    }
     let wide = match on && wanted.is_empty() {
         true => teams::everywhere(&rows, &names),
         false => vec![],
@@ -528,7 +534,6 @@ pub async fn list(
             policies.map(|p| (p.id, p.name)).collect()
         }
     };
-    let mut gaps = gaps;
     if everything {
         gaps.extend(crate::sessions::too_long(state.portal.lock));
         gaps.extend(few);
