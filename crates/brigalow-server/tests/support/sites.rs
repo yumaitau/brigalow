@@ -546,6 +546,16 @@ pub(crate) async fn with_both() -> Site {
     ))
     .await
 }
+/// The website's store. On a busy computer, opening a connection alone can take longer than the three seconds that a request waits. One
+/// site would say that it's too busy, and the other wouldn't.
+async fn patient(database: &str) -> Store {
+    let limits = brigalow_store::Limits {
+        connection: std::time::Duration::from_secs(60),
+        ..Default::default()
+    };
+    let store = Store::connect_within(website(database), limits);
+    store.await.unwrap()
+}
 async fn open_both([one, other]: [Receivers; 2]) -> (Site, Site) {
     let made = made().await;
     let with = Box::pin(Site::open(&made.with, &[&A, &B], &made.passes, one)).await;
@@ -566,7 +576,7 @@ impl Site {
             .execute(&admin)
             .await
             .unwrap();
-        let store = Store::connect(website(&database)).await.unwrap();
+        let store = patient(&database).await;
         let outside = tokio::task::block_in_place(Outside::start);
         let state = state(&store, teams, &outside, &receivers);
         Self {
@@ -579,6 +589,19 @@ impl Site {
             receivers,
             passes,
         }
+    }
+    /// As if these people had just signed in. Some decisions want a sign-in from the last five minutes, and on a slow computer a walk takes
+    /// longer than that. `confirm.rs` has the tests of a sign-in that's too old.
+    pub(crate) async fn just_signed_in(&self, people: &[Person]) {
+        let actors: Vec<String> = people.iter().map(Person::actor).collect();
+        sqlx::query(
+            "UPDATE brigalow.credentials SET made_at=clock_timestamp(), active_at=clock_timestamp()
+             WHERE kind='session' AND principal->>'actor'=ANY($1)",
+        )
+        .bind(actors)
+        .execute(&self.admin)
+        .await
+        .unwrap();
     }
     pub(crate) fn pass(&self, who: &Person) -> &'static Pass {
         &self.passes[&who.actor()]
@@ -761,7 +784,7 @@ fn state(
 /// Puts one team in a database that may have another already.
 async fn fill(database: &str, team: &'static Team, passes: &mut BTreeMap<String, Pass>) {
     let admin = PgPool::connect_with(owner(database)).await.unwrap();
-    let store = Store::connect(website(database)).await.unwrap();
+    let store = patient(database).await;
     let fill = Fill {
         signer: Signer::new(),
         t: team,

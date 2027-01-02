@@ -950,6 +950,7 @@ async fn at_ten_02_no_address_says_anything_about_another_team() {
     }
     let mut before = with.rows_of(&A).await;
     for route in &changes {
+        tokio::join!(with.just_signed_in(&team), without.just_signed_in(&team));
         for who in &team {
             let (more, yes) = Box::pin(look(&with, &without, who, route)).await;
             wrong.extend(more);
@@ -1040,6 +1041,7 @@ async fn at_ten_03_the_walk_finds_every_word_as_somebody_who_may_see_it() {
             asks(route, A.org(), Aim::Nothing),
         );
         let mut told = false;
+        with.just_signed_in(&team).await;
         for (one, other) in theirs.iter().zip(&none) {
             for who in &team {
                 let nothing = with.ask(Some(who), other).await;
@@ -1241,6 +1243,7 @@ async fn at_ten_08_no_refusal_says_anything_about_another_team() {
         }
     };
     for route in &routes {
+        tokio::join!(with.just_signed_in(&team), without.just_signed_in(&team));
         for who in &team {
             for (what, one) in mistakes(route) {
                 if TOGETHER && route.path == SAME_FILE && what == WHAT_BOTH_HAVE {

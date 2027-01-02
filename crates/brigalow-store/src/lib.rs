@@ -96,12 +96,15 @@ pub struct Limits {
     /// Between two queries of one transaction. If the network drops a connection, Postgres can't tell, and keeps the
     /// locks it held. One of those is the audit lock, which everything that changes something needs.
     pub idle: Duration,
+    /// How long a request waits for one of the connections, or for a new one to open, before it's told that the server is busy.
+    pub connection: Duration,
 }
 impl Default for Limits {
     fn default() -> Self {
         Self {
             query: Duration::from_secs(120),
             idle: Duration::from_secs(30),
+            connection: Duration::from_secs(3),
         }
     }
 }
@@ -203,7 +206,7 @@ impl Store {
     pub async fn connect_within(options: PgConnectOptions, limits: Limits) -> Result<Self, Error> {
         let pool = limited(&options, limits)
             .max_connections(8)
-            .acquire_timeout(Duration::from_secs(3))
+            .acquire_timeout(limits.connection)
             .connect_with(options.disable_statement_logging())
             .await?;
         let safe: bool = sqlx::query_scalar("SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole AND pg_has_role(current_user, 'brigalow_app', 'member') AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='brigalow' AND pg_has_role(current_user,c.relowner,'member')) FROM pg_roles WHERE rolname=current_user")

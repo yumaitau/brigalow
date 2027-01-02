@@ -1639,6 +1639,7 @@ async fn a_connection_that_goes_quiet_is_given_up_on() {
     let limits = Limits {
         query: Duration::from_secs(60),
         idle: Duration::from_secs(3),
+        ..Limits::default()
     };
     let far = Store::connect_within(app.clone().port(line.port), limits);
     let (far, near) = (far.await.unwrap(), Store::connect(app).await.unwrap());
