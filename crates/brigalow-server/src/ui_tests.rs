@@ -4635,6 +4635,7 @@ fn policies_with_records() -> crate::manage::PoliciesTemplate {
         &policies,
         &[],
         &[(key.project, "everybody".into(), Uses::AUTOMATIC)],
+        &Default::default(),
         vec![],
         Default::default(),
         true,

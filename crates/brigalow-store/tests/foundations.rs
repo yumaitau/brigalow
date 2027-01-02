@@ -2645,6 +2645,7 @@ async fn new_policy(
         gates: vec![],
         attestation: false,
         attestation_key: None,
+        people_and_tokens: false,
         digest: Default::default(),
     }
 }
