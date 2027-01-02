@@ -1004,10 +1004,13 @@ async fn at_id_02_workload_claims_and_at_id_03_expiry_rechecked() {
         assert!(f.identity.workload(org, &token, &scope).await.is_err());
     }
     let mut short = claims;
-    short["exp"] = json!(auth::now() + 2);
+    let exp = auth::now() + 3;
+    short["exp"] = json!(exp);
     let token = mint(&f, short, false, "RS256").await;
     assert!(f.identity.workload(org, &token, &scope).await.is_ok());
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    while auth::now() <= exp {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
     assert!(f.identity.workload(org, &token, &scope).await.is_err());
 }
 #[tokio::test]

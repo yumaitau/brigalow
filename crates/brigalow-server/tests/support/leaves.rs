@@ -2,7 +2,7 @@
 //! sites that `sites.rs` makes. Nobody in team B hears anything of team A's, and B's own messages are the same on the site that
 //! never had team A.
 use super::sites::{
-    both, both_working, insiders, outsiders, people, Person, Site, A, ALSO_SAME, B, FEED,
+    both, both_working, insiders, made_at, outsiders, people, Person, Site, A, ALSO_SAME, B, FEED,
 };
 use super::walk::{nothing_wrong, Answer, Ask, Sends};
 use super::*;
@@ -71,7 +71,7 @@ async fn things_happen(site: &Site, team: &'static super::sites::Team) {
             sends: Sends::Form(fields.iter().map(|(n, v)| (*n, (*v).to_string())).collect()),
         };
         let newcomer = auth::hash(&team.actor("custodian"));
-        let token = json!({"project":team.thing("project"),"policy":team.thing("auto"),"expires_at":auth::now() + 20 * 86_400});
+        let token = json!({"project":team.thing("project"),"policy":team.thing("auto"),"expires_at":made_at() + 20 * 86_400});
         let policy = json!({"name":"new-one","key":team.thing("certificate"),"purpose":"intake","claims":{},"algorithms":["rsa3072"],
             "timestamp":"disabled"});
         for ask in [
@@ -114,7 +114,7 @@ async fn things_happen(site: &Site, team: &'static super::sites::Team) {
             "key-active",
             &admin,
             &key,
-            json!({"by":by,"issued_to":team.word("certificate"),"issued_by":"Test","ends":auth::now() + 86_400}),
+            json!({"by":by,"issued_to":team.word("certificate"),"issued_by":"Test","ends":made_at() + 86_400}),
         ),
         ("key-revoked", &admin, &key, json!({})),
         (
@@ -446,53 +446,47 @@ impl Site {
                 }
                 "threats::run(" => {
                     let lists = brigalow_server::threats::of(&portal.threats, *org);
-                    let read =
-                        format!("threat_feeds WHERE org_id='{org}' AND checked_at IS NOT NULL");
-                    let run = brigalow_server::threats::run(self.store.clone(), *org, lists);
-                    until(run, || async { self.count(&read).await > 0 }).await;
-                    // It reads some files at a time, and then waits half a minute.
-                    let lists = brigalow_server::threats::of(&portal.threats, *org);
-                    while !tenant.unread_scripts().await.unwrap().is_empty() {
+                    // Runs the exact body of `threats::run` to completion so `compare_signed` isn't aborted mid-pass.
+                    loop {
                         brigalow_server::threats::tick(&tenant, &lists)
                             .await
                             .unwrap();
+                        if tenant.unread_scripts().await.unwrap().is_empty() {
+                            break;
+                        }
                     }
                 }
                 "owners::run(" => {
-                    let due = format!("files_due WHERE org_id='{org}'");
-                    until(
-                        brigalow_server::owners::run(state.clone(), *org),
-                        || async { self.count(&due).await > 1 },
-                    )
-                    .await;
+                    brigalow_server::owners::refresh(state, *org).await.unwrap();
                 }
                 "mail::run(" => {
                     for mailer in portal.mail.iter().filter(|m| m.org == *org) {
                         // It waits 45 seconds for more to say, unless everything is older than that.
                         let waits = format!("outbox WHERE org_id='{org}' AND done_at IS NULL");
                         mailer.plan(state, &tenant).await.unwrap();
-                        sqlx::query("UPDATE brigalow.outbox SET created_at=created_at-interval '1 hour', next_try=next_try-interval '1 hour'")
-                            .execute(&self.admin)
-                            .await
-                            .unwrap();
-                        let run = brigalow_server::mail::run(state.clone(), mailer.clone());
-                        until(run, || async { self.count(&waits).await == 0 }).await;
+                        sqlx::query(
+                            "UPDATE brigalow.outbox SET created_at=created_at-interval '2 minutes', next_try=next_try-interval '2 minutes' WHERE org_id=$1",
+                        )
+                        .bind(org)
+                        .execute(&self.admin)
+                        .await
+                        .unwrap();
+                        // Runs the exact body of `mail::run` to completion so `email.sent` audit entries aren't aborted after `mail_done`.
+                        while self.count(&waits).await > 0 {
+                            mailer.deliver(state, &tenant, 45).await.unwrap();
+                        }
+                        tenant.forget_old_mail().await.unwrap();
                     }
                 }
                 "notifications.clone().run(" => {
-                    let waits = format!("webhook_outbox WHERE org_id='{org}'");
-                    let run = state.notifications.clone().run(self.store.clone(), *org);
-                    until(run, || async { self.count(&waits).await == 0 }).await;
+                    while state.notifications.send_next(&tenant).await.unwrap()
+                        != brigalow_server::notifications::Turn::Nothing
+                    {}
                 }
                 "feeds::run(" => {
                     for feed in portal.feeds.iter().filter(|f| f.org == *org) {
-                        let last = tenant.audit_page(0, 5000).await.unwrap().len();
-                        let sent = || async { self.receivers.logged(*org).len() >= last };
-                        until(
-                            brigalow_server::feeds::run(self.store.clone(), feed.clone()),
-                            sent,
-                        )
-                        .await;
+                        // Runs to completion so `feed_sent` commits after delivery.
+                        while feed.deliver(&tenant).await.unwrap() {}
                     }
                 }
                 _ => {}

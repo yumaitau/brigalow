@@ -1591,9 +1591,10 @@ async fn at_mail_01_people_hear_once_about_what_needs_them() {
         async move {
             for (table, column) in [("folders", "created_at"), ("folder_files", "added_at")] {
                 let sql = format!(
-                    "UPDATE brigalow.{table} SET {column}={column}-make_interval(hours=>{hours})"
+                    "UPDATE brigalow.{table} SET {column}={column}-make_interval(hours=>{hours}) WHERE org_id=$1"
                 );
                 sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(org)
                     .execute(&admin)
                     .await
                     .unwrap();

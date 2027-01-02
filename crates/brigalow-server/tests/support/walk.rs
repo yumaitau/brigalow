@@ -66,14 +66,47 @@ impl Answer {
         let recent = |seconds: i64| seconds > auth::now() - 600;
         let clock = |t: &str| {
             // Postgres says how far it is from UTC as well.
-            let t = t.split('+').next().unwrap_or_default();
+            let t = t.split(['+', '-']).next().unwrap_or_default();
             let parts: Vec<&str> = t.split(':').collect();
             (2..4).contains(&parts.len()) && parts.iter().all(|p| p.parse::<f32>().is_ok())
+        };
+        let rfc = &time::format_description::well_known::Rfc3339;
+        // Postgres `timestamptz::text` (`YYYY-MM-DD HH:MM:SS.fff+00`) and CSV timestamps have a space
+        // between date and time, so crossing midnight UTC would otherwise leave the date different on
+        // `with` and `without`. Normalize the whole pair only when it's recent; older dates stay as-is.
+        let recent_spaced = |text: &str| -> Option<usize> {
+            let b = text.as_bytes();
+            if b.len() < 19
+                || b[4] != b'-'
+                || b[7] != b'-'
+                || b[10] != b' '
+                || !b[..4].iter().all(u8::is_ascii_digit)
+                || !b[5..7].iter().all(u8::is_ascii_digit)
+                || !b[8..10].iter().all(u8::is_ascii_digit)
+            {
+                return None;
+            }
+            let tail = &text[11..];
+            let len = tail.find(|c| !part(c)).unwrap_or(tail.len());
+            let time_part = &tail[..len];
+            if !clock(time_part) {
+                return None;
+            }
+            let candidate = if let Some(pos) = time_part.rfind(['+', '-']) {
+                let (hms, off) = time_part.split_at(pos);
+                match off.len() {
+                    3 => format!("{}T{hms}{off}:00", &text[..10]),
+                    _ => format!("{}T{hms}{off}", &text[..10]),
+                }
+            } else {
+                format!("{}T{time_part}Z", &text[..10])
+            };
+            let parsed = time::OffsetDateTime::parse(&candidate, rfc).ok()?;
+            recent(parsed.unix_timestamp()).then_some(11 + len)
         };
         let even = |t: &str| {
             let hex = t.bytes().all(|b| b.is_ascii_hexdigit());
             let ours = known.iter().any(|k| t.starts_with(k));
-            let rfc = &time::format_description::well_known::Rfc3339;
             match t.len() {
                 36 if t.parse::<Uuid>().is_ok() => (!ours).then_some("NEW-ID"),
                 // One that a team has is never just any hash: one of theirs in place of one of somebody's own has to show.
@@ -99,6 +132,11 @@ impl Answer {
         let text = std::mem::take(&mut self.text);
         let mut rest = text.as_str();
         while !rest.is_empty() {
+            if let Some(span) = recent_spaced(rest) {
+                self.text.push_str("TIME");
+                rest = &rest[span..];
+                continue;
+            }
             let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
             let (word, after) = rest.split_at(end);
             let bare = word.trim_matches([':', '.', '-', '+']);
