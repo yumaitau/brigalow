@@ -571,7 +571,8 @@ pub(crate) struct PolicyRow {
     pub uploads: Option<&'static str>,
     pub claims: Vec<(String, String)>,
     pub gates: String,
-    pub attestation: bool,
+    /// Who gets a build record, if anybody does.
+    pub build_record: &'static str,
     pub attestation_note_tone: &'static str,
     pub attestation_note: String,
 }
@@ -1469,7 +1470,14 @@ fn policy_row(
         } else {
             p.gates.join(", ")
         },
-        attestation: p.attestation,
+        build_record: match (p.attestation, p.purpose) {
+            (false, _) => "",
+            (_, Purpose::Intake) if p.people_and_tokens => {
+                "Keeps a build record for files from builds."
+            }
+            (_, Purpose::Intake) => "Keeps a build record, and only takes files from builds.",
+            _ => "Keeps a build record.",
+        },
         attestation_note_tone,
         attestation_note,
     }
@@ -3250,6 +3258,10 @@ pub async fn create_policy_form(
         gates,
         attestation: attestation_key.is_some(),
         attestation_key,
+        // It's ticked until somebody takes that away, and it only says something about uploads with a key for build records.
+        people_and_tokens: entered.has("people_and_tokens", "yes")
+            && attestation_key.is_some()
+            && purpose == Purpose::Intake,
         digest,
     };
     if !digest.is_usual() && backend.backend.managed(&key_record.key) {
@@ -3796,6 +3808,7 @@ pub(crate) mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            people_and_tokens: false,
             digest: Default::default(),
         }
     }
@@ -4423,5 +4436,11 @@ pub(crate) mod tests {
         assert_eq!(view.policies[1].attestation_note, "");
         let html = view.render().unwrap();
         assert!(html.contains("Build-record key: disabled"));
+        // Somebody who took the tick away gets the form back without it.
+        let ticked = "value=\"yes\" checked";
+        assert!(html.contains(ticked));
+        let mut again = view;
+        again.entered = Entered(vec![("name".into(), "Wrong".into())]);
+        assert!(!again.render().unwrap().contains(ticked));
     }
 }

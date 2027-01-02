@@ -4167,6 +4167,7 @@ fn pages() -> Vec<(&'static str, String)> {
         }),
         ("policies", policies_page(false)),
         ("policies-key-off", policies_page(true)),
+        ("policies-build-records", render(policies_with_records().render())),
         ("policies-missing", policies_named(false, "Uploads")),
         ("policies-by-kind", render(policies_by_kind(Some(2)).render())),
         ("policies-program-missing", render(policies_by_kind(None).render())),
@@ -4384,6 +4385,7 @@ fn upload_policy(id: u128, name: &str, key: &KeyRecord) -> brigalow_core::policy
         gates: vec![],
         attestation: false,
         attestation_key: None,
+        people_and_tokens: false,
         digest: Default::default(),
     }
 }
@@ -4435,6 +4437,7 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            people_and_tokens: false,
             digest: Default::default(),
         };
     let rule = |approvers: &[&str], required| {
@@ -4522,6 +4525,53 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
     ];
     view
 }
+/// Three policies for uploads: two with a key for build records, and the form for another.
+fn policies_with_records() -> crate::manage::PoliciesTemplate {
+    let key = signing_key(103, KeyState::Active, Purpose::Intake);
+    let records = [106, 107, 108].map(|n| signing_key(n, KeyState::Active, Purpose::Attestation));
+    let mut policies = ["only-builds", "everybody", "no-records"]
+        .into_iter()
+        .zip(220..)
+        .map(|(name, id)| upload_policy(id, name, &key))
+        .collect::<Vec<_>>();
+    for (policy, record) in policies.iter_mut().zip(&records[..2]) {
+        (policy.attestation, policy.attestation_key) = (true, Some(record.key.id));
+    }
+    policies[1].people_and_tokens = true;
+    let keys: Vec<_> = std::iter::once(key.clone()).chain(records).collect();
+    crate::manage::policies_view(
+        administrator("policies"),
+        &[(key.project, "Internal scripts".into())],
+        (&keys, &Default::default()),
+        &policies,
+        &[],
+        &[(key.project, "everybody".into(), Uses::AUTOMATIC)],
+        vec![],
+        Default::default(),
+        true,
+        true,
+        false,
+        NOW,
+        None,
+        None,
+    )
+}
+#[test]
+fn a_policy_says_who_can_use_it_when_it_keeps_build_records() {
+    let page = policies_with_records();
+    let said: Vec<_> = page.policies.iter().map(|p| p.build_record).collect();
+    assert_eq!(
+        said,
+        [
+            "Keeps a build record, and only takes files from builds.",
+            "Keeps a build record for files from builds.",
+            ""
+        ]
+    );
+    let html = page.render().unwrap();
+    assert!(html.contains("name=\"people_and_tokens\" value=\"yes\" checked"));
+    assert!(html.contains("Ticked, their files are signed without a build record."));
+}
 /// Programs have a policy of their own, with this many approvers.
 fn policies_by_kind(approvers: Option<u16>) -> crate::manage::PoliciesTemplate {
     let key = signing_key(103, KeyState::Active, Purpose::Intake);
@@ -4597,7 +4647,7 @@ fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
             uploads: Some("Not in use for uploads"),
             claims: vec![],
             gates: "None".into(),
-            attestation: false,
+            build_record: "",
             attestation_note_tone: "",
             attestation_note: String::new(),
         },

@@ -335,7 +335,7 @@ fn fault(code: &str) -> (&'static str, bool) {
             false,
         ),
         "attestation_claims_required" => (
-            "The build system didn\u{2019}t send all the details needed for a signed build record.",
+            "Only a build can use this signing policy, and its build system has to send all the details for a signed build record.",
             false,
         ),
         c if c.starts_with("claim:") || c.ends_with("_required") => (

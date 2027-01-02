@@ -1245,6 +1245,7 @@ mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            people_and_tokens: false,
             digest: Default::default(),
         };
         let mut req = SignRequest {
@@ -1331,6 +1332,7 @@ mod tests {
         let mut att_policy = make_policy(key_id);
         att_policy.attestation = true;
         att_policy.attestation_key = Some(att_id);
+        att_policy.people_and_tokens = true;
         let mut att_req = req.clone();
         att_req.policy = Some(att_policy);
         att_req.key = Some(make_key(key_id));

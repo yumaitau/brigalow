@@ -944,6 +944,7 @@ async fn concurrent_signing_windows_approvals_keys_and_rate_limits() {
         gates: vec![],
         attestation: false,
         attestation_key: None,
+        people_and_tokens: false,
         digest: Default::default(),
     };
     let windowed_policy = Policy {
@@ -2757,6 +2758,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
         gates: vec![],
         attestation: false,
         attestation_key: None,
+        people_and_tokens: false,
         digest: DigestAlgorithm::Sha256,
     };
     ta.create_policy("admin", &policy, true).await.unwrap();

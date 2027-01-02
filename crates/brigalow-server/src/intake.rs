@@ -4819,6 +4819,7 @@ mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            people_and_tokens: false,
             digest: Default::default(),
         };
         let both = two_projects(None);

@@ -39,6 +39,10 @@ pub struct Policy {
     pub attestation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation_key: Option<Uuid>,
+    /// Only for uploads with a key for build records: people and API tokens can use it too, and their files get no record.
+    /// Without this only builds can, as in 1.122, which also can't read a policy that has it. So it's left out when it's off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub people_and_tokens: bool,
     /// The hash in the signatures it allows. Left out when it's SHA-256, so that older versions can read the policy. They
     /// refuse one that has it, instead of signing with another hash.
     #[serde(default, skip_serializing_if = "DigestAlgorithm::is_usual")]
@@ -49,6 +53,7 @@ impl Policy {
         self.purpose != Purpose::Attestation
             && self.attestation == self.attestation_key.is_some()
             && self.attestation_key != Some(self.key)
+            && (!self.people_and_tokens || self.attestation && self.purpose == Purpose::Intake)
             && self.approval.as_ref().is_none_or(|r| r.valid())
             && self.gates.len() <= 8
             && self.gates.iter().all(|g| {
@@ -100,6 +105,12 @@ impl Policy {
     pub fn accepts(&self, hash: DigestAlgorithm) -> bool {
         hash == self.digest || self.purpose == Purpose::Intake && hash.is_usual()
     }
+    /// The key that signs a build record for what this sender sends, if it gets one.
+    pub fn record_key_for(&self, sender: Option<&Principal>) -> Option<Uuid> {
+        let from_a_build = || sender.and_then(crate::build::Build::of).is_some();
+        self.attestation_key
+            .filter(|_| !self.people_and_tokens || from_a_build())
+    }
     pub fn authorise(
         &self,
         key: &KeyRecord,
@@ -128,7 +139,7 @@ impl Policy {
         }
         if self.attestation {
             match crate::build::Build::of(principal) {
-                None if self.purpose == Purpose::Intake => {}
+                None if self.people_and_tokens => {}
                 Some(build) if build.provenance(principal).is_some() => {}
                 _ => return Err("attestation_claims_required".into()),
             }
@@ -209,6 +220,13 @@ pub const WITHDRAWN: &str = "withdrawn";
 /// person's no to the file, so the same file can be sent again, and a reviewer decides then.
 pub const MISTAKEN: &str = "rejected_by_mistake";
 impl SignRequest {
+    /// The key for its build record, if it needs one. Once that key is off for good, this can't be signed any more, just as
+    /// if the signing key were. Everything else under the same policy goes on.
+    pub fn record_key(&self) -> Option<Uuid> {
+        self.policy
+            .as_ref()?
+            .record_key_for(self.principal.as_ref())
+    }
     /// Whether this is the person who sent it. An API token or a build pipeline is used by more than one person or run, so
     /// neither can take a request back. A reviewer can still reject it.
     pub fn may_withdraw(&self, p: &Principal) -> bool {
@@ -252,6 +270,7 @@ mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            people_and_tokens: false,
             digest: Default::default(),
         };
         assert!(!policy.valid());
@@ -373,9 +392,15 @@ mod tests {
             gates: vec![],
             attestation: true,
             attestation_key: Some(Uuid::new_v4()),
+            people_and_tokens: key.key.purpose == Purpose::Intake,
             digest: DigestAlgorithm::Sha256,
         };
         let intake_policy = make_policy(&intake_key);
+        // As 1.122 made them, and as the API does when nobody says otherwise.
+        let only_builds = Policy {
+            people_and_tokens: false,
+            ..intake_policy.clone()
+        };
         let test_policy = make_policy(&test_key);
 
         let human = Principal {
@@ -399,8 +424,8 @@ mod tests {
             credential_owner: None,
             ..token.clone()
         };
-        // Humans and API tokens are allowed on an intake attestation policy (no build record is produced),
-        // and rejected on a digest (Test/Release) attestation policy.
+        // People and API tokens can use a policy for uploads that says so, and get no build record. Any other policy with a
+        // key for build records refuses them.
         for non_build in [&human, &token, &old_token] {
             assert_eq!(
                 intake_policy.authorise(&intake_key, non_build, true),
@@ -409,6 +434,15 @@ mod tests {
             assert_eq!(
                 test_policy.authorise(&test_key, non_build, true),
                 Err("attestation_claims_required".into())
+            );
+            assert_eq!(
+                only_builds.authorise(&intake_key, non_build, true),
+                Err("attestation_claims_required".into())
+            );
+            assert_eq!(intake_policy.record_key_for(Some(non_build)), None);
+            assert_eq!(
+                only_builds.record_key_for(Some(non_build)),
+                only_builds.attestation_key
             );
         }
 
@@ -464,6 +498,10 @@ mod tests {
         for build in [&gh, &gl, &ado] {
             assert_eq!(intake_policy.authorise(&intake_key, build, true), Ok(()));
             assert_eq!(test_policy.authorise(&test_key, build, true), Ok(()));
+            assert_eq!(only_builds.authorise(&intake_key, build, true), Ok(()));
+            for policy in [&intake_policy, &only_builds, &test_policy] {
+                assert_eq!(policy.record_key_for(Some(build)), policy.attestation_key);
+            }
         }
 
         // Verified builds missing required claims fail closed on both Intake and Test policies.
@@ -481,5 +519,39 @@ mod tests {
                 "missing {missing}"
             );
         }
+    }
+
+    #[test]
+    fn a_policy_from_1_122_reads_and_compares_as_it_was() {
+        let old = serde_json::json!({
+            "id": Uuid::from_u128(1), "name": "uploads", "project": Uuid::from_u128(2), "key": Uuid::from_u128(3),
+            "purpose": "intake", "claims": {}, "algorithms": ["rsa3072"], "timestamp": "required", "approval": null,
+            "gates": [], "attestation": true, "attestation_key": Uuid::from_u128(4)
+        });
+        let policy: Policy = serde_json::from_value(old.clone()).unwrap();
+        assert!(policy.valid() && !policy.people_and_tokens);
+        assert_eq!(serde_json::to_value(&policy).unwrap(), old);
+        let open = Policy {
+            people_and_tokens: true,
+            ..policy.clone()
+        };
+        assert!(open.valid());
+        assert_eq!(
+            serde_json::to_value(&open).unwrap()["people_and_tokens"],
+            true
+        );
+        // It means nothing without a key for build records, or for anything but uploads.
+        let wrong = [
+            Policy {
+                attestation: false,
+                attestation_key: None,
+                ..open.clone()
+            },
+            Policy {
+                purpose: Purpose::Test,
+                ..open
+            },
+        ];
+        assert!(wrong.iter().all(|p| !p.valid()));
     }
 }

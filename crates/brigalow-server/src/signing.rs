@@ -49,6 +49,9 @@ pub struct PolicyInput {
     pub attestation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation_key: Option<Uuid>,
+    /// With a key for build records on a policy for uploads: whether people and API tokens can use it too.
+    #[serde(default)]
+    pub people_and_tokens: bool,
     /// The hash in the signatures of uploaded files. SHA-256 if it's left out.
     #[serde(default)]
     pub digest: brigalow_core::keys::DigestAlgorithm,
@@ -83,6 +86,7 @@ pub async fn create_policy(
         gates: input.gates,
         attestation: input.attestation,
         attestation_key: input.attestation_key,
+        people_and_tokens: input.people_and_tokens,
         digest: input.digest,
     };
     if !state.gates.configured(org, &policy.gates) {

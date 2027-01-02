@@ -3134,6 +3134,7 @@ mod tests {
             gates: vec![],
             attestation: false,
             attestation_key: None,
+            people_and_tokens: false,
             digest: Default::default(),
         };
         let make_key = |id: Uuid| KeyRecord {
