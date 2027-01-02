@@ -37,7 +37,7 @@
 | Files that couldn’t be finished | Ask for them to be uploaded again. If it keeps happening, see the *Administrator Guide*, “When something goes wrong” |
 | A file that “no longer matched what was uploaded and approved” | SOP 24, straight away |
 | Certificates that end soon | SOP 8 |
-| A key is **Off where it’s kept** | Ask whoever looks after the vault whether turning it off was a mistake. If it was, have them turn it back on; Brigalow signs waiting files within about ten minutes. If it was on purpose, disable the key in Brigalow too and follow SOP 8 |
+| A key is **Off where it’s kept** | Ask whoever looks after the vault whether turning it off was a mistake. If it was, have them turn it back on; Brigalow signs waiting files within about ten minutes. If it was on purpose, disable the key in Brigalow too, and replace it with SOP 8. **If no other project has a key, have it turned on again first, and leave it on until step 12 of SOP 8 has disconnected it.** Brigalow can’t start again while it’s off |
 | API tokens that stop working soon | *Administrator Guide*, “Create an API token”. Make a new one, put it where the old one was, then turn the old one off |
 | An old list of known malware | SOP 12 |
 | **Scripts aren’t being tried on Windows** | “If it stops working”, at the end of SOP 23. Nothing is signed that shouldn’t be, but reviewers get more to read |

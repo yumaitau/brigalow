@@ -35,7 +35,7 @@
     ``` bash
     git fetch --tags
     git tag --sort=version:refname
-    git checkout v1.122
+    git checkout v1.123
     git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
     ```
 
@@ -88,8 +88,8 @@
 | A GitHub build that has to come from a protected branch | Earlier versions check that too, with the same file. Keep using the new version’s folder for `deploy`: the older tool doesn’t know `allow_unprotected_branch`, and would put it in the rule, so that build would be refused | The same |
 | A rejection that was taken back as a mistake | Before 1.97, it says **Couldn’t finish**. It can still be sent again | Lost |
 | Who looks after signed files, how often owners are asked, and what they answered (from 1.121) | Kept | **Lost, and the next upgrade doesn’t bring it back.** Before you go back, open **Audit log**, search for `script.owner_changed`, and choose **Download for Excel**. It says who was given which file. Note the number of months on **Retention** too. After the next upgrade, hand the files over again (SOP 29) and set the months. The answers stay only in that download and in your SIEM, so owners are asked again |
-| Roles in one project (from 1.122) | Every version from 1.122 on has them. 1.121 and earlier can’t run on this database | **Lost, and nobody with only such roles can get in.** Do SOP 34 first |
-| Directory groups as approvers in a policy (from 1.123) | Every version from 1.123 on has them. 1.122 and earlier can’t run on this database | Lost. Policies made with a directory group since the upgrade aren’t in the backup from before it |
+| Roles in one project (from 1.122) | Every version from 1.122 on has them. 1.121 and earlier can’t run on this database | Going back to 1.122 or later: as they were when you upgraded, so **don’t** do SOP 34. Going back to 1.121 or earlier: **lost, and nobody with only such roles can get in.** Do SOP 34 first |
+| Directory groups as approvers in a policy (from 1.123) | Every version from 1.123 on has them. 1.122 and earlier can’t run on this database | Lost, like every policy made since the upgrade, also one with a key for build records. **Put the names of the policies you used before back into the settings before you start the older version:** `--policies`, and `--program-policy`, `--macro-policy`, `projects.json` and the IDs in `pipelines.json` if you use them. Otherwise nothing can be signed |
 | Projects that people can upload to besides the first one (from 1.122 of the Azure tool) | The older server takes them as they are, so nothing has to come out. Keep using the newer version’s folder for `deploy`, as in step 1: the older tool doesn’t know `--projects`. **Before 1.122 there are no teams,** so every approver, auditor and administrator sees every project’s files | The same. A project that was made since the upgrade isn’t in the copy of the database, so take it out of `projects.json` too, with `--project-gone` |
 | What the newer version added, such as columns and warnings | Gone from the pages. It’s all there again when you upgrade the next time | The feature comes back with the next upgrade. What people entered in it doesn’t |
 

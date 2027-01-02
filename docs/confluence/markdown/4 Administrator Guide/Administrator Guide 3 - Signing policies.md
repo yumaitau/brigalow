@@ -111,7 +111,7 @@ A policy can ask for people in one or more directory groups, such as a security 
 6.  Set **How many must approve** and **Hours they have to decide**. Several approvals can come from one group.
 7.  Choose **Create policy**, or **Propose policy** if a second administrator has to confirm it.
 8.  **Ask everybody in the group to sign out and in again.** Brigalow only keeps the groups that a policy names, so it doesn’t know yet who’s in this one. Until they’ve signed in again, they don’t count, get no email and can’t approve.
-9.  Look at **Users**. If a policy that files use has a group where nobody can approve, or fewer people than it needs, it says so at the top.
+9.  Once the server’s settings name the new policy for uploads, look at **Users**. If a policy that files use has a group where nobody can approve, or fewer people than it needs, it says so at the top.
 
 ![Choosing who approves. The groups that are set up already are there to tick](images/policy-groups.png)
 

@@ -2,7 +2,7 @@
 
 Always upgrade the test site first.
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read what each version changes. **Clone the repository again, into a new folder,** then get the new version with `git checkout v1.122` and check it, as in *Before you start*. Your private folder stays where it is. Open a working session in the new folder, and check that nothing is **Checking**. Build both images as in section 5.3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read what each version changes. **Clone the repository again, into a new folder,** then get the new version with `git checkout v1.123` and check it, as in *Before you start*. Your private folder stays where it is. Open a working session in the new folder, and check that nothing is **Checking**. Build both images as in section 5.3, then apply database changes before starting the new version:
 
 ``` bash
 deploy --stage migrate && source "$W/app-command"

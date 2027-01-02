@@ -704,7 +704,7 @@ The sandbox has no network, so it can't update itself. Its malware list is built
    ```bash
    git fetch --tags
    git tag --sort=version:refname
-   git checkout v1.122
+   git checkout v1.123
    git rev-parse HEAD   # compare it with the code from whoever supplies Brigalow
    ```
 

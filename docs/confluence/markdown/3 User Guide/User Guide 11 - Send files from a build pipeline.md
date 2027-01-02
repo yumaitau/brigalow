@@ -224,7 +224,7 @@ Check the status every 15 seconds or so, until it’s one of the results below. 
 | `awaiting_approval` | Tell someone it needs a reviewer, then wait or stop |
 | `signed` | Download it |
 | `blocked`, `rejected`, `expired` | Stop, and show a link to the file’s page. `rejected` means a person said no |
-| `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when a signing key has been turned off, `certificate_expired`, or `timestamp_unavailable`. Send the file again once that’s fixed. If it’s `record_changed`, tell your administrator straight away |
+| `failed` | Stop, and show `failure`, a short code for what went wrong, such as `key_off` when its signing key, or the key for its build record, has been turned off, `certificate_expired`, or `timestamp_unavailable`. Send the file again once that’s fixed. If it’s `record_changed`, tell your administrator straight away |
 
 **If you go back to an earlier version,** and send it again after a newer one was signed, a reviewer has to approve it. So keep the signed files with each release, and deploy those. `Send-ForSigning.ps1` collects the earlier signed copies by itself.
 

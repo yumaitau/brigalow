@@ -18,7 +18,7 @@ Run every command from the top folder of the repository, in one terminal window.
 **Use a released version, and check that it's the real one.** Everything you install comes from this folder, so a changed copy would be trusted with your signing key. Clone the repository yourself, into a new folder. Don't use a folder or a ZIP file that somebody sent you, because changes can be hidden in one.
 
 ```bash
-git fetch --tags && git checkout v1.122
+git fetch --tags && git checkout v1.123
 git rev-parse HEAD     # a code of 40 letters and digits
 ```
 
@@ -343,7 +343,7 @@ When you finish, delete `session.txt` and `session.json`. If anything else in th
 
 ## Upgrading
 
-Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). **Clone the repository again, into a new folder,** then get the new version with `git checkout v1.122` and check it, as in *Before you start*. Your private folder stays where it is. Open a working session in the new folder, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
+Note the time and the version you have now (`git describe --tags --always`), in case you need to go back. Read [what each version changes](../changes.md). **Clone the repository again, into a new folder,** then get the new version with `git checkout v1.123` and check it, as in *Before you start*. Your private folder stays where it is. Open a working session in the new folder, and check that nothing is **Checking**. Build both images as in step 3, then apply database changes before starting the new version:
 
 ```bash
 deploy --stage migrate && source "$W/app-command"
