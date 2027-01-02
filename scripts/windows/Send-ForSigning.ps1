@@ -252,6 +252,7 @@ function Get-FailureText {
         'certificate_revoked' { return 'The certificate authority has revoked the signing certificate.' }
         'revocation_unknown' { return 'Brigalow can''t tell whether the signing certificate was revoked.' }
         'timestamp_unavailable' { return 'The timestamp service isn''t available.' }
+        'build_record_key_unavailable' { return 'The key for build records is off where your organisation keeps it, or can''t be reached.' }
         'timestamp_untrusted' { return 'The timestamp service sent an answer that couldn''t be trusted.' }
         { $_ -in 'intake_not_configured', 'intake_policy_invalid', 'key_binding', 'algorithm', 'unknown_policy_or_project' } { return 'The signing key or policy isn''t set up correctly.' }
         'role' { return 'This account isn''t allowed to use the signing policy.' }

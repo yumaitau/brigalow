@@ -1720,10 +1720,22 @@ fn approved_once(viewer: &str) -> PageTemplate {
 }
 /// It's approved, and the timestamp service doesn't answer.
 fn waits_for_a_service(viewer: &str) -> PageTemplate {
+    waits_for("timestamp_unavailable", viewer)
+}
+/// A file whose key was turned off before anybody decided.
+fn ended_without_a_key() -> PageTemplate {
+    let (mut listed, content) = sample(Sample::Waiting);
+    let progress = listed.request.as_mut().unwrap();
+    progress.state = "failed".into();
+    progress.failure = Some("key_off".into());
+    progress.closed_at = Some(NOW);
+    shown(&listed, &content, "priya")
+}
+fn waits_for(what: &str, viewer: &str) -> PageTemplate {
     let (mut listed, content) = sample(Sample::Approved);
     let progress = listed.request.as_mut().unwrap();
     progress.state = "signing".into();
-    progress.failure = Some("timestamp_unavailable".into());
+    progress.failure = Some(what.into());
     progress.closed_at = None;
     shown(&listed, &content, viewer)
 }
@@ -1741,6 +1753,18 @@ fn a_file_that_waits_for_a_service_says_so_and_can_be_stopped() {
         assert!(html.contains(text), "{text}");
     }
     assert!(!html.contains("Copies already on computers"));
+}
+#[test]
+fn a_page_says_which_key_a_file_waits_for_or_lost() {
+    let waits = waits_for("build_record_key_unavailable", "sam").render();
+    let waits = waits.unwrap();
+    assert!(waits.contains("The key for build records is off where your organisation keeps it"));
+    let mut page = ended_without_a_key();
+    let signing = "turned off the signing key";
+    assert!(page.render().unwrap().contains(signing));
+    page.outcome.record_key_off();
+    let html = page.render().unwrap();
+    assert!(html.contains("turned off the key for its build record") && !html.contains(signing));
 }
 #[test]
 fn someone_who_approved_can_change_their_mind_until_its_signed() {
@@ -3138,6 +3162,12 @@ fn pages() -> Vec<(&'static str, String)> {
             page.can_stop = true;
             page.render()
         })),
+        ("script-waiting-record-key", render(waits_for("build_record_key_unavailable", "priya").render())),
+        ("script-record-key-off", {
+            let mut page = ended_without_a_key();
+            page.outcome.record_key_off();
+            render(page.render())
+        }),
         ("script-asked-again", render(asked_again("alex").render())),
         ("script-approval-lapsed", render(asked_again("sam").render())),
         ("script-still-needed", render(asked(true).render())),

@@ -341,6 +341,7 @@ pub(crate) fn describe(entry: &Entry, people: &People) -> (String, String) {
         "request.waiting" => {
             said(match text("reason").as_str() {
                 "revocation_unknown" => "has to wait to get a file signed, because nobody can tell whether the signing certificate was revoked",
+                "build_record_key_unavailable" => "has to wait to get a file signed, because the key for build records is off where it\u{2019}s kept or can\u{2019}t be reached",
                 _ => "has to wait to get a file signed, because a service didn\u{2019}t answer",
             })
         }

@@ -2161,10 +2161,8 @@ pub(crate) async fn never_signed(
     if why.is_some() {
         return Ok(why);
     }
-    // A build upload under an attestation policy also needs its build-record key to be active.
-    // People and API tokens don't get build records, so they aren't blocked when it's turned off.
-    if let Some(req) = request.filter(|r| crate::signing::wants_attestation(r)) {
-        if !attestation_key_on(tenant, req).await? {
+    if let Some(id) = request.and_then(|r| r.record_key()) {
+        if !key_is_on(tenant, id).await? {
             return Ok(Some(
                 "Your organisation has turned off the build-record key it needs.",
             ));
@@ -3517,6 +3515,15 @@ async fn page(
                     page.outcome.works_until(ends.filter(|_| !stamped), now);
                 }
             }
+        }
+    }
+    let ended = listed.request.as_ref().and_then(|r| r.failure.as_deref());
+    if ended == Some("key_off") && outcome::state(&listed) == "failed" {
+        // Two kinds of key end a request the same way. If the one that signs is still on, it was the other.
+        let request = tenant.sign_request(id).await?;
+        let record_key = request.as_ref().and_then(|r| r.record_key());
+        if record_key.is_some() && key_of(&tenant, request.as_ref()).await? {
+            page.outcome.record_key_off();
         }
     }
     // Whoever can see a hold shouldn't also read that the file is about to go.

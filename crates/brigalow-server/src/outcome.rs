@@ -141,6 +141,14 @@ impl Outcome {
         let next = "When your organisation has a new key, upload the original again.";
         self.rows.push((NEXT, text(next)));
     }
+    /// It couldn't be signed because of the key for its build record, and not the one that signs.
+    pub(crate) fn record_key_off(&mut self) {
+        for (label, value) in &mut self.rows {
+            if *label == "Why" {
+                *value = text("Your organisation has turned off the key for its build record.");
+            }
+        }
+    }
     /// The usual checks are done, and this one takes much longer.
     pub fn on_windows(&mut self) {
         self.intro = "The other checks are done, and now it\u{2019}s being tried on Windows. This often takes six minutes, and can take 15 or more if others are ahead of it. You can leave this page.".into();
@@ -310,6 +318,10 @@ fn fault(code: &str) -> (&'static str, bool) {
             true,
         ),
         "timestamp_unavailable" => ("The timestamp service isn\u{2019}t available.", true),
+        "build_record_key_unavailable" => (
+            "The key for build records is off where your organisation keeps it, or can\u{2019}t be reached.",
+            true,
+        ),
         "timestamp_untrusted" => (
             "The timestamp service sent an answer that couldn\u{2019}t be trusted.",
             true,
@@ -1101,6 +1113,7 @@ mod tests {
             "approver_blocked",
             "timestamp_unavailable",
             "timestamp_untrusted",
+            "build_record_key_unavailable",
             "role",
             "claim:repository",
             "attestation_claims_required",

@@ -535,7 +535,7 @@ impl QueueTemplate {
         can().find(|r| r.open_by.is_none()).or_else(|| can().next())
     }
 }
-/// Whether a pending request's signing key (or required build-record key) is no longer active.
+/// Whether a pending request's signing key, or the key for the build record it needs, is no longer active.
 fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
     let sign_off = r
         .key
@@ -543,14 +543,7 @@ fn request_key_off(r: &SignRequest, active: &HashSet<Uuid>) -> bool {
         .map(|k| k.key.id)
         .or_else(|| r.policy.as_ref().map(|p| p.key))
         .is_none_or(|id| !active.contains(&id));
-    if sign_off {
-        return true;
-    }
-    crate::signing::wants_attestation(r)
-        && r.policy
-            .as_ref()
-            .and_then(|p| p.attestation_key)
-            .is_none_or(|id| !active.contains(&id))
+    sign_off || r.record_key().is_some_and(|id| !active.contains(&id))
 }
 /// Puts files from one folder together, where the first one was, so a big folder can't push everything else out
 /// of sight. Each file still needs its own decision. Signable items stay ahead of ones whose signing key is off.

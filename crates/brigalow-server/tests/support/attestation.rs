@@ -7,6 +7,9 @@ use brigalow_core::{intake::WithoutReview, keys::KeyRecord};
 use brigalow_server::intake::{Binding, Service};
 use sha2::{Digest, Sha256};
 
+#[path = "record_keys.rs"]
+mod record_keys;
+
 type Who = (String, String);
 
 const GH_ISSUER: &str = "https://token.actions.githubusercontent.com";
@@ -19,6 +22,7 @@ const COMMIT_ADO: &str = "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b";
 
 struct Site {
     f: Fixture,
+    server: AppState,
     custodian: Who,
     admin: Who,
     author: Who,
@@ -53,7 +57,16 @@ async fn make_attestation_key(f: &Fixture, custodian: &Who, alg: &str) -> KeyRec
 }
 
 async fn build_site(digest: &str) -> Site {
+    site_with(fixture().await, digest, true).await
+}
+/// The same, with keys in a vault that can be turned off there. `open` is whether its policies let people and API tokens in.
+async fn vault_site(open: bool) -> (Site, std::sync::Arc<record_keys::Vault>) {
     let mut f = fixture().await;
+    let vault = record_keys::Vault::new(f.keys.backend.clone());
+    f.keys.backend = vault.clone();
+    (site_with(f, "sha256", open).await, vault)
+}
+async fn site_with(mut f: Fixture, digest: &str, open: bool) -> Site {
     let (org, project) = (f.orgs[0], f.objects[0][0]);
     let custodian = role_session(&f, "att-custodian", vec![Role::KeyCustodian]).await;
     let admin = role_session(&f, "att-admin", vec![Role::OrgAdmin]).await;
@@ -85,11 +98,7 @@ async fn build_site(digest: &str) -> Site {
         ("att-auto", Value::Null, auto_attest.key.id),
         ("att-review", review, review_attest.key.id),
     ] {
-        let made = json_as(
-            &f,
-            &policies,
-            &admin,
-            json!({
+        let mut new = json!({
                 "name": name,
                 "key": sign_key_id,
                 "purpose": "intake",
@@ -100,9 +109,11 @@ async fn build_site(digest: &str) -> Site {
                 "attestation": true,
                 "attestation_key": att_key,
                 "digest": digest,
-            }),
-        )
-        .await;
+        });
+        if open {
+            new["people_and_tokens"] = json!(true);
+        }
+        let made = json_as(&f, &policies, &admin, new).await;
         assert_eq!(made.0, 201, "{name}: {}", made.2);
         let made: Value = serde_json::from_str(&made.2).unwrap();
         policy_ids.push(made["id"].as_str().unwrap().parse::<Uuid>().unwrap());
@@ -162,10 +173,12 @@ async fn build_site(digest: &str) -> Site {
         }),
     ));
     f.identity = Identity::new(trusted, Mode::Lab).unwrap();
-    f.router = application(super::intake::state(&f, service));
+    let server = super::intake::state(&f, service);
+    f.router = application(server.clone());
 
     Site {
         f,
+        server,
         custodian,
         admin,
         author,
@@ -759,6 +772,7 @@ async fn at_att_02_build_records_for_uploaded_files() {
     .await;
     let fail_build_status = settle(&s.f, &s.admin, fail_build_id).await;
     assert_eq!(fail_build_status["status"], "failed");
+    assert_eq!(fail_build_status["failure"], "key_off");
     assert_eq!(
         api_get(
             &s.f,
@@ -888,7 +902,7 @@ async fn at_att_02_web_form_timestamps_macros_and_retention() {
         }
     };
     let (st, body) = post_policy(format!(
-        "csrf={}&name=web-att-auto&key={sign_key_id}&timestamp=required&digest=sha384&review=none&attestation_key={}",
+        "csrf={}&name=web-att-auto&key={sign_key_id}&timestamp=required&digest=sha384&review=none&people_and_tokens=yes&attestation_key={}",
         admin.1, auto_attest.key.id
     ))
     .await;
@@ -914,7 +928,7 @@ async fn at_att_02_web_form_timestamps_macros_and_retention() {
 
     // Create the review policy via the Web UI form too (for macros + waiting build/human checks).
     let (st, body) = post_policy(format!(
-        "csrf={}&name=web-att-review&key={sign_key_id}&timestamp=disabled&digest=sha256&review=anyone&required=1&hours=24&attestation_key={}",
+        "csrf={}&name=web-att-review&key={sign_key_id}&timestamp=disabled&digest=sha256&review=anyone&required=1&hours=24&people_and_tokens=yes&attestation_key={}",
         admin.1, review_attest.key.id
     ))
     .await;
@@ -934,6 +948,24 @@ async fn at_att_02_web_form_timestamps_macros_and_retention() {
         .2,
     )
     .unwrap();
+
+    // Without the tick, the policy is only for builds, and nothing about that is kept.
+    assert!(auto_pol.people_and_tokens);
+    let strict_attest = make_attestation_key(&f, &custodian, "p256").await;
+    let (st, body) = post_policy(format!(
+        "csrf={}&name=web-att-strict&key={sign_key_id}&timestamp=disabled&digest=sha256&review=none&attestation_key={}",
+        admin.1, strict_attest.key.id
+    ))
+    .await;
+    assert_eq!(st, 303, "{body}");
+    let strict: Value = sqlx::query_scalar(
+        "SELECT record::jsonb FROM brigalow.policies WHERE org_id=$1 AND name='web-att-strict'",
+    )
+    .bind(org)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert!(strict["attestation"] == true && strict.get("people_and_tokens").is_none());
 
     // Duplicate attestation key is also rejected by propose_policy (two-person mode).
     let mut dup_prop = auto_pol.clone();
@@ -1108,9 +1140,10 @@ async fn at_att_02_web_form_timestamps_macros_and_retention() {
     )
     .bind(org)
     .bind(ts_id)
-    .execute(&f.admin)
+    .execute(&mut *early)
     .await
     .unwrap();
+    early.commit().await.unwrap();
     assert_eq!(
         api_get(
             &f,
@@ -1138,6 +1171,11 @@ async fn at_att_02_web_form_timestamps_macros_and_retention() {
     )
     .unwrap();
     assert_eq!(del_status["has_attestation"], false);
+    let path = format!("/v1/orgs/{org}/requests/{ts_id}");
+    let (st, _, del_req) = fetch(&f, &admin, &path).await;
+    assert_eq!(st, 200);
+    let del_req: Value = serde_json::from_slice(&del_req).unwrap();
+    assert!(del_req["attestation"].is_null() && !del_req["output"].is_null());
 
     // 5. Waiting build vs waiting human when review policy's attestation key is disabled.
     let wait_build_id = api_upload(&f, &gh_token, "name=Wait-Build.ps1", b"RISKY build\r\n").await;

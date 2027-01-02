@@ -448,6 +448,11 @@ impl Tenant {
                 request.key = Some(key);
                 let gating = !policy.gates.is_empty();
                 request.policy = Some(policy);
+                if let (None, Some(id)) = (&request.failure, request.record_key()) {
+                    if self.any_off(&mut tx, &[id]).await? {
+                        request.failure = Some("key_off".into());
+                    }
+                }
                 if request.failure.is_none()
                     && !gating
                     && !self.claim_window(&mut tx, &mut request, now).await?
@@ -785,8 +790,37 @@ impl Tenant {
         Ok(rows)
     }
 }
+impl Tenant {
+    /// Requests that wait for a decision and need a build record, whose key for those has been turned off. Only the ones in this
+    /// folder, if it's given. People's and API tokens' files under the same policy get no record, so they aren't here.
+    pub(crate) async fn without_a_record_key(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        folder: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, Error> {
+        type Row = (Uuid, Json<Option<Policy>>, Json<Option<Principal>>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT r.id, coalesce(r.record->'policy','null'::jsonb), coalesce(r.record->'principal','null'::jsonb)
+             FROM brigalow.sign_requests r
+             JOIN brigalow.signing_keys k ON k.org_id=r.org_id AND k.id=(r.record->'policy'->>'attestation_key')::uuid
+             WHERE r.org_id=$1 AND r.state='awaiting_approval' AND k.record->>'state' IN ('disabled','retired')
+               AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM brigalow.folder_files p
+                   WHERE p.org_id=r.org_id AND p.folder_id=$2 AND p.intake_id=r.id))
+             ORDER BY r.id",
+        )
+        .bind(self.org_id)
+        .bind(folder)
+        .fetch_all(&mut **tx)
+        .await?;
+        let needs = |(id, policy, sender): Row| {
+            let key = policy.0?.record_key_for(sender.0.as_ref());
+            key.map(|_| id)
+        };
+        Ok(rows.into_iter().filter_map(needs).collect())
+    }
+}
 impl Whole {
-    /// Closes requests that can never be signed, because their key has been turned off or its certificate has ended, and
+    /// Closes requests that can never be signed, because a key they need has been turned off or its certificate has ended, and
     /// returns them. Neither can be undone. Left waiting, reviewers had to reject them to clear their lists, and a build
     /// took that to mean that somebody had said no to the file, so it was never sent again with the new key.
     pub async fn close_unsignable(&self, ended: &[Uuid]) -> Result<Vec<SignRequest>, Error> {
@@ -794,6 +828,7 @@ impl Whole {
             WHERE k.org_id=r.org_id AND k.id=coalesce((r.record->'key'->'key'->>'id')::uuid, (r.record->'policy'->>'key')::uuid)
               AND (k.record->>'state' IN ('disabled','retired') OR k.id=ANY($2)))";
         let mut tx = self.begin().await?;
+        let no_record = self.without_a_record_key(&mut tx, None).await?;
         let any: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT EXISTS (SELECT 1 FROM brigalow.sign_requests r WHERE {DEAD})"
         )))
@@ -801,16 +836,19 @@ impl Whole {
         .bind(ended)
         .fetch_one(&mut *tx)
         .await?;
-        if !any {
+        if !any && no_record.is_empty() {
             tx.commit().await?;
             return Ok(vec![]);
         }
         self.lock_audit(&mut tx).await?;
         let rows: Vec<Json<SignRequest>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT r.record FROM brigalow.sign_requests r WHERE {DEAD} ORDER BY r.id LIMIT 100 FOR UPDATE OF r"
+            "SELECT r.record FROM brigalow.sign_requests r
+             WHERE ({DEAD}) OR (r.org_id=$1 AND r.state='awaiting_approval' AND r.id=ANY($3))
+             ORDER BY r.id LIMIT 100 FOR UPDATE OF r"
         )))
         .bind(self.org_id)
         .bind(ended)
+        .bind(&no_record)
         .fetch_all(&mut *tx)
         .await?;
         let mut closed = vec![];

@@ -536,9 +536,10 @@ fn request_key_id(request: &SignRequest) -> Option<Uuid> {
         (None, None) => None,
     }
 }
-/// Whether a request's signing key is in the set of currently active keys.
+/// Whether a request's signing key is in the set of currently active keys, and the key for its build record, if it needs one.
 fn request_key_active(request: &SignRequest, active: &BTreeSet<Uuid>) -> bool {
     request_key_id(request).is_some_and(|id| active.contains(&id))
+        && request.record_key().is_none_or(|id| active.contains(&id))
 }
 async fn request_key_is_active(
     tenant: &Whole,
@@ -547,9 +548,40 @@ async fn request_key_is_active(
     let Some(key_id) = request_key_id(request) else {
         return Ok(false);
     };
-    Ok(tenant.key(key_id).await?.is_some_and(|k| {
+    let works = |k: brigalow_core::keys::KeyRecord| {
         k.state == KeyState::Active && !crate::manage::has_ended(&k, crate::auth::now())
-    }))
+    };
+    for id in [Some(key_id), request.record_key()].into_iter().flatten() {
+        if !tenant.key(id).await?.is_some_and(works) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+/// Whether a key that signs files or build records is off in the vault right now. Asking for its public key makes the vault look
+/// again at one that was off, and it may be back. Nobody has to hear about a key that's only for tests.
+async fn off_in_vault(
+    state: &AppState,
+    tenant: &Whole,
+    id: Uuid,
+) -> Result<Option<brigalow_core::keys::KeyRecord>, brigalow_store::Error> {
+    let Some(service) = &state.keys else {
+        return Ok(None);
+    };
+    let ours = |k: &brigalow_core::keys::KeyRecord| {
+        k.state == KeyState::Active && k.backend == service.id && k.key.purpose != Purpose::Test
+    };
+    let Some(record) = tenant.key(id).await?.filter(ours) else {
+        return Ok(None);
+    };
+    let (backend, key) = (service.backend.clone(), record.key.clone());
+    let off = tokio::task::spawn_blocking(move || {
+        let _ = backend.public_key(&key);
+        backend.off_where_kept().contains(&key.id)
+    });
+    // If nobody can tell, the vault's last word stands.
+    let off = off.await.unwrap_or(true);
+    Ok(off.then_some(record))
 }
 impl Mailer {
     /// Works out who needs telling about what. Safe to repeat: each reason is only ever queued once.

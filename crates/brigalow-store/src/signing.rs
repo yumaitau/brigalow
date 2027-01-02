@@ -120,17 +120,10 @@ impl Whole {
         }
         // The request has the key as it was when it was made. Turning a key off takes the same lock as this, so no
         // request is claimed after that. The HSM may not refuse by itself: Brigalow can't turn a key off in Azure.
-        let key = request.key.as_ref().map(|k| k.key.id);
-        if let Some(key) = key.filter(|_| request.state == RequestState::Signing) {
-            let off: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM brigalow.signing_keys
-                 WHERE org_id=$1 AND id=$2 AND record->>'state' IN ('disabled','retired'))",
-            )
-            .bind(self.org_id)
-            .bind(key)
-            .fetch_one(&mut *tx)
-            .await?;
-            if off {
+        if request.state == RequestState::Signing {
+            let key = request.key.as_ref().map(|k| k.key.id);
+            let keys: Vec<Uuid> = key.into_iter().chain(request.record_key()).collect();
+            if self.any_off(&mut tx, &keys).await? {
                 request.failure = Some("key_off".into());
                 request.state = RequestState::Rejected;
                 self.persist_request(&mut tx, &request, "system", "request.rejected")
@@ -224,6 +217,21 @@ impl Whole {
     }
 }
 impl Tenant {
+    /// Whether any of these keys has been turned off in Brigalow, which is for good.
+    pub(crate) async fn any_off(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        keys: &[Uuid],
+    ) -> Result<bool, Error> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM brigalow.signing_keys
+             WHERE org_id=$1 AND id=ANY($2) AND record->>'state' IN ('disabled','retired'))",
+        )
+        .bind(self.org_id)
+        .bind(keys)
+        .fetch_one(&mut **tx)
+        .await?)
+    }
     pub async fn policy(&self, id: Uuid) -> Result<Option<Policy>, Error> {
         let mut tx = self.begin().await?;
         let row: Option<Option<Json<Policy>>> =
@@ -616,6 +624,13 @@ impl Tenant {
                     request.failure = Some("algorithm".into());
                 } else {
                     request.failure = policy.authorise(&key.0, p, lab).err();
+                }
+                // Nobody should have to read a file that can't get its build record any more.
+                let record_key = policy.record_key_for(Some(p));
+                if let (None, Some(id)) = (&request.failure, record_key) {
+                    if self.any_off(&mut tx, &[id]).await? {
+                        request.failure = Some("key_off".into());
+                    }
                 }
                 request.key = Some(key.0);
             } else {

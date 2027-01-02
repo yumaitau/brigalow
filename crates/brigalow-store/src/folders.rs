@@ -411,7 +411,8 @@ impl Tenant {
         tx.commit().await?;
         Ok(placed)
     }
-    /// Uploads in a folder whose signing request is signed or awaiting approval, but whose signing key is no longer active.
+    /// Uploads in a folder whose signing request is signed or awaiting approval, but whose signing key is no longer active. Ones
+    /// that wait can also need a key for their build record. What's signed can still be downloaded without that one.
     /// `ended` has the active keys whose certificates have expired. They can't sign what's waiting, but what they signed
     /// can still be downloaded.
     pub async fn folder_key_off(
@@ -439,8 +440,9 @@ impl Tenant {
         .bind(ended)
         .fetch_all(&mut *tx)
         .await?;
+        let no_record = self.without_a_record_key(&mut tx, Some(folder)).await?;
         tx.commit().await?;
-        Ok(rows.into_iter().collect())
+        Ok(rows.into_iter().chain(no_record).collect())
     }
     /// The ticket or change number that came with each upload, for the ones that had one.
     pub async fn tickets(&self, uploads: &[Uuid]) -> Result<HashMap<Uuid, String>, Error> {

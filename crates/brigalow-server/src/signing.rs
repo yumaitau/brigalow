@@ -9,7 +9,7 @@ use axum::{
     Json,
 };
 use brigalow_core::{
-    keys::Algorithm,
+    keys::{Algorithm, KeyRecord, KeyState},
     policy::{Format, Policy, RequestState, SignRequest, Submission, Timestamp},
     rbac::{Action, Principal, Scope},
     Purpose,
@@ -389,6 +389,7 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             let away = match e {
                 Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => Some(NO_TIMESTAMP),
                 Unsigned::Key(Crypto::Backend) => Some("signing_unavailable"),
+                Unsigned::RecordKey(Crypto::Backend) => Some(NO_RECORD_KEY),
                 Unsigned::NoList => Some("revocation_unknown"),
                 _ => None,
             };
@@ -410,11 +411,15 @@ async fn run_job(state: &AppState, org: Uuid, id: Uuid) -> Result<Option<SignReq
             request.state = RequestState::Failed;
             let key = request.key.as_ref();
             let ended = || key.is_some_and(|k| crate::manage::has_ended(k, crate::auth::now()));
+            let policy = request.policy.as_ref();
+            let upload = policy.is_some_and(|p| p.purpose == Purpose::Intake);
             let code = match e {
                 Unsigned::Changed => "record_changed",
                 Unsigned::ApproverBlocked => "approver_blocked",
                 Unsigned::Revoked => "certificate_revoked",
                 Unsigned::NoList => "revocation_unknown",
+                Unsigned::RecordKeyOff => "key_off",
+                Unsigned::RecordKey(Crypto::Backend) if upload => NO_RECORD_KEY,
                 Unsigned::Timestamp(Crypto::Backend | Crypto::Unavailable) => {
                     "timestamp_unavailable"
                 }
@@ -471,6 +476,8 @@ async fn may_use_key(
 }
 /// What a file is waiting for, when the timestamp service doesn't answer.
 const NO_TIMESTAMP: &str = "timestamp_unavailable";
+/// The same when the key for build records is off where it's kept, or can't be reached.
+const NO_RECORD_KEY: &str = "build_record_key_unavailable";
 /// Whether a file that waited for a timestamp would have to again. This asks with a made-up signature first, so the signing
 /// key isn't used each time only to find out.
 async fn still_away(state: &AppState, request: &SignRequest, stamped: &mut Stamped) -> bool {
@@ -672,6 +679,10 @@ enum Unsigned {
     Key(#[from] brigalow_crypto::Error),
     #[error("timestamp: {0}")]
     Timestamp(brigalow_crypto::Error),
+    #[error("key for build records: {0}")]
+    RecordKey(brigalow_crypto::Error),
+    #[error("the key for build records has been turned off")]
+    RecordKeyOff,
     #[error("the request doesn't match what was uploaded and approved")]
     Changed,
     #[error("someone who approved it has been blocked, or has lost the role, since")]
@@ -759,13 +770,12 @@ async fn unchanged(
 async fn attestor(
     state: &AppState,
     request: &SignRequest,
-) -> std::result::Result<brigalow_core::keys::KeyRecord, brigalow_crypto::Error> {
+) -> std::result::Result<KeyRecord, Unsigned> {
     use brigalow_crypto::Error;
     let service = state.keys.as_ref().ok_or(Error::Unavailable)?;
     let key = request.key.as_ref().ok_or(Error::Unavailable)?;
-    let policy = request.policy.as_ref().ok_or(Error::Unavailable)?;
     let org = request.principal.as_ref().ok_or(Error::Unavailable)?.org_id;
-    let id = policy.attestation_key.ok_or(Error::Unavailable)?;
+    let id = request.record_key().ok_or(Error::Unavailable)?;
     let tenant = state.store.whole(org, Why::Signing);
     // Not for as long as the rest: this can come between signing something and saving it.
     let record = persist(|| tenant.key(id), &SAVE_AGAIN[..5])
@@ -773,33 +783,31 @@ async fn attestor(
         .0
         .map_err(|_| Error::Unavailable)?
         .ok_or(Error::Unavailable)?;
+    if matches!(record.state, KeyState::Disabled | KeyState::Retired) {
+        return Err(Unsigned::RecordKeyOff);
+    }
     if !record.can_attest(request.project)
         || record.backend != service.id
         || record.key.id == key.key.id
         || record.public_key == key.public_key
     {
-        return Err(Error::Unavailable);
+        return Err(Error::Unavailable.into());
     }
     Ok(record)
 }
-/// Whether this signing request needs a signed build record.
-/// For digest policies, every request under an attestation policy needs one.
-/// For upload policies, only verified build systems get one; humans and API tokens do not.
-pub(crate) fn wants_attestation(request: &SignRequest) -> bool {
-    let Some(policy) = request.policy.as_ref() else {
-        return false;
-    };
-    if !policy.attestation {
-        return false;
+/// Whether the key for build records is there and on where it's kept. Asking for its public key signs nothing.
+async fn answers(
+    service: &crate::keys::KeyService,
+    attestor: &KeyRecord,
+) -> std::result::Result<(), Unsigned> {
+    use brigalow_crypto::Error;
+    let (backend, key) = (service.backend.clone(), attestor.key.clone());
+    let public = tokio::task::spawn_blocking(move || backend.public_key(&key)).await;
+    let public = public.map_err(|_| Error::Backend).and_then(|p| p);
+    match public.map_err(Unsigned::RecordKey)? == attestor.public_key {
+        true => Ok(()),
+        false => Err(Unsigned::RecordKey(Error::Unavailable)),
     }
-    if policy.purpose != Purpose::Intake {
-        return true;
-    }
-    request
-        .principal
-        .as_ref()
-        .and_then(brigalow_core::build::Build::of)
-        .is_some()
 }
 async fn produce(
     state: &AppState,
@@ -837,10 +845,10 @@ async fn produce(
             return Err(Error::Certificate.into());
         }
     }
-    let attests = wants_attestation(request);
+    let attests = request.record_key().is_some();
     if attests {
-        // Before the file is signed, so a wrong setting doesn't leave a signature that can't be attested.
-        attestor(state, request).await?;
+        // Before the file is signed, or each try would make another signature and timestamp, and throw them away.
+        answers(service, &attestor(state, request).await?).await?;
     }
     let backend = service.backend.clone();
     let record = key;
@@ -951,7 +959,6 @@ async fn produce(
                 )
             })
             .await
-            .map_err(|_| Error::Backend)??
         } else {
             tokio::task::spawn_blocking(move || {
                 if backend.public_key(&attestor.key)? != attestor.public_key {
@@ -960,9 +967,9 @@ async fn produce(
                 brigalow_crypto::attestation::provenance(backend.as_ref(), &attestor.key, &request)
             })
             .await
-            .map_err(|_| Error::Backend)??
         };
-        Some(envelope)
+        let envelope = envelope.map_err(|_| Error::Backend).and_then(|e| e);
+        Some(envelope.map_err(Unsigned::RecordKey)?)
     } else {
         None
     };
