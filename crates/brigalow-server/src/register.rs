@@ -362,6 +362,8 @@ pub(crate) struct RegisterTemplate {
     pub shell: Shell,
     /// Whether this is everyone's files, or only the reader's.
     pub all: bool,
+    /// Whether they can open Numbers for a period and Who approves whom, for the whole organisation or for a project.
+    pub audits: bool,
     pub search: String,
     pub from: String,
     pub to: String,
@@ -534,6 +536,7 @@ pub async fn page(
     let page = RegisterTemplate {
         shell: Shell::load(&state, org, &session, "scripts").await?,
         all: p.sees_others(),
+        audits: p.allows_somewhere(Action::Audit),
         read: read.map_or("all", |r| r.1),
         groups: query.read.groups(asks),
         owner: query.owner(),
@@ -1086,9 +1089,11 @@ pub async fn export(
 pub(crate) fn sample(shell: Shell, entries: Vec<Entry>, read: &'static str) -> RegisterTemplate {
     let chosen = Read::EVERY.iter().find(|(_, name, _)| *name == read);
     let chosen = chosen.map_or(Read::All, |(r, ..)| *r);
+    let audits = shell.can_audit;
     RegisterTemplate {
         shell,
         all: true,
+        audits,
         search: String::new(),
         from: String::new(),
         to: String::new(),

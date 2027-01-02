@@ -6914,6 +6914,45 @@ fn dates_in_use_show_and_come_off() {
     let plain = page("signed-files");
     assert!(!plain.contains("in use</span>") && !plain.contains("class=\"chips\""));
 }
+#[test]
+fn a_project_auditor_sees_numbers_and_reviewers_without_org_wide_audit_links() {
+    let entry = crate::register::Entry {
+        id: Uuid::from_u128(1),
+        name: "Restart-IIS.ps1".into(),
+        path: None,
+        source: None,
+        signed: Some(When(NOW - 90_000)),
+        approved_by: Some("Alex Chen".into()),
+        who: "Sam Riley".into(),
+        build: None,
+        reference: None,
+        deleted: false,
+        since: Some(crate::intake::NOW_BLOCKED),
+        later: None,
+        owner: None,
+        due: None,
+    };
+    let mut page = crate::register::sample(shell("scripts"), vec![entry], "blocked");
+    page.audits = true;
+    page.total = 1;
+    let html = page.render().unwrap();
+    assert!(html.contains("/signed/numbers"));
+    assert!(html.contains("/signed/reviewers"));
+    assert!(!html.contains("/signed/block-list"));
+    assert!(!html.contains("/help/audit#block-list"));
+    // Somebody without Auditor anywhere sees neither button.
+    page.audits = false;
+    let html = page.render().unwrap();
+    assert!(!html.contains("/signed/numbers"));
+    assert!(!html.contains("/signed/reviewers"));
+    // An organisation-wide auditor sees the block list too.
+    let mut wide = crate::register::sample(administrator("scripts"), vec![], "blocked");
+    wide.total = 1;
+    let html = wide.render().unwrap();
+    assert!(html.contains("/signed/numbers"));
+    assert!(html.contains("/signed/reviewers"));
+    assert!(html.contains("/signed/block-list"));
+}
 /// Consistent type is a rule in design.md, so it is checked instead of remembered.
 #[test]
 fn type_comes_only_from_the_shared_scale() {

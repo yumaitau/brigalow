@@ -98,6 +98,10 @@ async fn at_team_13_no_link_leads_somebody_in_a_team_to_a_refusal() {
     for (name, wide, inside) in kinds {
         let cookie = somebody(&with, name, wide, &inside).await;
         let home = format!("/orgs/{}", B.org());
+        let audits_somewhere = wide
+            .iter()
+            .chain(inside.iter().map(|(r, _)| r))
+            .any(|r| matches!(r, Role::OrgAdmin | Role::Auditor));
         let start = [
             "",
             "/scripts",
@@ -135,7 +139,21 @@ async fn at_team_13_no_link_leads_somebody_in_a_team_to_a_refusal() {
                     "{name}: {path} says who can see everyone\u{2019}s files"
                 ));
             }
-            left.extend(links(&text).into_iter().map(|l| (l, path.clone())));
+            let found = links(&text);
+            if path == format!("{home}/signed") {
+                for page in ["numbers", "reviewers"] {
+                    let link = format!("{home}/signed/{page}");
+                    if found.contains(&link) != audits_somewhere {
+                        let says = if audits_somewhere {
+                            "doesn\u{2019}t"
+                        } else {
+                            "shouldn\u{2019}t"
+                        };
+                        wrong.push(format!("{name}: {path} {says} link to {link}"));
+                    }
+                }
+            }
+            left.extend(found.into_iter().map(|l| (l, path.clone())));
         }
         assert!(seen.len() > 15, "{name} only found {seen:?}");
     }

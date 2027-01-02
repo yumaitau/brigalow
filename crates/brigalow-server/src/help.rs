@@ -559,8 +559,8 @@ fn opens(page: &str, p: &Principal) -> bool {
         "users" => p.allows(Action::ManageIdentity),
         "keys" | "policies" => crate::manage::may_see(p),
         "audit" | "siem" | "threats" | "email" | "retention" => p.allows(Action::Audit),
-        // An auditor in a team sees the numbers for that team.
-        "signed/numbers" => p.allows_somewhere(Action::Audit),
+        // An auditor in a team sees the numbers and reviewer pairs for that team.
+        "signed/numbers" | "signed/reviewers" => p.allows_somewhere(Action::Audit),
         _ => true,
     }
 }
