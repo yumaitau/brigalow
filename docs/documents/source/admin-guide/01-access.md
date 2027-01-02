@@ -439,6 +439,8 @@ Administrators and project administrators can make policies. Only whoever runs t
 | **How many must approve** | 1 to start. Use 2 if what you sign reaches important systems. The number applies to every kind of file that uses the policy. Programs and Office files can have one of their own |
 | **Hours they have to decide** | 168, which is a week and the longest allowed |
 | **Only these pipelines** | Leave it empty for uploaded files. Section 12 covers pipelines |
+| **Key for build records** | Only there if somebody has made a key for that. Leave it on None, unless you want a signed record of each build that sends a file |
+| **People and API tokens can use this policy too** | Beside that key. Keep it ticked if anybody uploads files themselves. Theirs are signed without a build record. Without the tick, they're refused |
 
 One rejection always stops a request, however many people must approve.
 

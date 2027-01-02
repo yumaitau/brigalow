@@ -398,6 +398,8 @@ Nothing has to be set up. The page of a file that a build sent has **Where it ca
 
 Brigalow can sign an in-toto / SLSA provenance record (a DSSE JSON file) for every uploaded file that came from a trusted GitHub Actions, GitLab CI or Azure DevOps pipeline. This is off by default. It records the SHA-256 of the signed file, the SHA-256 of the unsigned upload, and the repository, commit, branch or tag, and workflow that the build system signed.
 
+**It can't be turned on for a site on Azure yet.** The deployment tool can't make a key for build records, and Brigalow can't make one in Azure Key Vault itself. It works where Brigalow makes its own keys, such as in an HSM on your own servers.
+
 It doesn't prove that Brigalow watched the build or checked out the source. It proves which build identity Brigalow verified when the file was uploaded.
 
 ### Who may set it up and use it
@@ -409,8 +411,19 @@ It doesn't prove that Brigalow watched the build or checked out the source. It p
 ### Turn it on
 
 1. Sign in as a key custodian and create an active, online key with purpose **Build records** (`attestation`) in the project, using the same backend as the upload signing key.
-2. Sign in as an administrator and create the upload policy with `attestation: true` and `attestation_key` set to that key's UUID (or choose it under **Key for build records** on **Policies**). Policies can't be changed after creation, so use a new policy name and point your project's upload settings (and `pipelines.json` for automatic builds) at it.
+2. Sign in as an administrator and create the upload policy with `attestation: true` and `attestation_key` set to that key's UUID (or choose it under **Key for build records** on **Policies**). Decide at the same time who else can use the policy, as below. Policies can't be changed after creation, so use a new policy name and point your project's upload settings (and `pipelines.json` for automatic builds) at it.
 3. Run the pipeline with its short-lived OIDC identity. Once the file is signed, **Where it came from** on the file's page notes the attestation key, and **Download build record** appears beside **Download signed ...**.
+
+### Who else can use the policy
+
+A policy for uploads with a key for build records can also take files from people and API tokens. Those files get no build record. You choose when you make the policy:
+
+| On **Policies** | In the API | What happens |
+| --- | --- | --- |
+| **People and API tokens can use this policy too** is ticked, as it is when you open the form | `"people_and_tokens": true` | Files from builds get a build record. Files from people and API tokens are signed without one |
+| Not ticked | Left out, or `false` | Only builds can use it. Files from people and API tokens are refused after the checks, with `attestation_claims_required` |
+
+If people upload to the same project, keep the tick, or their files can't be signed. The setting means nothing without a key for build records, and the API refuses it there.
 
 ### Download and verify a build record
 
@@ -429,24 +442,30 @@ To check the build record independently, have an administrator, project administ
 
 ### Limits
 
-- **People and API tokens don't get build records.** They can still upload under an upload policy that has a build-record key; Brigalow signs their files as usual, `has_attestation` is `false`, and `/attestation` returns 404.
+- **People and API tokens don't get build records.** If the policy lets them use it, Brigalow signs their files as usual, `has_attestation` is `false`, and `/attestation` returns 404.
 - **One key per policy.** You can't share one attestation key between two policies.
-- **Stopped, disabled or deleted files.** If a file is stopped, named on a threat list, or its signing key or attestation key is turned off, `/attestation` returns 409 and `has_attestation` becomes `false` (`GET /v1/orgs/$ORG/requests/$ID` also omits `attestation`). Once retention deletes a file, `/attestation` returns 410 Gone and `has_attestation` becomes `false`.
+- **Stopped, disabled or deleted files.** If a file is stopped, named on a threat list, or its signing key or attestation key is turned off in Brigalow, `/attestation` returns 409 and `has_attestation` becomes `false`. Once retention deletes a file, `/attestation` returns 410 Gone and `has_attestation` becomes `false`. In all of these, `GET /v1/orgs/$ORG/requests/$ID` leaves out `attestation` too.
 - **SHA-384 and SHA-512 upload policies work.** The build record's subject is always the SHA-256 of the downloaded signed file, even when Authenticode signs with SHA-384 or SHA-512.
 
 ### When something goes wrong
 
 | Symptom | Cause and what to do |
 | --- | --- |
-| Build upload fails with `attestation_claims_required` | The build system's OIDC token missed one of the required claims (`iss`, `sub`, repository, commit, or workflow/pipeline name). Check the pipeline's OIDC settings; user-supplied ticket or origin fields are never used instead. |
-| Build upload fails to sign (`signing_or_timestamp_failed`) while human uploads still work | The policy's attestation key is disabled, retired, or unreachable in the backend. A key custodian should check the attestation key on **Keys** (and **Policies** flags the policy). Nothing is signed for builds until it's active again. |
-| `/attestation` returns 404 on a signed file | The file was uploaded by a person or an API token, or under a policy without a build-record key. |
+| A build's upload fails with `attestation_claims_required` | The build system's OIDC token missed one of the required claims (`iss`, `sub`, repository, commit, or workflow/pipeline name). Check the pipeline's OIDC settings; user-supplied ticket or origin fields are never used instead. |
+| A person's or an API token's upload fails with `attestation_claims_required` | The policy is only for builds. Make a new policy with **People and API tokens can use this policy too** ticked, and a new key for build records, and switch uploads to it. |
+| Files from builds wait, and the page and `waiting_for` say that the key for build records is off or can't be reached | Somebody turned the key off where it's kept, or that place doesn't answer. **Turn the key on there.** Brigalow tries for up to a day, signs what waits within about ten minutes, and nobody has to approve it again. After a day, the file fails with `build_record_key_unavailable` and has to be sent again. Nothing is signed while it waits. People's files go on as usual. |
+| Files from builds fail with `key_off`, while people's are still signed | Somebody disabled or retired the key for build records in Brigalow, and **Policies** says so. **That's final.** Make a new key and a new policy, and switch uploads to it. Files that waited for a reviewer are closed, and the next run sends them again. |
+| `/attestation` returns 404 on a signed file | The file was uploaded by a person or an API token, or under a policy without a build-record key. Or version 1.122 signed it: see *Upgrading* below. |
 | `/attestation` returns 409 | The file isn't signed yet, was stopped, is on a threat list, or its signing key or attestation key has been turned off. |
 | `/attestation` returns 410 | Retention has deleted the file, so neither the signed file nor its build record can be downloaded. |
 
 ### Upgrading
 
-Existing upload policies have `attestation: false` by default and keep working unchanged. Previously signed files don't gain build records retroactively. The `GET /v1/orgs/{org}/scripts/{id}` response adds `has_attestation` (boolean), which existing clients such as `Send-ForSigning.ps1` ignore safely.
+Existing policies keep working unchanged, and nothing gets a build record by itself. Previously signed files don't gain one either. The `GET /v1/orgs/{org}/scripts/{id}` response adds `has_attestation` (boolean), which existing clients such as `Send-ForSigning.ps1` ignore safely.
+
+- **An upload policy that already has a key for build records** still refuses people and API tokens, as 1.122 did. To let them in, make a new policy.
+- **Records that 1.122 made for uploads aren't offered for download.** They have the hash that was signed, and not the SHA-256 of the file that people download, so nobody can compare them with it. They're still in `GET /v1/orgs/{org}/requests/{id}`, as before. Send the file again for a record that can be checked.
+- **Don't make a policy that lets people and API tokens in while an old copy of Brigalow is still running** on the same database. That version can't read it, and its pages such as **Policies** and **Approvals** would stop working. To go back to 1.122, you need the copy of the database from before the upgrade (SOP 14).
 
 ### Keep the pipeline itself safe
 

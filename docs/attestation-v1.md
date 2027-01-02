@@ -23,7 +23,7 @@ Brigalow reads source and workflow claims only from the build system's verified 
 All five required claims (`iss`, `sub`, repository, commit, and workflow) must be non-empty.
 
 - **Digest policies (`test` and `release`):** every submission must carry verified build claims. API tokens and human identities can't submit to an attestation-enabled digest policy.
-- **Upload policies (`intake`):** a verified build pipeline must carry all five required claims, or the request fails closed (`attestation_claims_required`). People signed in to the browser and API tokens can still upload under the same policy, and Brigalow signs their files without producing a build record (`attestation` is absent).
+- **Upload policies (`intake`):** a verified build pipeline must carry all five required claims, or the request fails closed (`attestation_claims_required`). People signed in to the browser and API tokens are refused the same way, unless the policy has `people_and_tokens: true`. Then Brigalow signs their files without producing a build record (`attestation` is absent).
 
 ## Statement format
 
@@ -46,6 +46,8 @@ The SLSA provenance v1 predicate includes:
 
 The DSSE payload type is `application/vnd.in-toto+json`. Signatures cover the standard pre-authentication encoding `DSSEv1 <type-byte-length> <type> <payload-byte-length> <payload>`, with single ASCII spaces between components and decimal lengths. Payload and signature use standard Base64; `keyid` is the dedicated attestation key UUID. RSA uses PKCS#1 v1.5/SHA-256, P-256 uses ECDSA/SHA-256 (DER), and Ed25519 signs the whole PAE message. These use the existing RustCrypto/HSM backend, with no private-key export.
 
+Before anything is signed, Brigalow asks the key backend for the attestation key's public key and compares it with the one it knows. If the key is off or doesn't answer there, no artifact signature is made: an upload waits for up to a day (`build_record_key_unavailable`), and a digest request fails. For an upload, the sender in the saved request also has to be the one in the upload's own entry, or the request fails with `record_changed`.
+
 The server commits the envelope in `attestation` only after all required checks, artifact signing, timestamping and envelope signing succeed. A failure returns neither signature nor envelope. `brig sign` writes `<output>.dsse.json` alongside its signature, without overwriting existing files. One authorised signing request may produce the artifact signature and its provenance signature; a release-window cap counts authorised requests, not low-level HSM operations.
 
 ## Downloading build records for uploaded files
@@ -56,7 +58,9 @@ Once an uploaded file from a verified build is signed, anyone who can download t
 - API: `GET /v1/orgs/{org}/scripts/{id}/attestation`.
 - Status API (`GET /v1/orgs/{org}/scripts/{id}`): `has_attestation` is `true` only while the file is signed, downloadable and has a build record.
 
-If the file isn't signed, has been stopped, is on a threat list, or its signing key or attestation key has been disabled, the attestation route returns HTTP 409 (and `GET /v1/orgs/{org}/requests/{id}` omits `attestation`). If retention has deleted the file, the attestation route returns HTTP 410 Gone (matching the signed-file download) and `has_attestation` is `false`. If the file was signed for a person or API token without a build record, it returns HTTP 404.
+If the file isn't signed, has been stopped, is on a threat list, or its signing key or attestation key has been disabled, the attestation route returns HTTP 409 (and `GET /v1/orgs/{org}/requests/{id}` omits `attestation`). If retention has deleted the file, the attestation route returns HTTP 410 Gone (matching the signed-file download) and `has_attestation` is `false`. `GET /v1/orgs/{org}/requests/{id}` omits `attestation` then too. If the file was signed for a person or API token without a build record, it returns HTTP 404.
+
+Version 1.122 could make a record for an upload whose subject is the Authenticode hash that was signed, without `unsignedSha256`. That isn't the SHA-256 of any file, so these routes don't offer it: `has_attestation` is `false` and the attestation route returns 404. `GET /v1/orgs/{org}/requests/{id}` still includes it.
 
 ## Verifying a build record
 
