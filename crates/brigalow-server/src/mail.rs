@@ -1389,7 +1389,15 @@ impl Mailer {
                     let before = before.iter().flat_map(|p| &p.decisions);
                     let before: Vec<_> = before.filter(|d| !d.counts).map(|d| name(&d.actor)).collect();
                     if !before.is_empty() {
-                        let why = format!("{} approved it before, but Brigalow couldn\u{2019}t tell that they\u{2019}re still an approver. The file hasn\u{2019}t changed.", before.join(" and "));
+                        let role_desc = match request
+                            .approval
+                            .as_ref()
+                            .is_some_and(|a| a.rule.has_groups() && !a.rule.any_reviewer())
+                        {
+                            true => "still an approver in the policy\u{2019}s group",
+                            false => "still an approver",
+                        };
+                        let why = format!("{} approved it before, but Brigalow couldn\u{2019}t tell that they\u{2019}re {role_desc}. The file hasn\u{2019}t changed.", before.join(" and "));
                         item.lines.push(("Why again", why));
                     }
                 }
@@ -1464,7 +1472,16 @@ impl Mailer {
                 ];
                 if again > 0 {
                     let some = if again == 1 { "1 was".into() } else { format!("{again} were") };
-                    lines.push(("Why again", format!("{some} approved before, but Brigalow couldn\u{2019}t tell that whoever did it is still an approver. The files haven\u{2019}t changed.")));
+                    let group_lapsed = pending.iter().filter(before).any(|r| {
+                        r.approval
+                            .as_ref()
+                            .is_some_and(|a| a.rule.has_groups() && !a.rule.any_reviewer())
+                    });
+                    let role_desc = match group_lapsed {
+                        true => "still an approver in the policy\u{2019}s group",
+                        false => "still an approver",
+                    };
+                    lines.push(("Why again", format!("{some} approved before, but Brigalow couldn\u{2019}t tell that whoever did it is {role_desc}. The files haven\u{2019}t changed.")));
                 }
                 item(folder.name, &format!("{path}?show=review"), lines)
             }

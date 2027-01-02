@@ -159,7 +159,10 @@ impl People {
                     .filter(|a| approval.independent_of(a) && !approval.decisions.contains_key(*a)),
             );
         }
-        for one in approval.remaining() {
+        for one in approval
+            .remaining()
+            .filter(|a| a.as_str() != ANY_REVIEWER && group_name(a).is_none())
+        {
             if !who.contains(&one) {
                 who.push(one);
             }

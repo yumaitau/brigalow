@@ -348,16 +348,11 @@ pub async fn page(
         Some(a) if a.rule.has_groups() => {
             let groups: Vec<_> = a.rule.groups().collect();
             let named_count = a.rule.named_people().count();
-            let from = match (groups.as_slice(), named_count) {
-                ([only], 0) => format!("group {only}"),
-                (_, 0) => format!("{} directory groups", groups.len()),
-                ([only], n) => format!(
-                    "group {only} or {n} named reviewer{}",
-                    if n == 1 { "" } else { "s" }
-                ),
-                (_, n) => format!(
-                    "{} directory groups or {n} named reviewer{}",
-                    groups.len(),
+            let listed = crate::manage::list_groups(&groups);
+            let from = match named_count {
+                0 => listed,
+                n => format!(
+                    "{listed} or {n} named reviewer{}",
                     if n == 1 { "" } else { "s" }
                 ),
             };
@@ -670,6 +665,9 @@ pub(crate) fn why_not(
         WhyNot::OwnRequest => "This is your own request, so you can\u{2019}t approve it.",
         WhyNot::AlreadyDecided => "You\u{2019}ve already decided.",
         WhyNot::NotNamed => match approval.rule.has_groups() && !approval.rule.any_reviewer() {
+            true if approval.rule.groups().count() > 1 => {
+                "You aren\u{2019}t an approver in this policy\u{2019}s directory groups."
+            }
             true => "You aren\u{2019}t an approver in this policy\u{2019}s directory group.",
             false => "You aren\u{2019}t one of its named reviewers.",
         },

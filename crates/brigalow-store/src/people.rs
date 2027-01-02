@@ -26,24 +26,18 @@ macro_rules! uploaded_by {
 }
 pub(crate) use uploaded_by;
 /// Bounds directory groups saved from the sign-in service. When the provider left groups out
-/// (e.g. Entra ID group overage), store empty so group checks fail closed.
+/// (e.g. Entra ID group overage, or more than `MAX_GROUPS`), store empty so group checks fail closed.
 pub fn clean_groups(groups: &[String], left_out: bool) -> Vec<String> {
-    if left_out {
+    if left_out || groups.len() > brigalow_core::approvals::MAX_GROUPS {
         return vec![];
     }
     let mut out: Vec<String> = groups
         .iter()
-        .filter(|g| {
-            !g.is_empty()
-                && g.as_str() == g.trim()
-                && g.chars().count() <= 256
-                && !g.chars().any(char::is_control)
-        })
+        .filter(|g| brigalow_core::approvals::valid_group_id(g))
         .cloned()
         .collect();
     out.sort_unstable();
     out.dedup();
-    out.truncate(200);
     out
 }
 impl Tenant {
@@ -284,6 +278,8 @@ mod tests {
             "trailing ".into(),
             "bad\nline".into(),
             "bad\0null".into(),
+            "hide\u{200b}me".into(),
+            "bidi\u{202e}id".into(),
             "x".repeat(257),
             "y".repeat(256),
         ];
@@ -293,11 +289,13 @@ mod tests {
         );
         // Entra overage: groups_left_out=true always stores empty.
         assert!(clean_groups(&input, true).is_empty());
-        // Bounded at 200 entries.
-        let many: Vec<String> = (0..250).map(|i| format!("g-{i:03}")).collect();
-        let kept = clean_groups(&many, false);
+        // Exactly MAX_GROUPS entries are kept; more than MAX_GROUPS fails closed.
+        let exact: Vec<String> = (0..200).map(|i| format!("g-{i:03}")).collect();
+        let kept = clean_groups(&exact, false);
         assert_eq!(kept.len(), 200);
         assert_eq!(kept.first().map(String::as_str), Some("g-000"));
         assert_eq!(kept.last().map(String::as_str), Some("g-199"));
+        let too_many: Vec<String> = (0..201).map(|i| format!("g-{i:03}")).collect();
+        assert!(clean_groups(&too_many, false).is_empty());
     }
 }

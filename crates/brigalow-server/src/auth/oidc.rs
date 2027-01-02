@@ -297,11 +297,24 @@ impl Identity {
         h: &HumanConfig,
         claims: &serde_json::Value,
     ) -> Result<SignedIn, AuthError> {
-        // No groups, or too many for the provider to list, means no roles from them. The caller
-        // decides whether the person has any other way in.
-        let groups = claims["groups"].as_array().into_iter().flatten();
-        let groups: std::collections::BTreeSet<&str> =
-            groups.filter_map(serde_json::Value::as_str).collect();
+        // No groups, or too many for the provider to list (or more than MAX_GROUPS), means no roles
+        // or group memberships from them. The caller decides whether the person has any other way in.
+        let claimed = claims["groups"].as_array();
+        let too_many =
+            claimed.is_some_and(|list| list.len() > brigalow_core::approvals::MAX_GROUPS);
+        // Microsoft Entra ID says that it left them out, and where a program could ask. Brigalow has no permission to.
+        // Any provider that lists more than MAX_GROUPS fails closed the same way so nothing is silently truncated.
+        let groups_left_out = too_many
+            || (!claims["groups"].is_array()
+                && (claims["_claim_names"]["groups"].is_string() || claims["hasgroups"] == true));
+        let groups: std::collections::BTreeSet<&str> = match groups_left_out {
+            true => std::collections::BTreeSet::new(),
+            false => claimed
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .collect(),
+        };
         let mut roles = Vec::new();
         for role in groups.iter().filter_map(|g| h.group_roles.get(*g)) {
             if !roles.contains(role) {
@@ -314,14 +327,7 @@ impl Identity {
             .iter()
             .filter(|one| groups.contains(one.group.as_str()));
         let group_projects = inside.map(|one| (one.role, one.project)).collect();
-        // Microsoft Entra ID says that it left them out, and where a program could ask. Brigalow has no permission to.
-        let groups_left_out = !claims["groups"].is_array()
-            && (claims["_claim_names"]["groups"].is_string() || claims["hasgroups"] == true);
-        let raw_groups: Vec<String> = if groups_left_out {
-            vec![]
-        } else {
-            groups.iter().map(|g| (*g).to_string()).collect()
-        };
+        let raw_groups: Vec<String> = groups.iter().map(|g| (*g).to_string()).collect();
         let text = |name: &str, max| {
             claims[name]
                 .as_str()
@@ -550,5 +556,58 @@ mod tests {
         let mut missing_exp = valid.clone();
         missing_exp.as_object_mut().unwrap().remove("exp");
         assert!(validate_cli_claims(&missing_exp, "client-1", &cli, 1010).is_err());
+    }
+
+    #[test]
+    fn more_than_max_groups_fails_closed_as_groups_left_out() {
+        let project = Uuid::from_u128(1);
+        let h = HumanConfig {
+            client_id: "c".into(),
+            scope: default_scope(),
+            authorization_url: "https://idp.test/a".into(),
+            token_url: "https://idp.test/t".into(),
+            logout_url: None,
+            group_roles: BTreeMap::from([("g-000".into(), Role::Approver)]),
+            group_projects: vec![GroupProject {
+                group: "g-001".into(),
+                role: Role::Submitter,
+                project,
+            }],
+            subject_claim: "sub".into(),
+            cli: None,
+        };
+        let a = Authority {
+            org_id: Uuid::from_u128(1),
+            name: "idp".into(),
+            issuer: "https://idp.test".into(),
+            jwks_url: "https://idp.test/jwks".into(),
+            human: Some(h.clone()),
+            workloads: vec![],
+        };
+        let at_limit: Vec<String> = (0..brigalow_core::approvals::MAX_GROUPS)
+            .map(|i| format!("g-{i:03}"))
+            .collect();
+        let mut over_limit = at_limit.clone();
+        over_limit.push("g-200".into());
+
+        let base = |groups: serde_json::Value| {
+            serde_json::json!({
+                "sub": "alice",
+                "iat": now(),
+                "exp": now() + 600,
+                "groups": groups,
+            })
+        };
+        let ok = Identity::person(&a, &h, &base(serde_json::json!(at_limit))).unwrap();
+        assert!(!ok.groups_left_out);
+        assert_eq!(ok.groups.len(), brigalow_core::approvals::MAX_GROUPS);
+        assert_eq!(ok.principal.roles, vec![Role::Approver]);
+        assert_eq!(ok.group_projects, vec![(Role::Submitter, project)]);
+
+        let closed = Identity::person(&a, &h, &base(serde_json::json!(over_limit))).unwrap();
+        assert!(closed.groups_left_out);
+        assert!(closed.groups.is_empty());
+        assert!(closed.principal.roles.is_empty());
+        assert!(closed.group_projects.is_empty());
     }
 }

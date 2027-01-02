@@ -4564,7 +4564,7 @@ fn policies_by_kind(approvers: Option<u16>) -> crate::manage::PoliciesTemplate {
         None,
     )
 }
-/// AT-POL-07: each policy says which files it's for, and a wrong one says which files can't be signed.
+/// AT-APR-09: directory group approvers render clearly in the policies table, waiting proposals, and form.
 #[test]
 fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
     let mut page = policies_template(false, "uploads");
@@ -4593,14 +4593,14 @@ fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
             key_why: "",
             timestamp: "Required",
             digest: None,
-            approval: "2 approvers from 2 groups, within 24 hours".into(),
+            approval: "2 approvers from groups fin-a, fin-b, within 24 hours".into(),
             uploads: Some("Not in use for uploads"),
             claims: vec![],
             gates: "None".into(),
             attestation: false,
         },
         timestamp: "Needed",
-        named: vec!["Group: fin-a".into(), "Group: fin-b".into()],
+        named: vec![],
         by: "Priya Shah".into(),
         at: When(NOW - 300),
         yours: false,
@@ -4611,7 +4611,7 @@ fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
     let html = page.render().unwrap();
     for expected in [
         "2 approvers from group payroll-approvers",
-        "Group: fin-a, Group: fin-b",
+        "2 approvers from groups fin-a, fin-b, within 24 hours",
         "People in these directory groups",
         "name=\"approver_group\" value=\"payroll-approvers\"",
         "Approver in Payroll",
@@ -4619,8 +4619,13 @@ fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
     ] {
         assert!(html.contains(expected), "missing {expected}");
     }
+    assert!(
+        !html.contains("Group: fin-a"),
+        "small group list should not be duplicated after approval text"
+    );
 }
 
+/// AT-POL-07: each policy says which files it's for, and a wrong one says which files can't be signed.
 #[test]
 fn a_kind_of_file_can_have_a_policy_of_its_own() {
     let page = policies_by_kind(Some(2));

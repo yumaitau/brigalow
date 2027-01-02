@@ -176,9 +176,9 @@ A second approver is only worth having if both people are still approvers when t
 
 The new approval is still saved. The file goes on waiting, and any approver who hasn't approved it yet can give the approval that's missing. So can the first person, if they're still an approver: the file is back on their **Approvals** page, and if email is on, they get one about it. A file from a folder is part of that folder's daily email instead. Signing in to Brigalow for any reason starts their 12 hours again, so people who use it every day rarely notice.
 
-The first two are checked once more just before the file is signed. If someone has been blocked or has lost the role by then, it isn't signed, and the author uploads it again.
+The first three are checked once more just before the file is signed. If someone has been blocked, has lost the role or has left the group by then, it isn't signed, and the author uploads it again.
 
-**If an approved file had to wait for the timestamp or signing service,** all three are checked again before it's signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
+**If an approved file had to wait for the timestamp or signing service,** all four are checked again before it's signed, however many approvals your policy needs. If too few are left, it goes back to the reviewers by itself, and nobody has to upload it again. After an outage that lasts the night, expect to approve some files a second time.
 
 **The morning after, reviewers see this:**
 
@@ -458,15 +458,29 @@ You can limit a policy to members of one or more directory groups, such as a sec
 **Settings and defaults:**
 
 - There are no extra server settings to turn on. By default, **Who approves requests** is **Anyone with the Approver role**.
-- Through the API (`POST /v1/orgs/{org}/projects/{project}/policies`), prefix each group ID with `group:` in `approval.approvers`, such as `["group:payroll-approvers"]`. Up to 32 groups per policy.
+- Through the API (`POST /v1/orgs/{org}/projects/{project}/policies`), prefix each group ID with `group:` in `approval.approvers`, such as `["group:payroll-approvers"]`. Up to 32 groups per policy, and each group ID can be at most 256 characters. On the website, enter the group ID by itself without `group:`.
 
 **What it enforces and its limits:**
 
 - **Being in a directory group never grants the Approver role by itself.** Each reviewer still needs the Approver role for the policy's project (or for the whole organisation), either from a group mapping or on **Users**. Key custodians and the person who uploaded the file still can't approve.
-- **Emails and stopping signed files follow the same rule.** Only eligible approvers in the named group get approval emails or can stop a file signed under that policy.
-- **Group membership refreshes when someone signs in** (including the automatic re-check every 5 minutes before approving). If someone is removed from the group in your directory and hasn't signed in since, an approval they already gave can count for up to 12 hours unless you block them in Brigalow. Once they sign in without the group, an earlier approval on a waiting request lapses with `left_group`, and they can no longer approve or stop files under that policy.
-- **Entra ID group overage fails closed.** If someone belongs to so many groups that Entra ID leaves the `groups` claim out of their token, Brigalow treats their group list as empty. They can't approve policies that name a directory group until the overage is resolved in Entra ID.
-- **Upgrading:** Brigalow adds a `groups` column to `brigalow.people` automatically during migration. People already signed in before the upgrade have an empty group list until their next sign-in, so ask reviewers to sign in once before switching uploads to a group-approver policy.
+- **Emails and stopping signed files follow the same rule.** Only eligible approvers in the named group get approval emails or can stop a file as a reviewer (checked against the project's current review policy for that kind of file). Administrators, whoever uploaded the file (or made the API token) and whoever looks after the signed file can still stop it as before.
+- **Group membership refreshes when someone signs in** (including the automatic re-check every 5 minutes before approving). If someone is removed from the group in your directory and hasn't signed in since, an approval they already gave can count for up to 12 hours unless you block them in Brigalow. Once they sign in without the group, an earlier approval on a waiting request stops counting (recorded in the audit log as *left the approver group*), and they can no longer approve or stop files under that policy.
+- **More than 200 groups fails closed.** If someone belongs to so many groups that Entra ID leaves the `groups` claim out of their token, or any sign-in provider sends more than 200 groups, Brigalow treats their group list as empty and marks their page on **Users** as **in too many groups to list**. They can't approve policies that name a directory group until their group list fits within 200.
+
+**What to do when it goes wrong:**
+
+| Problem | What to check and do |
+|---|---|
+| Someone in the group can't approve | Check on **Users** that they also have the **Approver** role in the policy's project (or for the whole organisation), and that they've signed in since being added to the group |
+| Nobody in an Entra ID group can approve | Check **Policies** to see what was entered. Entra ID sends each group's object ID, not its display name. Make a new policy with the object ID and switch to it (SOP 7) |
+| **Users** says someone is in too many groups to list | Configure Entra ID to send only the groups Brigalow needs (section 6 of the *Azure Deployment Guide*), or reduce the number of groups sent to 200 or fewer |
+| A group ID was mistyped in a policy | Policies can't be edited. Create a new policy with the right group ID and switch uploads to it (SOP 7) |
+
+**Upgrading and going back:**
+
+- `brigalow-admin migrate` adds the `groups` column to `brigalow.people` automatically during an upgrade to 1.123.
+- People who were already signed in before the upgrade have an empty group list until their next sign-in. Ask reviewers to sign in once before switching uploads to a group-approver policy.
+- During a rolling upgrade, don't create a policy with directory groups until every running copy of Brigalow is on 1.123 or later. Going back to 1.122 or earlier requires the database backup from before the upgrade (SOP 14).
 
 ## Choose another hash
 

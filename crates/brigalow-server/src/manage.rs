@@ -17,7 +17,10 @@ use axum::{
     Form,
 };
 use brigalow_core::{
-    approvals::{group_entry, group_name, Rule as ApprovalRule, ANY_REVIEWER},
+    approvals::{
+        group_entry, group_name, valid_group_id, Rule as ApprovalRule, ANY_REVIEWER, GROUP_PREFIX,
+        MAX_GROUP_CHARS,
+    },
     keys::{binding_allowed, Algorithm, DigestAlgorithm, KeyRecord, KeyState},
     policy::{Policy, Timestamp},
     rbac::{Action, Principal, Role},
@@ -1351,6 +1354,19 @@ fn keys_to_offer(
     });
     (active, attestation, left_out)
 }
+/// Formats directory group names for policy tables and request summaries, showing up to 4 inline.
+pub(crate) fn list_groups(groups: &[&str]) -> String {
+    match groups {
+        [only] => format!("group {only}"),
+        first if first.len() <= 4 => format!("groups {}", first.join(", ")),
+        _ => format!(
+            "groups {} and {} more",
+            groups[..4].join(", "),
+            groups.len() - 4
+        ),
+    }
+}
+
 fn policy_row(
     p: &Policy,
     projects: &[(Uuid, String)],
@@ -1389,18 +1405,12 @@ fn policy_row(
                 } else {
                     "approvers"
                 };
-                match (groups.as_slice(), named) {
-                    ([only], 0) => format!("{} {word} from group {only}", rule.required),
-                    (_, 0) => format!("{} {word} from {} groups", rule.required, groups.len()),
-                    ([only], n) => format!(
-                        "{} {word} from group {only} or {n} named {}",
+                let listed = list_groups(&groups);
+                match named {
+                    0 => format!("{} {word} from {listed}", rule.required),
+                    n => format!(
+                        "{} {word} from {listed} or {n} named {}",
                         rule.required,
-                        if n == 1 { "person" } else { "people" }
-                    ),
-                    (_, n) => format!(
-                        "{} {word} from {} groups or {n} named {}",
-                        rule.required,
-                        groups.len(),
                         if n == 1 { "person" } else { "people" }
                     ),
                 }
@@ -2837,14 +2847,23 @@ pub(crate) async fn policies_page(
             }
         },
         named: match &proposal.policy.approval {
-            Some(rule) if !rule.any_reviewer() => rule
-                .approvers
-                .iter()
-                .map(|a| match group_name(a) {
-                    Some(g) => format!("Group: {g}"),
-                    None => people.mention(a),
-                })
-                .collect(),
+            Some(rule) if !rule.any_reviewer() => {
+                // Up to 4 groups with no named people are already shown inline in `row.approval`.
+                let shown_inline = rule.has_groups()
+                    && rule.named_people().next().is_none()
+                    && rule.groups().count() <= 4;
+                if shown_inline {
+                    vec![]
+                } else {
+                    rule.approvers
+                        .iter()
+                        .map(|a| match group_name(a) {
+                            Some(g) => format!("Group: {g}"),
+                            None => people.mention(a),
+                        })
+                        .collect()
+                }
+            }
             _ => vec![],
         },
         by: match proposal.by == p.actor {
@@ -3102,14 +3121,17 @@ pub async fn create_policy_form(
                 if groups.len() > 32 {
                     return render_err("Choose no more than 32 directory groups.".into()).await;
                 }
-                if groups
-                    .iter()
-                    .any(|g| g.chars().count() > 512 || g.chars().any(char::is_control))
-                {
+                if groups.iter().any(|g| g.starts_with(GROUP_PREFIX)) {
                     return render_err(
-                        "A directory group ID can\u{2019}t be longer than 512 characters or have control characters."
+                        "Enter each directory group ID or name by itself, without a group: prefix."
                             .into(),
                     )
+                    .await;
+                }
+                if groups.iter().any(|g| !valid_group_id(g)) {
+                    return render_err(format!(
+                        "A directory group ID can\u{2019}t be longer than {MAX_GROUP_CHARS} characters or have control or hidden characters."
+                    ))
                     .await;
                 }
                 groups.into_iter().map(|g| group_entry(&g)).collect()

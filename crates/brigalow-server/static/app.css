@@ -1362,6 +1362,10 @@ fieldset.choices > legend {
   gap: var(--s12);
 }
 
+.choice > .note {
+  min-width: 0;
+}
+
 .choice input {
   width: 1rem;
   height: 1rem;

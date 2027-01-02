@@ -46,6 +46,10 @@ pub struct Rule {
 pub const ANY_REVIEWER: &str = "role:approver";
 /// Prefix for an entry in `Rule::approvers` that names a directory group instead of one person.
 pub const GROUP_PREFIX: &str = "group:";
+/// Longest directory group ID or name accepted in a policy or kept from a sign-in service, in characters.
+pub const MAX_GROUP_CHARS: usize = 256;
+/// Most directory groups kept from a sign-in service. A token with more than this fails closed as `groups_left_out`.
+pub const MAX_GROUPS: usize = 200;
 /// Turns a directory group ID or name into a `Rule::approvers` entry.
 pub fn group_entry(id: &str) -> String {
     format!("{GROUP_PREFIX}{id}")
@@ -53,6 +57,17 @@ pub fn group_entry(id: &str) -> String {
 /// The directory group ID or name behind an entry in `Rule::approvers`, if it is one.
 pub fn group_name(entry: &str) -> Option<&str> {
     entry.strip_prefix(GROUP_PREFIX)
+}
+/// Whether `id` is a valid directory group ID or name (non-empty, trimmed, within `MAX_GROUP_CHARS`,
+/// and free of control or disguising Unicode characters).
+pub fn valid_group_id(id: &str) -> bool {
+    !id.is_empty()
+        && id == id.trim()
+        && id.chars().count() <= MAX_GROUP_CHARS
+        && id.len() <= 2048 - GROUP_PREFIX.len()
+        && !id
+            .chars()
+            .any(|c| c.is_control() || crate::text::disguises(c))
 }
 impl Rule {
     pub fn any_reviewer(&self) -> bool {
@@ -87,10 +102,7 @@ impl Rule {
                 return false;
             }
             if let Some(g) = group_name(s) {
-                return !g.is_empty()
-                    && g == g.trim()
-                    && g.chars().count() <= 512
-                    && !g.chars().any(char::is_control);
+                return valid_group_id(g);
             }
             true
         };
@@ -203,14 +215,12 @@ impl Approval {
             None
         }
     }
-    /// Named people (excluding `ANY_REVIEWER` and `group:...`) whose decision could still count.
+    /// Rule approver entries (including `ANY_REVIEWER` and `group:...`) whose decision could still count.
     pub fn remaining(&self) -> impl Iterator<Item = &String> {
-        self.rule.approvers.iter().filter(|a| {
-            a.as_str() != ANY_REVIEWER
-                && group_name(a).is_none()
-                && self.independent_of(a)
-                && !self.decisions.contains_key(*a)
-        })
+        self.rule
+            .approvers
+            .iter()
+            .filter(|a| self.independent_of(a) && !self.decisions.contains_key(*a))
     }
     pub fn may_decide(&self, p: &Principal, project: Uuid, now: i64) -> bool {
         self.status(now) == Status::Pending
@@ -315,11 +325,18 @@ mod tests {
             "group:trailing ".into(),
             "group:bad\nline".into(),
             "group:bad\0null".into(),
-            format!("group:{}", "x".repeat(513)),
+            "group:hide\u{200b}me".into(),
+            "group:bidi\u{202e}id".into(),
+            format!("group:{}", "x".repeat(MAX_GROUP_CHARS + 1)),
         ] {
             assert!(!rule(vec![bad.clone()], 1).valid(), "{bad:?}");
         }
-        assert!(rule(vec![format!("group:{}", "x".repeat(512))], 1).valid());
+        assert!(rule(vec![format!("group:{}", "x".repeat(MAX_GROUP_CHARS))], 1).valid());
+        assert!(rule(
+            vec![format!("group:{}", "\u{e9}".repeat(MAX_GROUP_CHARS))],
+            1
+        )
+        .valid());
         // Duplicate groups rejected; >32 groups rejected.
         assert!(!rule(vec![group_entry("a"), group_entry("a")], 1).valid());
         let thirty_three: Vec<String> = (0..33).map(|i| group_entry(&format!("g{i}"))).collect();
@@ -333,7 +350,10 @@ mod tests {
         let payroll = Uuid::from_u128(1);
         let finance = Uuid::from_u128(2);
         let mut approval = Approval::new(r, "req".into(), 100).unwrap();
-        assert!(approval.remaining().next().is_none());
+        assert_eq!(
+            approval.remaining().collect::<Vec<_>>(),
+            ["group:sec-approvers"]
+        );
 
         let member_a = pg("a", vec![Role::Approver], &["sec-approvers"]);
         let member_b = pg("b", vec![Role::Approver], &["sec-approvers", "other"]);

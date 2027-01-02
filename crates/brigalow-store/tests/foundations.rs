@@ -2577,3 +2577,264 @@ async fn at_team_16_somebody_in_two_teams_has_a_place_in_each() {
     store.close().await;
     admin.close().await;
 }
+
+/// AT-APR-09 (store): migration 0044 grants under `brigalow_app`, tenant RLS on `people.groups`,
+/// stale-`confirmed` timestamp preservation, `Approvers::of_for`, and `lapsed` with `left_group`.
+#[tokio::test]
+async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
+    use brigalow_core::{
+        approvals::{group_entry, Decision, Rule},
+        keys::{Algorithm, DigestAlgorithm, Key, KeyRecord, KeyState},
+        policy::{Format, Policy, RequestState, Submission, Timestamp},
+        rbac::{Principal, Role},
+        Purpose, TrustTier,
+    };
+
+    let _guard = DB_SERIAL.lock().await;
+    let login = options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
+    let admin = PgPool::connect_with(login).await.unwrap();
+    MIGRATOR.run(&admin).await.unwrap();
+    website_login(&admin).await;
+
+    let (org_a, org_b) = (Uuid::new_v4(), Uuid::new_v4());
+    let (proj_a1, proj_a2) = (Uuid::new_v4(), Uuid::new_v4());
+    run(
+        &admin,
+        format!(
+            "INSERT INTO brigalow.organisations VALUES ('{org_a}','Org A'), ('{org_b}','Org B');
+             INSERT INTO brigalow.projects VALUES ('{org_a}','{proj_a1}','Payroll'), ('{org_a}','{proj_a2}','Finance');"
+        ),
+    )
+    .await;
+
+    let app = options("brigalow_runtime", "BRIGALOW_TEST_APP_PASSWORD_FILE");
+    let store = Store::connect(app).await.unwrap();
+    let ta = store.whole(org_a, brigalow_store::Why::Tests);
+    let tb = store.whole(org_b, brigalow_store::Why::Tests);
+
+    let t_new = ta.clock().await.unwrap() - 60;
+    let t_old = t_new - 3600;
+
+    // Insert + update `groups` under `brigalow_app` (proves `GRANT UPDATE (groups)`).
+    ta.remember_sign_in(
+        "alice",
+        "Alice",
+        true,
+        Some("alice@a.test"),
+        (&[], &[(Role::Approver, proj_a1)]),
+        &["sec-a".into(), "shared".into()],
+        false,
+        t_new,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ta.person_groups("alice").await.unwrap(),
+        vec!["sec-a", "shared"]
+    );
+
+    // Tenant RLS: org B cannot see org A's `people.groups` for the same actor name.
+    assert!(tb.person_groups("alice").await.unwrap().is_empty());
+    tb.remember_sign_in(
+        "alice",
+        "Alice B",
+        true,
+        Some("alice@b.test"),
+        (&[Role::Approver], &[]),
+        &["sec-b".into()],
+        false,
+        t_new,
+    )
+    .await
+    .unwrap();
+    assert_eq!(tb.person_groups("alice").await.unwrap(), vec!["sec-b"]);
+    assert_eq!(
+        ta.person_groups("alice").await.unwrap(),
+        vec!["sec-a", "shared"]
+    );
+
+    // Stale `confirmed` timestamp must preserve newer `people.groups` and `groups_left_out`.
+    ta.remember_sign_in(
+        "alice",
+        "Alice",
+        true,
+        Some("alice@a.test"),
+        (&[], &[(Role::Approver, proj_a1)]),
+        &["stale-group".into()],
+        true,
+        t_old,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ta.person_groups("alice").await.unwrap(),
+        vec!["sec-a", "shared"]
+    );
+
+    // `groups_left_out = true` with a newer timestamp clears `person_groups` (fail closed).
+    let t_newer = t_new + 10;
+    ta.remember_sign_in(
+        "alice",
+        "Alice",
+        true,
+        Some("alice@a.test"),
+        (&[], &[(Role::Approver, proj_a1)]),
+        &["sec-a".into()],
+        true,
+        t_newer,
+    )
+    .await
+    .unwrap();
+    assert!(ta.person_groups("alice").await.unwrap().is_empty());
+
+    // Restore Alice into sec-a, add Bob (sec-a, Payroll), Cara (other, Payroll), Dan (sec-a, Finance).
+    let t_now = i64::from(i32::MAX);
+    for (actor, proj, grp) in [
+        ("alice", proj_a1, "sec-a"),
+        ("bob", proj_a1, "sec-a"),
+        ("cara", proj_a1, "other"),
+        ("dan", proj_a2, "sec-a"),
+    ] {
+        ta.remember_sign_in(
+            actor,
+            actor,
+            true,
+            Some(&format!("{actor}@a.test")),
+            (&[], &[(Role::Approver, proj)]),
+            &[grp.into()],
+            false,
+            t_now,
+        )
+        .await
+        .unwrap();
+    }
+
+    // `Approvers::of_for` filters by BOTH project role AND group membership.
+    let rule = Rule {
+        approvers: vec![group_entry("sec-a")],
+        required: 2,
+        ttl_seconds: 3600,
+    };
+    let approvers = ta.approvers().await.unwrap();
+    let mut matching: Vec<&str> = approvers
+        .of_for(proj_a1, &rule)
+        .map(String::as_str)
+        .collect();
+    matching.sort_unstable();
+    assert_eq!(matching, ["alice", "bob"]);
+
+    // `decide` + `lapsed` with `"left_group"` when Alice leaves `sec-a` while keeping Approver role.
+    let key_id = Uuid::new_v4();
+    let key = KeyRecord {
+        key: Key {
+            id: key_id,
+            algorithm: Algorithm::Rsa3072,
+            purpose: Purpose::Intake,
+        },
+        project: proj_a1,
+        backend: "store-test".into(),
+        state: KeyState::Active,
+        offline: false,
+        trust: TrustTier::Lab,
+        anchor: None,
+        public_key: vec![0x30; 65],
+        chain: vec![],
+        profile_ekus: vec![],
+        revision: 0,
+    };
+    ta.insert_key("custodian", &key, true).await.unwrap();
+    let pol_id = Uuid::new_v4();
+    let policy = Policy {
+        id: pol_id,
+        name: "grp-store".into(),
+        project: proj_a1,
+        key: key_id,
+        purpose: Purpose::Intake,
+        claims: Default::default(),
+        algorithms: vec![Algorithm::Rsa3072],
+        timestamp: Timestamp::Disabled,
+        approval: Some(rule),
+        gates: vec![],
+        attestation: false,
+        attestation_key: None,
+        digest: DigestAlgorithm::Sha256,
+    };
+    ta.create_policy("admin", &policy, true).await.unwrap();
+    let req_id = Uuid::new_v4();
+    let sender = Principal {
+        org_id: org_a,
+        actor: "sub".into(),
+        credential_owner: None,
+        roles: vec![Role::Submitter],
+        scope: None,
+        human: true,
+        claims: Default::default(),
+        in_projects: Default::default(),
+        groups: vec![],
+    };
+    let sub = Submission {
+        request_id: req_id,
+        policy: pol_id,
+        digest_alg: DigestAlgorithm::Sha256,
+        digest: vec![1; 32],
+        artifact_name: "Test.ps1".into(),
+        format: Format::Raw,
+        metadata: Default::default(),
+    };
+    ta.prepare_sign(&sender, proj_a1, sub, true).await.unwrap();
+
+    let mk_approver = |actor: &str, groups: &[&str]| Principal {
+        org_id: org_a,
+        actor: actor.into(),
+        credential_owner: None,
+        roles: vec![],
+        scope: None,
+        human: true,
+        claims: Default::default(),
+        in_projects: [(proj_a1, vec![Role::Approver])].into(),
+        groups: groups.iter().map(|g| (*g).into()).collect(),
+    };
+    let alice_p = mk_approver("alice", &["sec-a"]);
+    let bob_p = mk_approver("bob", &["sec-a"]);
+    assert_eq!(
+        ta.decide(&alice_p, req_id, Decision::Approve, None, true)
+            .await
+            .unwrap()
+            .state,
+        RequestState::AwaitingApproval
+    );
+
+    // Alice signs in again without `sec-a`, still holding Approver in Payroll.
+    ta.remember_sign_in(
+        "alice",
+        "alice",
+        true,
+        Some("alice@a.test"),
+        (&[], &[(Role::Approver, proj_a1)]),
+        &["other".into()],
+        false,
+        t_now,
+    )
+    .await
+    .unwrap();
+    let after_bob = ta
+        .decide(&bob_p, req_id, Decision::Approve, None, true)
+        .await
+        .unwrap();
+    assert_eq!(after_bob.state, RequestState::AwaitingApproval);
+    let log = ta.audit_page(0, 1000).await.unwrap();
+    let lapsed = log
+        .iter()
+        .find(|e| e.action == "approval.lapsed" && e.subject == req_id.to_string())
+        .expect("expected approval.lapsed");
+    assert_eq!(
+        (&lapsed.details["approver"], &lapsed.details["reason"]),
+        (
+            &serde_json::json!("alice"),
+            &serde_json::json!("left_group")
+        )
+    );
+
+    store.close().await;
+    admin.close().await;
+}

@@ -692,7 +692,11 @@ fn waiting(
         rows.push(("No longer counts", text(format!("The approval from {}. Before signing it, Brigalow checked again, and {why}. The file hasn\u{2019}t changed. They can approve it again if they are, or someone else can.", all_of(gone)))));
     }
     if asked_again(progress, p) && approval.may_decide(p, project, now) {
-        rows.push(("Why you again", text("You approved this before. When Brigalow checked again, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver in the policy\u{2019}s group.")));
+        let why = match approval.rule.has_groups() && !approval.rule.any_reviewer() {
+            true => "You approved this before. When Brigalow checked again, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver in the policy\u{2019}s group.",
+            false => "You approved this before. When Brigalow checked again, your organisation\u{2019}s sign-in hadn\u{2019}t confirmed you for 12 hours, or you weren\u{2019}t an approver.",
+        };
+        rows.push(("Why you again", text(why)));
     }
     rows.push(("Decide by", Value::Time(When(approval.expires_at))));
     Outcome {
@@ -1178,5 +1182,135 @@ mod tests {
         assert!(timeline[2].mark == Mark::Stopped);
         assert_eq!(timeline[2].note, "Not completed");
         assert!(timeline[3].mark == Mark::Later);
+    }
+
+    #[test]
+    fn why_you_again_and_expired_waiting_for_match_rule_kind() {
+        use brigalow_core::{
+            approvals::{group_entry, Approval, Decision, Rule, ANY_REVIEWER},
+            rbac::{Principal, Role},
+        };
+        use brigalow_store::approvals::{Decided, Progress};
+        use uuid::Uuid;
+
+        let project = Uuid::from_u128(1);
+        let reviewer = |groups: &[&str]| Principal {
+            org_id: project,
+            credential_owner: None,
+            actor: "bob".into(),
+            roles: vec![Role::Approver],
+            scope: None,
+            human: true,
+            claims: Default::default(),
+            in_projects: Default::default(),
+            groups: groups.iter().map(|g| (*g).into()).collect(),
+        };
+        let people = People::sample("bob", &[("alice", "Alice", "a@x"), ("bob", "Bob", "b@x")]);
+
+        // Non-group policy: "Why you again" must NOT mention "in the policy's group".
+        let any_rule = Rule {
+            approvers: vec![ANY_REVIEWER.into()],
+            required: 2,
+            ttl_seconds: 3600,
+        };
+        let any_approval = Approval::new(any_rule, "alice".into(), 100).unwrap();
+        let progress = Progress {
+            state: "awaiting_approval".into(),
+            failure: None,
+            approval: Some(any_approval.clone()),
+            closed_at: None,
+            decisions: vec![Decided {
+                actor: "bob".into(),
+                decision: Decision::Approve,
+                reason: None,
+                at: 110,
+                counts: false,
+            }],
+            policy: Some("review".into()),
+        };
+        let out = waiting(
+            &progress,
+            (&any_approval, project),
+            &reviewer(&[]),
+            200,
+            &people,
+            (Kind::Script, "script"),
+        );
+        let Value::Text(why_text) = &out
+            .rows
+            .iter()
+            .find(|(k, _)| *k == "Why you again")
+            .unwrap()
+            .1
+        else {
+            panic!("expected text for Why you again");
+        };
+        assert!(!why_text.contains("policy\u{2019}s group"), "{why_text}");
+
+        // Group policy: "Why you again" DOES mention "in the policy's group".
+        let grp_rule = Rule {
+            approvers: vec![group_entry("sec-approvers")],
+            required: 2,
+            ttl_seconds: 3600,
+        };
+        let grp_approval = Approval::new(grp_rule, "alice".into(), 100).unwrap();
+        let grp_progress = Progress {
+            approval: Some(grp_approval.clone()),
+            ..progress.clone()
+        };
+        let out = waiting(
+            &grp_progress,
+            (&grp_approval, project),
+            &reviewer(&["sec-approvers"]),
+            200,
+            &people,
+            (Kind::Script, "script"),
+        );
+        let Value::Text(why_text) = &out
+            .rows
+            .iter()
+            .find(|(k, _)| *k == "Why you again")
+            .unwrap()
+            .1
+        else {
+            panic!("expected text for Why you again");
+        };
+        assert!(why_text.contains("policy\u{2019}s group"), "{why_text}");
+
+        // Expired role:approver and group:... requests still show "It was waiting for".
+        for (approval, expected) in [
+            (any_approval, "Another reviewer"),
+            (grp_approval, "group sec-approvers"),
+        ] {
+            let expired = Progress {
+                state: "expired".into(),
+                failure: None,
+                approval: Some(approval),
+                closed_at: Some(5000),
+                decisions: vec![],
+                policy: Some("review".into()),
+            };
+            let out = ended(
+                "expired",
+                &expired,
+                "alice",
+                &people,
+                ("script", "upload it again"),
+            )
+            .unwrap();
+            let Value::Text(waiting_text) = &out
+                .rows
+                .iter()
+                .find(|(k, _)| *k == "It was waiting for")
+                .expect("missing It was waiting for row")
+                .1
+            else {
+                panic!("expected text for It was waiting for");
+            };
+            assert!(
+                waiting_text.contains(expected),
+                "expected {expected} in {waiting_text}"
+            );
+        }
     }
 }
