@@ -748,6 +748,10 @@ async fn unchanged(
         let Some((listed, Some(content))) = tenant.intake(id).await? else {
             return Ok(Still::Changed);
         };
+        // The build record says what the request says about its sender, so that has to be what came with the upload.
+        if policy.attestation && !sent_by(request, &listed.intake.principal) {
+            return Ok(Still::Changed);
+        }
         let name = listed.intake.name;
         let hash = brigalow_crypto::artifact::hash_for(&name, policy.digest);
         if request.submission.digest_alg != hash {
@@ -764,6 +768,15 @@ async fn unchanged(
         }
     }
     Ok(Still::Good)
+}
+/// Whether a request still says about its sender what the upload's own entry does. Only its roles and its policy can differ.
+fn sent_by(request: &SignRequest, sender: &Principal) -> bool {
+    request.principal.as_ref().is_some_and(|p| {
+        (&p.actor, p.org_id, p.human, &p.claims)
+            == (&sender.actor, sender.org_id, sender.human, &sender.claims)
+            && (p.credential_owner.is_none() || p.credential_owner == sender.credential_owner)
+    }) && request.requester == sender.actor
+        && request.verified_claims == sender.claims
 }
 
 /// The key that signs this request's attestation, if it may be used right now.
