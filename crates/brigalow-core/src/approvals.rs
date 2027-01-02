@@ -65,9 +65,12 @@ pub fn group_parts(key: &str) -> Option<(String, String)> {
 pub fn group_entry(issuer: &str, id: &str) -> String {
     format!("{GROUP_PREFIX}{}", group_key(issuer, id))
 }
-/// The key of the directory group behind an entry in `Rule::approvers`, if it is one.
+/// The key of the directory group behind an entry in `Rule::approvers`, if it is one. Before 1.123 the API took any text, so an old
+/// policy can have something else that starts like this. It stays what it was: a name that's nobody's.
 pub fn group_of(entry: &str) -> Option<&str> {
-    entry.strip_prefix(GROUP_PREFIX)
+    entry
+        .strip_prefix(GROUP_PREFIX)
+        .filter(|key| group_parts(key).is_some())
 }
 /// Whether `id` is a valid directory group ID or name (non-empty, trimmed, within `MAX_GROUP_CHARS`,
 /// and free of control or disguising Unicode characters).
@@ -312,6 +315,22 @@ mod tests {
         }
     }
     #[test]
+    fn a_policy_from_1_122_with_a_made_up_approver_works_as_before() {
+        let (role, sec) = (vec![Role::Approver], "group:sec-approvers");
+        for odd in ["group:", sec, "group:[\"https://idp.test\"]"] {
+            let rule = Rule {
+                approvers: vec!["alice".into(), odd.into()],
+                required: 1,
+                ttl_seconds: 60,
+            };
+            assert!(rule.valid() && !rule.has_groups(), "{odd}");
+            assert!(rule.permits(&p("alice", role.clone())));
+            // Being in a group of that name gives nobody anything.
+            let member = pg("bob", role.clone(), &["sec-approvers", sec]);
+            assert!(!rule.permits(&member), "{odd}");
+        }
+    }
+    #[test]
     fn group_rules_validate_and_require_role_membership_and_independence() {
         const HERE: &str = "https://idp.test";
         let group_entry = |id: &str| super::group_entry(HERE, id);
@@ -341,9 +360,6 @@ mod tests {
         assert!(!rule(vec![group_entry("sec-approvers")], 33).valid());
         // Invalid group entries are rejected.
         for bad in [
-            "group:".to_string(),
-            "group: ".into(),
-            "group:sec-approvers".into(),
             group_entry(""),
             group_entry(" leading"),
             group_entry("trailing "),
@@ -353,11 +369,18 @@ mod tests {
             group_entry("bidi\u{202e}id"),
             group_entry(&"x".repeat(MAX_GROUP_CHARS + 1)),
             super::group_entry("", "sec-approvers"),
-            // It means the same, and would never equal what's kept for a person.
-            r#"group:["https://idp.test", "sec-approvers"]"#.into(),
-            r#"group:["https://idp.test","sec-approvers","more"]"#.into(),
         ] {
             assert!(!rule(vec![bad.clone()], 1).valid(), "{bad:?}");
+        }
+        // Not written the one way, so they'd never equal what's kept for a person. They aren't groups, and let nobody in. The server
+        // puts the first one right, and refuses the second, when somebody makes a policy.
+        for odd in [
+            r#"group:["https://idp.test", "sec-approvers"]"#,
+            r#"group:["https://idp.test","sec-approvers","more"]"#,
+        ] {
+            let rule = rule(vec![odd.into()], 1);
+            let member = pg("bob", vec![Role::Approver], &["sec-approvers"]);
+            assert!(!rule.has_groups() && !rule.permits(&member), "{odd}");
         }
         assert!(rule(vec![group_entry(&"x".repeat(MAX_GROUP_CHARS))], 1).valid());
         assert!(rule(vec![group_entry(&"\u{e9}".repeat(MAX_GROUP_CHARS))], 1).valid());

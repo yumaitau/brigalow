@@ -1,7 +1,9 @@
 //! Turns stored actors into names people recognise. Display only: permissions and approval
 //! exclusions compare actors, because names can change and two people can share one.
 use crate::AppState;
-use brigalow_core::approvals::{group_entry, group_of, group_parts, Approval, Rule, ANY_REVIEWER};
+use brigalow_core::approvals::{
+    group_entry, group_of, group_parts, Approval, Rule, ANY_REVIEWER, GROUP_PREFIX,
+};
 use brigalow_store::{access::Approvers, people::Person, Error, Tenant};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -116,7 +118,7 @@ impl Services {
     /// one of these services.
     pub(crate) fn write_groups(&self, approvers: &mut [String]) -> bool {
         approvers.iter_mut().all(|entry| {
-            let Some(key) = group_of(entry) else {
+            let Some(key) = entry.strip_prefix(GROUP_PREFIX) else {
                 return true;
             };
             match serde_json::from_str::<(String, String)>(key) {
