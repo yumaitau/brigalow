@@ -120,7 +120,7 @@ pub struct SignedIn {
     pub login: Option<String>,
     /// Roles in single projects that their groups give them.
     pub group_projects: Vec<(Role, Uuid)>,
-    /// Directory groups from the sign-in service (empty if `groups_left_out` is true).
+    /// The keys of every directory group in their token. The store only keeps the ones that a policy names.
     pub groups: Vec<String>,
     /// The provider wouldn't list this person's groups, because there are too many. They have no roles from them.
     pub groups_left_out: bool,

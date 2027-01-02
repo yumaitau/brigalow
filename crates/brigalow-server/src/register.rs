@@ -494,7 +494,8 @@ async fn people_and<'a>(
         actors.extend(file.care.owner.as_deref());
         actors.extend(file.care.answer.as_ref().map(|a| a.by.as_str()));
     }
-    Ok(People::load(&state.store.acting_for(p), viewer, actors.into_iter()).await?)
+    let people = People::load(&state.store.acting_for(p), viewer, actors.into_iter()).await?;
+    Ok(people.with(crate::people::Services::of(state, p.org_id)))
 }
 pub async fn page(
     State(state): State<AppState>,

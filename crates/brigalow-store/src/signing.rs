@@ -396,6 +396,13 @@ impl Tenant {
         let mut tx = self.begin().await?;
         self.lock_audit(&mut tx).await?;
         let (policy, by) = self.take_proposal(&mut tx, id).await?;
+        if policy
+            .approval
+            .as_ref()
+            .is_some_and(|rule| rule.has_groups())
+        {
+            self.forget_other_groups(&mut tx).await?;
+        }
         self.append(
             &mut tx,
             actor,
@@ -478,7 +485,8 @@ impl Tenant {
 }
 impl Whole {
     /// The parts of a request that the website's database login can't rewrite: the policy it was made under, and who has
-    /// decided, as (actor, whether they approved, whether that no longer counts, because they've been blocked or have lost the role).
+    /// decided, as (actor, whether they approved, whether that no longer counts, because they've been blocked, or have lost the
+    /// role or left the group).
     pub async fn fixed_facts(
         &self,
         id: Uuid,

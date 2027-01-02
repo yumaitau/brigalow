@@ -297,24 +297,17 @@ impl Identity {
         h: &HumanConfig,
         claims: &serde_json::Value,
     ) -> Result<SignedIn, AuthError> {
-        // No groups, or too many for the provider to list (or more than MAX_GROUPS), means no roles
-        // or group memberships from them. The caller decides whether the person has any other way in.
-        let claimed = claims["groups"].as_array();
-        let too_many =
-            claimed.is_some_and(|list| list.len() > brigalow_core::approvals::MAX_GROUPS);
+        // No groups, or too many for the provider to list, means no roles or memberships from them. The caller decides whether
+        // the person has any other way in.
+        let groups: std::collections::BTreeSet<&str> = claims["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
         // Microsoft Entra ID says that it left them out, and where a program could ask. Brigalow has no permission to.
-        // Any provider that lists more than MAX_GROUPS fails closed the same way so nothing is silently truncated.
-        let groups_left_out = too_many
-            || (!claims["groups"].is_array()
-                && (claims["_claim_names"]["groups"].is_string() || claims["hasgroups"] == true));
-        let groups: std::collections::BTreeSet<&str> = match groups_left_out {
-            true => std::collections::BTreeSet::new(),
-            false => claimed
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-                .collect(),
-        };
+        let groups_left_out = !claims["groups"].is_array()
+            && (claims["_claim_names"]["groups"].is_string() || claims["hasgroups"] == true);
         let mut roles = Vec::new();
         for role in groups.iter().filter_map(|g| h.group_roles.get(*g)) {
             if !roles.contains(role) {
@@ -327,7 +320,8 @@ impl Identity {
             .iter()
             .filter(|one| groups.contains(one.group.as_str()));
         let group_projects = inside.map(|one| (one.role, one.project)).collect();
-        let raw_groups: Vec<String> = groups.iter().map(|g| (*g).to_string()).collect();
+        let key = |id: &&str| brigalow_core::approvals::group_key(&a.issuer, id);
+        let groups = groups.iter().map(key).collect();
         let text = |name: &str, max| {
             claims[name]
                 .as_str()
@@ -341,7 +335,7 @@ impl Identity {
             name: text("name", 200),
             login: text("preferred_username", 320).or_else(|| text("email", 320)),
             group_projects,
-            groups: raw_groups,
+            groups,
             groups_left_out,
         })
     }
@@ -559,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn more_than_max_groups_fails_closed_as_groups_left_out() {
+    fn roles_come_from_the_whole_list_however_long_it_is() {
         let project = Uuid::from_u128(1);
         let h = HumanConfig {
             client_id: "c".into(),
@@ -584,11 +578,9 @@ mod tests {
             human: Some(h.clone()),
             workloads: vec![],
         };
-        let at_limit: Vec<String> = (0..brigalow_core::approvals::MAX_GROUPS)
-            .map(|i| format!("g-{i:03}"))
-            .collect();
-        let mut over_limit = at_limit.clone();
-        over_limit.push("g-200".into());
+        // The ones that give a role come last.
+        let mut many: Vec<String> = (2..250).map(|i| format!("g-{i:03}")).collect();
+        many.extend(["g-000".into(), "g-001".into()]);
 
         let base = |groups: serde_json::Value| {
             serde_json::json!({
@@ -598,16 +590,29 @@ mod tests {
                 "groups": groups,
             })
         };
-        let ok = Identity::person(&a, &h, &base(serde_json::json!(at_limit))).unwrap();
-        assert!(!ok.groups_left_out);
-        assert_eq!(ok.groups.len(), brigalow_core::approvals::MAX_GROUPS);
-        assert_eq!(ok.principal.roles, vec![Role::Approver]);
-        assert_eq!(ok.group_projects, vec![(Role::Submitter, project)]);
+        let person =
+            |a: &Authority, claims: &serde_json::Value| Identity::person(a, &h, claims).unwrap();
+        let all = person(&a, &base(serde_json::json!(many)));
+        assert!(!all.groups_left_out);
+        assert_eq!(all.principal.roles, vec![Role::Approver]);
+        assert_eq!(all.group_projects, vec![(Role::Submitter, project)]);
+        assert_eq!(all.groups.len(), 250);
+        assert!(all
+            .groups
+            .contains(&r#"["https://idp.test","g-249"]"#.to_string()));
 
-        let closed = Identity::person(&a, &h, &base(serde_json::json!(over_limit))).unwrap();
-        assert!(closed.groups_left_out);
-        assert!(closed.groups.is_empty());
-        assert!(closed.principal.roles.is_empty());
-        assert!(closed.group_projects.is_empty());
+        // A group of the same name from another service is another group.
+        let mut elsewhere = a.clone();
+        elsewhere.issuer = "https://other.test".into();
+        let there = person(&elsewhere, &base(serde_json::json!(many)));
+        assert!(!there.groups.iter().any(|g| all.groups.contains(g)));
+
+        // Entra ID didn't list them, so nobody knows which they are.
+        let mut left_out = base(serde_json::Value::Null);
+        left_out["hasgroups"] = true.into();
+        let nobody_knows = person(&a, &left_out);
+        assert!(nobody_knows.groups_left_out && nobody_knows.groups.is_empty());
+        assert!(nobody_knows.principal.roles.is_empty());
+        assert!(nobody_knows.group_projects.is_empty());
     }
 }

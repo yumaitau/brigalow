@@ -1144,7 +1144,8 @@ async fn people_in(
     actors.push(&folder.owner);
     actors.sort_unstable();
     actors.dedup();
-    Ok(People::load(&state.store.acting_for(p), &p.actor, actors.into_iter()).await?)
+    let people = People::load(&state.store.acting_for(p), &p.actor, actors.into_iter()).await?;
+    Ok(people.with(crate::people::Services::of(state, p.org_id)))
 }
 /// The signed files of a folder that an older check may not have said everything about: each one's page, its path, and whether
 /// its copy is gone.

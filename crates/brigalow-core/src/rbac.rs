@@ -112,7 +112,7 @@ pub struct Principal {
     /// a field they don't know.
     #[serde(skip)]
     pub in_projects: BTreeMap<Uuid, Vec<Role>>,
-    /// Directory groups from the sign-in service, read from the database for each request and never kept with a session or
+    /// The keys of their directory groups that a policy names, read from the database for each request and never kept with a session or
     /// a file, or sent to anyone: older versions and `brig` refuse a field they don't know.
     #[serde(skip)]
     pub groups: Vec<String>,

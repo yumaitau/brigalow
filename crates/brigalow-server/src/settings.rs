@@ -276,14 +276,9 @@ pub(crate) fn approvals_needed(
     if rule.any_reviewer() {
         format!("{count}, from {}", people.anyone())
     } else {
-        let names: Vec<_> = rule
-            .approvers
-            .iter()
-            .map(|a| match brigalow_core::approvals::group_name(a) {
-                Some(g) => format!("group {g}"),
-                None => people.full(a),
-            })
-            .collect();
+        let groups = people.groups(rule).into_iter();
+        let mut names: Vec<_> = groups.map(|g| format!("group {g}")).collect();
+        names.extend(rule.named_people().map(|a| people.full(a)));
         format!("{count}, from {}", names.join(" or "))
     }
 }

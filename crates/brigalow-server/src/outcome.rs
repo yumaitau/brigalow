@@ -1200,7 +1200,7 @@ mod tests {
     #[test]
     fn why_you_again_and_expired_waiting_for_match_rule_kind() {
         use brigalow_core::{
-            approvals::{group_entry, Approval, Decision, Rule, ANY_REVIEWER},
+            approvals::{group_entry, group_key, Approval, Decision, Rule, ANY_REVIEWER},
             rbac::{Principal, Role},
         };
         use brigalow_store::approvals::{Decided, Progress};
@@ -1216,7 +1216,10 @@ mod tests {
             human: true,
             claims: Default::default(),
             in_projects: Default::default(),
-            groups: groups.iter().map(|g| (*g).into()).collect(),
+            groups: groups
+                .iter()
+                .map(|g| group_key("https://idp.test", g))
+                .collect(),
         };
         let people = People::sample("bob", &[("alice", "Alice", "a@x"), ("bob", "Bob", "b@x")]);
 
@@ -1262,7 +1265,7 @@ mod tests {
 
         // Group policy: "Why you again" DOES mention "in the policy's group".
         let grp_rule = Rule {
-            approvers: vec![group_entry("sec-approvers")],
+            approvers: vec![group_entry("https://idp.test", "sec-approvers")],
             required: 2,
             ttl_seconds: 3600,
         };

@@ -1,6 +1,7 @@
 //! Turns stored actors into names people recognise. Display only: permissions and approval
 //! exclusions compare actors, because names can change and two people can share one.
-use brigalow_core::approvals::{group_name, Approval, ANY_REVIEWER};
+use crate::AppState;
+use brigalow_core::approvals::{group_entry, group_of, group_parts, Approval, Rule, ANY_REVIEWER};
 use brigalow_store::{access::Approvers, people::Person, Error, Tenant};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -70,7 +71,66 @@ pub(crate) fn short_id(actor: &str) -> String {
         subject
     }
 }
+/// The sign-in services that an organisation's people use: each one's issuer, and the name on its sign-in button. A directory group
+/// belongs to one of them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Services(pub Vec<(String, String)>);
+impl Services {
+    pub(crate) fn of(state: &AppState, org: Uuid) -> Self {
+        let all = state.identity.iter().flat_map(|i| &i.config.authorities);
+        let mut services: Vec<(String, String)> = vec![];
+        for a in all.filter(|a| a.org_id == org && a.human.is_some()) {
+            if !services.iter().any(|(issuer, _)| *issuer == a.issuer) {
+                services.push((a.issuer.clone(), a.name.clone()));
+            }
+        }
+        Self(services)
+    }
+    pub(crate) fn has(&self, issuer: &str) -> bool {
+        self.0.iter().any(|(known, _)| known == issuer)
+    }
+    /// The name of each, if there's more than one. Otherwise nobody has to know that there is such a thing.
+    pub(crate) fn several(&self) -> Vec<String> {
+        match self.0.len() {
+            0 | 1 => vec![],
+            _ => self.0.iter().map(|(_, name)| name.clone()).collect(),
+        }
+    }
+    /// What to call the group with this key: its ID or name, and where it's from if it could be from somewhere else.
+    pub(crate) fn group(&self, key: &str) -> String {
+        let Some((issuer, id)) = group_parts(key) else {
+            return key.into();
+        };
+        match self.0.iter().find(|(known, _)| *known == issuer) {
+            Some((_, name)) if self.0.len() > 1 => format!("{id} ({name})"),
+            None if !self.0.is_empty() => {
+                format!("{id} (from a sign-in service that isn\u{2019}t set up here)")
+            }
+            _ => id,
+        }
+    }
+    pub(crate) fn groups(&self, rule: &Rule) -> Vec<String> {
+        rule.groups().map(|key| self.group(key)).collect()
+    }
+    /// Writes each group in `approvers` the one way it's compared, because JSON can have spaces in it. False if one isn't a group of
+    /// one of these services.
+    pub(crate) fn write_groups(&self, approvers: &mut [String]) -> bool {
+        approvers.iter_mut().all(|entry| {
+            let Some(key) = group_of(entry) else {
+                return true;
+            };
+            match serde_json::from_str::<(String, String)>(key) {
+                Ok((issuer, id)) if self.has(&issuer) => {
+                    *entry = group_entry(&issuer, &id);
+                    true
+                }
+                _ => false,
+            }
+        })
+    }
+}
 pub(crate) struct People {
+    services: Services,
     viewer: String,
     known: HashMap<String, Person>,
     /// Everyone with the Approver role and where they have it, if anything here can be decided by whoever has it.
@@ -83,22 +143,33 @@ impl People {
         actors: impl Iterator<Item = &'a str>,
     ) -> Result<Self, Error> {
         let mut wanted: Vec<String> = actors.map(String::from).collect();
-        let needs_approvers = wanted
-            .iter()
-            .any(|a| a == ANY_REVIEWER || group_name(a).is_some());
-        let approvers = match needs_approvers {
-            true => tenant.approvers().await?,
+        let groups = wanted.iter().filter_map(|a| group_of(a));
+        let mut groups: Vec<String> = groups.map(String::from).collect();
+        groups.sort_unstable();
+        groups.dedup();
+        let approvers = match !groups.is_empty() || wanted.iter().any(|a| a == ANY_REVIEWER) {
+            true => tenant.approvers(&groups).await?,
             false => Approvers::default(),
         };
-        wanted.retain(|a| a != ANY_REVIEWER && group_name(a).is_none());
+        wanted.retain(|a| a != ANY_REVIEWER && group_of(a).is_none());
         wanted.extend(approvers.everybody().cloned());
         wanted.sort_unstable();
         wanted.dedup();
         Ok(Self {
+            services: Services::default(),
             viewer: viewer.into(),
             known: tenant.people(&wanted).await?,
             approvers,
         })
+    }
+    /// For pages that name directory groups.
+    pub(crate) fn with(mut self, services: Services) -> Self {
+        self.services = services;
+        self
+    }
+    /// What to call the directory groups of this rule.
+    pub(crate) fn groups(&self, rule: &Rule) -> Vec<String> {
+        self.services.groups(rule)
     }
     pub(crate) fn viewer(&self) -> &str {
         &self.viewer
@@ -122,6 +193,7 @@ impl People {
     #[cfg(test)]
     pub(crate) fn sample(viewer: &str, known: &[(&str, &str, &str)]) -> Self {
         Self {
+            services: Services::default(),
             viewer: viewer.into(),
             approvers: Approvers::default(),
             known: known
@@ -140,10 +212,12 @@ impl People {
     }
     /// For lists: the name, plus the login only where the name alone could mislead.
     pub(crate) fn short(&self, actor: &str) -> String {
+        if let Some(key) = group_of(actor) {
+            return format!("group {}", self.services.group(key));
+        }
         match self.known.get(actor) {
             _ if actor == self.viewer => "You".into(),
             _ if actor == ANY_REVIEWER => "another reviewer".into(),
-            _ if group_name(actor).is_some() => format!("group {}", group_name(actor).unwrap()),
             Some(p) if !p.shared && !p.name.eq_ignore_ascii_case("you") => p.name.clone(),
             _ => self.full(actor),
         }
@@ -161,7 +235,7 @@ impl People {
         }
         for one in approval
             .remaining()
-            .filter(|a| a.as_str() != ANY_REVIEWER && group_name(a).is_none())
+            .filter(|a| a.as_str() != ANY_REVIEWER && group_of(a).is_none())
         {
             if !who.contains(&one) {
                 who.push(one);
@@ -178,8 +252,7 @@ impl People {
                 if approval.rule.any_reviewer() {
                     Some("another reviewer".into())
                 } else if approval.rule.has_groups() {
-                    let groups: Vec<_> = approval.rule.groups().collect();
-                    Some(match groups.as_slice() {
+                    Some(match self.groups(&approval.rule).as_slice() {
                         [only] => format!("someone in group {only}"),
                         _ => "someone in the approver groups".into(),
                     })
@@ -210,12 +283,11 @@ impl People {
                 Some("Someone else with the Approver role. Nobody else who has it has signed in yet, so ask your administrator who can".into())
             }
             None if approval.rule.has_groups() => {
-                let groups: Vec<_> = approval.rule.groups().collect();
-                let where_in = match groups.as_slice() {
+                let where_in = match self.groups(&approval.rule).as_slice() {
                     [only] => format!("group {only}"),
                     _ => "the policy\u{2019}s approver groups".into(),
                 };
-                Some(format!("Someone else in {where_in} with the Approver role. Nobody else who has both has signed in yet, so ask your administrator"))
+                Some(format!("Someone else in {where_in} with the Approver role. Brigalow doesn\u{2019}t know of anybody else who has both, so ask your administrator"))
             }
             None => None,
         }
@@ -301,6 +373,7 @@ mod tests {
     #[test]
     fn names_never_hide_who_someone_is() {
         let people = People {
+            services: Services::default(),
             viewer: "me".into(),
             approvers: Approvers::default(),
             known: HashMap::from([
@@ -370,6 +443,43 @@ mod tests {
             .whom_to_ask(&approval, Uuid::nil())
             .unwrap()
             .ends_with(" or 3 more"));
+    }
+    /// AT-APR-09: where a group is from only matters to people if there's more than one place.
+    #[test]
+    fn a_group_says_where_it_is_from_only_if_there_are_several_places() {
+        let (entra, okta) = ("https://entra.test", "https://okta.test");
+        let service = |issuer: &str, name: &str| (issuer.to_string(), name.to_string());
+        let one = Services(vec![service(entra, "entra")]);
+        let two = Services(vec![service(entra, "entra"), service(okta, "okta")]);
+        let here = brigalow_core::approvals::group_key(entra, "CN=Reviewers,OU=Groups");
+        let there = brigalow_core::approvals::group_key(okta, "reviewers");
+        assert_eq!(one.group(&here), "CN=Reviewers,OU=Groups");
+        assert!(one.several().is_empty());
+        assert_eq!(two.group(&here), "CN=Reviewers,OU=Groups (entra)");
+        assert_eq!(two.group(&there), "reviewers (okta)");
+        assert_eq!(two.several(), ["entra", "okta"]);
+        // Its service was taken out of the settings. The issuer is still nobody's business.
+        let gone = one.group(&there);
+        assert!(
+            gone.starts_with("reviewers (") && !gone.contains("okta"),
+            "{gone}"
+        );
+
+        let mut fine = [
+            "alice".to_string(),
+            ANY_REVIEWER.into(),
+            r#"group:["https://okta.test", "reviewers"]"#.into(),
+        ];
+        assert!(two.write_groups(&mut fine));
+        assert_eq!(fine[2], group_entry(okta, "reviewers"));
+        assert!(!one.write_groups(&mut fine));
+        for wrong in [
+            "group:reviewers",
+            "group:",
+            r#"group:["https://okta.test"]"#,
+        ] {
+            assert!(!two.write_groups(&mut [wrong.into()]), "{wrong}");
+        }
     }
     #[test]
     fn a_pipeline_is_named_after_its_repository() {

@@ -73,7 +73,7 @@ pub async fn create_policy(
     if input.timestamp == Timestamp::Required && state.tsa.is_none() {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
     }
-    let policy = Policy {
+    let mut policy = Policy {
         id: Uuid::new_v4(),
         name: input.name,
         project,
@@ -91,6 +91,13 @@ pub async fn create_policy(
     };
     if !state.gates.configured(org, &policy.gates) {
         return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+    if let Some(rule) = &mut policy.approval {
+        // Nobody could ever be in a group of a service that the organisation doesn't have.
+        let services = crate::people::Services::of(&state, org);
+        if !services.write_groups(&mut rule.approvers) {
+            return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+        }
     }
     let backend = state
         .keys

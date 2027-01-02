@@ -1,7 +1,7 @@
 use crate::{
     intake::NOW_BLOCKED,
     outcome::{self, Outcome, Value, When},
-    people::People,
+    people::{People, Services},
     web::{self, Result, WebError},
     AppState,
 };
@@ -338,6 +338,7 @@ pub async fn page(
     let decided = progress.iter().flat_map(|p| &p.decisions);
     let names = involved(&request).chain(decided.map(|d| d.actor.as_str()));
     let people = People::load(&tenant, &session.principal.actor, names).await?;
+    let people = people.with(Services::of(&state, org));
     let approval_summary = match &request.approval {
         Some(a) if a.rule.any_reviewer() => format!(
             "Needs {} approval{} from {}. One rejection stops it.",
@@ -346,9 +347,8 @@ pub async fn page(
             people.anyone(),
         ),
         Some(a) if a.rule.has_groups() => {
-            let groups: Vec<_> = a.rule.groups().collect();
             let named_count = a.rule.named_people().count();
-            let listed = crate::manage::list_groups(&groups);
+            let listed = crate::manage::list_groups(&people.groups(&a.rule));
             let from = match named_count {
                 0 => listed,
                 n => format!(
@@ -654,23 +654,42 @@ pub(crate) fn why_not(
     p: &Principal,
     people: &People,
 ) -> Option<String> {
-    let reason = match approval.why_not(p, project)? {
-        WhyNot::OwnRequest => "This is your own request, so you can\u{2019}t approve it.",
-        WhyNot::AlreadyDecided => "You\u{2019}ve already decided.",
-        WhyNot::NotNamed => match approval.rule.has_groups() && !approval.rule.any_reviewer() {
-            true if approval.rule.groups().count() > 1 => {
-                "You aren\u{2019}t an approver in this policy\u{2019}s directory groups."
+    let why = approval.why_not(p, project)?;
+    Some(refusal(approval, project, p, people, why))
+}
+fn refusal(
+    approval: &Approval,
+    project: Uuid,
+    p: &Principal,
+    people: &People,
+    why: WhyNot,
+) -> String {
+    let reason: String = match why {
+        WhyNot::OwnRequest => "This is your own request, so you can\u{2019}t approve it.".into(),
+        WhyNot::AlreadyDecided => "You\u{2019}ve already decided.".into(),
+        WhyNot::NotNamed if approval.rule.has_groups() && !approval.rule.any_reviewer() => {
+            let mut groups = crate::manage::list_groups(&people.groups(&approval.rule));
+            if approval.rule.named_people().next().is_some() {
+                groups.push_str(", or people it names,");
             }
-            true => "You aren\u{2019}t an approver in this policy\u{2019}s directory group.",
-            false => "You aren\u{2019}t one of its named reviewers.",
-        },
+            let it = match approval.rule.groups().count() {
+                1 => "it",
+                _ => "any of them",
+            };
+            match p.allows_in(Action::Approve, project) {
+                // They have the role, so the group is all that's missing. They may have left it since they opened the page.
+                true => format!("Its policy only lets people in {groups} approve it, and you weren\u{2019}t in {it} when you last signed in. If you are now, sign out and in again."),
+                false => format!("Its policy only lets people in {groups} approve it, and they need the Approver role too. You don\u{2019}t have that."),
+            }
+        }
+        WhyNot::NotNamed => "You aren\u{2019}t one of its named reviewers.".into(),
     };
-    Some(match people.whom_to_ask(approval, project) {
+    match people.whom_to_ask(approval, project) {
         Some(names) => format!("{reason} You can ask: {names}."),
         None => format!(
             "{reason} Nobody else is set up to approve it, so ask your administrator to add a reviewer."
         ),
-    })
+    }
 }
 /// The same in a list, where "requested by you" is already on the row.
 fn who_can(approval: &Approval, project: Uuid, p: &Principal, people: &People) -> Option<String> {
@@ -716,7 +735,8 @@ pub async fn queue(
             .chain(settled.iter().map(|(r, _)| r))
             .flat_map(involved),
     )
-    .await?;
+    .await?
+    .with(Services::of(&state, org));
     let scripts = crate::intake::enabled(&state, org);
     let href = |r: &SignRequest| {
         let page = if scripts && is_script(r) {
@@ -918,6 +938,9 @@ pub async fn form(
         Err(WebError(StatusCode::CONFLICT)) => {
             return too_late(&state, &session.principal, id).await
         }
+        Err(WebError(StatusCode::FORBIDDEN)) => {
+            return not_in_the_group(&state, &session.principal, id).await
+        }
         done => done?,
     };
     if to_sign(&request) {
@@ -1028,6 +1051,36 @@ pub async fn mistake(
         .await?;
     Ok(Redirect::to(&format!("/orgs/{org}/scripts/{id}")).into_response())
 }
+/// For someone who was refused. If it's only because of the directory group that the policy names, it says so: they may have left the
+/// group after they opened the page.
+async fn not_in_the_group(state: &AppState, p: &Principal, id: Uuid) -> Result<Response> {
+    const NO: WebError = WebError(StatusCode::FORBIDDEN);
+    let tenant = state.store.acting_for(p);
+    let request = tenant.sign_request(id).await?.filter(|r| may_list(p, r));
+    let request = request.ok_or(NO)?;
+    // Also for somebody who approved it before they left, and now wants to reject it.
+    let approval = request
+        .approval
+        .as_ref()
+        .filter(|a| a.rule.has_groups() && !a.rule.permits(p) && a.independent_of(&p.actor));
+    let approval = approval.ok_or(NO)?;
+    let people = People::load(&tenant, &p.actor, involved(&request)).await?;
+    let people = people.with(Services::of(state, p.org_id));
+    let why = refusal(approval, request.project, p, &people, WhyNot::NotNamed);
+    let page = web::ErrorTemplate {
+        marking: state.portal.marking,
+        heading: "You can\u{2019}t decide about this one",
+        support: None,
+        advice: format!("Nothing was decided. {why}").into(),
+        actions: vec![
+            (crate::intake::page_for(state, p, id).await, "Go back"),
+            (format!("/orgs/{}/requests", p.org_id), "Back to Approvals"),
+        ],
+    }
+    .render()
+    .map_err(|_| WebError(StatusCode::INTERNAL_SERVER_ERROR))?;
+    Ok((StatusCode::FORBIDDEN, Html(page)).into_response())
+}
 /// For someone who decided on a page that was out of date. Says how it ended, and that their choice wasn't used.
 async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response> {
     let tenant = state.store.acting_for(p);
@@ -1041,6 +1094,7 @@ async fn too_late(state: &AppState, p: &Principal, id: Uuid) -> Result<Response>
         .await?
         .ok_or(WebError(StatusCode::NOT_FOUND))?;
     let people = People::load(&tenant, &p.actor, involved(&request)).await?;
+    let people = people.with(Services::of(state, p.org_id));
     let how = match request.state {
         RequestState::AwaitingApproval => {
             "You\u{2019}ve already approved this one. It still needs someone else.".into()

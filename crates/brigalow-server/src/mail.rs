@@ -330,13 +330,26 @@ pub(crate) struct Section {
     pub all: String,
 }
 /// What an administrator can do when nobody can approve a file.
-fn nobody_can(approval: Option<&brigalow_core::approvals::Approval>) -> &'static str {
-    match approval {
+fn nobody_can(
+    approval: Option<&brigalow_core::approvals::Approval>,
+    services: &crate::people::Services,
+    name: &dyn Fn(&str) -> String,
+) -> String {
+    let what = match approval {
         None => "Open Users, and make somebody an approver who didn\u{2019}t upload it. They have to sign in once first. Then they get an email about what\u{2019}s waiting.",
         Some(a) if a.rule.any_reviewer() => "Open Users, and make somebody an approver who didn\u{2019}t upload it. They have to sign in once first. Then they get an email about what\u{2019}s waiting.",
-        Some(a) if a.rule.has_groups() => "The policy names a directory group whose members may approve it, and nobody in that group with the Approver role can now. Open Policies to see which group. Add someone to the group in your directory and have them sign in, or make another policy (SOP 7) and have the file sent again.",
+        Some(a) if a.rule.has_groups() => {
+            let named: Vec<String> = a.rule.named_people().map(name).collect();
+            let or = match named.is_empty() {
+                true => String::new(),
+                false => format!(", or {}", named.join(" or ")),
+            };
+            let groups = crate::manage::list_groups(&services.groups(&a.rule));
+            return format!("Its policy asks for somebody in {groups}{or}. They need the Approver role too, and nobody who\u{2019}s left can approve it now. Open Users, and give the role to somebody in the group. Or add an approver to the group in your directory, and ask them to sign in again. If neither works, make another policy (SOP 7) and have the file sent again.");
+        }
         Some(_) => "The policy says who may approve it, and none of them can now. Open Policies to see who. Give one of them the Approver role back on Users, or make a policy that names somebody else (SOP 7) and have the file sent again.",
-    }
+    };
+    what.into()
 }
 /// How many of one kind a message lists. After an outage there can be hundreds, and nobody reads that far.
 const MOST_LISTED: usize = 30;
@@ -1433,7 +1446,9 @@ impl Mailer {
                                 n => format!("{n} files in {}. This is one of them", from.name),
                             }));
                         }
-                        item.lines.push(("What to do", nobody_can(request.approval.as_ref()).into()));
+                        let services = crate::people::Services::of(state, self.org);
+                        let what = nobody_can(request.approval.as_ref(), &services, &name);
+                        item.lines.push(("What to do", what));
                     }
                     let before = tenant.progress(id).await?;
                     let before = before.iter().flat_map(|p| &p.decisions);
@@ -2734,6 +2749,35 @@ pub async fn test(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// AT-APR-09: what an administrator can do when a directory group has nobody left.
+    #[test]
+    fn the_email_about_a_group_says_what_its_people_need() {
+        use brigalow_core::approvals::{group_entry, Approval, Rule, ANY_REVIEWER};
+        let issuer = "https://idp.test";
+        let services = crate::people::Services(vec![(issuer.into(), "entra".into())]);
+        let name = |actor: &str| format!("{actor} Example");
+        let says = |approvers: Vec<String>| {
+            let rule = Rule {
+                approvers,
+                required: 1,
+                ttl_seconds: 60,
+            };
+            let approval = Approval::new(rule, "sam".into(), 1).unwrap();
+            nobody_can(Some(&approval), &services, &name)
+        };
+        let group = group_entry(issuer, "payroll-approvers");
+        let one = says(vec![group.clone()]);
+        assert!(one.starts_with("Its policy asks for somebody in group payroll-approvers. They need the Approver role too"), "{one}");
+        let with = says(vec![group, "alex".into(), "jo".into()]);
+        assert!(
+            with.contains("in group payroll-approvers, or alex Example or jo Example. "),
+            "{with}"
+        );
+        assert!(!with.contains(issuer) && !with.contains('['), "{with}");
+        // The others read as before.
+        assert!(says(vec![ANY_REVIEWER.into()]).starts_with("Open Users, and make somebody"));
+        assert!(says(vec!["alex".into()]).starts_with("The policy says who may approve it"));
+    }
     #[test]
     fn only_one_plain_address_is_accepted() {
         for good in ["sam.riley@example.gov.au", "a+b@x.io"] {

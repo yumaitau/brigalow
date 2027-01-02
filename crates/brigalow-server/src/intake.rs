@@ -2341,7 +2341,8 @@ pub(crate) fn involved(listed: &Listed) -> Vec<&str> {
 }
 async fn people_in(state: &AppState, p: &Principal, listed: &[Listed]) -> Result<People> {
     let actors = listed.iter().flat_map(involved);
-    Ok(People::load(&state.store.acting_for(p), &p.actor, actors).await?)
+    let people = People::load(&state.store.acting_for(p), &p.actor, actors).await?;
+    Ok(people.with(crate::people::Services::of(state, p.org_id)))
 }
 /// The newest uploads, for the overview.
 pub(crate) struct Summary {
@@ -3219,6 +3220,7 @@ fn history<'a>(
             {
                 let approvers = request.approval.iter().flat_map(|a| &a.rule.approvers);
                 let people = People::load(&tenant, &p.actor, approvers.map(String::as_str)).await?;
+                let people = people.with(crate::people::Services::of(state, org));
                 let at = listed.checked_at.unwrap_or(listed.created_at);
                 let rules = crate::settings::rules_until(&log, org, at).await?;
                 let without = crate::settings::without_a_person(&rules, listed.intake.project, at);

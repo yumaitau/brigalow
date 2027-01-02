@@ -1,7 +1,7 @@
 //! Names people signed in with. Authorisation always uses the actor, never anything here.
 use crate::{Error, Tenant};
 use brigalow_core::rbac::Role;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
@@ -25,20 +25,20 @@ macro_rules! uploaded_by {
     };
 }
 pub(crate) use uploaded_by;
-/// Bounds directory groups saved from the sign-in service. When the provider left groups out
-/// (e.g. Entra ID group overage, or more than `MAX_GROUPS`), store empty so group checks fail closed.
-pub fn clean_groups(groups: &[String], left_out: bool) -> Vec<String> {
-    if left_out || groups.len() > brigalow_core::approvals::MAX_GROUPS {
-        return vec![];
-    }
-    let mut out: Vec<String> = groups
-        .iter()
-        .filter(|g| brigalow_core::approvals::valid_group_id(g))
-        .cloned()
-        .collect();
-    out.sort_unstable();
-    out.dedup();
-    out
+/// Which of somebody's groups to keep: only the ones that a policy names, so that nobody's other groups are here. `None` if that's
+/// more than `MAX_GROUPS`.
+fn groups_to_keep(theirs: &[String], named: &BTreeSet<String>) -> Option<Vec<String>> {
+    let theirs: BTreeSet<&String> = theirs.iter().filter(|g| named.contains(*g)).collect();
+    (theirs.len() <= brigalow_core::approvals::MAX_GROUPS)
+        .then(|| theirs.into_iter().cloned().collect())
+}
+/// What `remember_sign_in` found out.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Remembered {
+    /// The roles their groups give them for everything, by the newest answer there is.
+    pub roles: Vec<Role>,
+    /// Policies name more of their groups than Brigalow keeps, so it kept none.
+    pub too_many_groups: bool,
 }
 impl Tenant {
     /// Files with a signed copy that has this SHA-256 and that someone has downloaded. Signing changes a file, so whoever finds one
@@ -94,8 +94,7 @@ impl Tenant {
     /// `confirmed` is when it said all this. A command-line token can be over an hour old, and if Brigalow has heard
     /// something newer since, that stays. Without `named`, the provider sent no name, and `name` only stands in until
     /// one is known. An address that's left out doesn't replace one either. `in_projects` are the roles that their groups give
-    /// them in single projects. `groups` are the directory group IDs/names from the sign-in service.
-    /// Returns the roles their groups give them for everything, by the newest answer there is.
+    /// them in single projects. `groups` are the keys of all their directory groups. Only the ones that a policy names are kept.
     pub async fn remember_sign_in(
         &self,
         actor: &str,
@@ -106,7 +105,7 @@ impl Tenant {
         groups: &[String],
         groups_left_out: bool,
         confirmed: i64,
-    ) -> Result<Vec<Role>, Error> {
+    ) -> Result<Remembered, Error> {
         let mut tx = self.begin().await?;
         const WAS: &str = "SELECT name, login FROM brigalow.people
              WHERE org_id=$1 AND actor=$2 AND seen_at <= least(clock_timestamp(),to_timestamp($3::double precision))";
@@ -143,7 +142,12 @@ impl Tenant {
                     .await?;
             }
         }
-        let cleaned_groups = clean_groups(groups, groups_left_out);
+        let kept = match groups_left_out || groups.is_empty() {
+            true => Some(vec![]),
+            false => groups_to_keep(groups, &self.named_groups(&mut tx).await?),
+        };
+        let too_many_groups = kept.is_none();
+        let kept = kept.unwrap_or_default();
         let saved = sqlx::query(
             "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups,groups_left_out,seen_at)
              VALUES ($1,$2,$3,$4,$5,$6,$7,least(clock_timestamp(),to_timestamp($8::double precision)))
@@ -163,7 +167,7 @@ impl Tenant {
                 .map(|r| r.as_str().to_string())
                 .collect::<Vec<_>>(),
         )
-        .bind(&cleaned_groups)
+        .bind(&kept)
         .bind(groups_left_out)
         .bind(confirmed)
         .bind(named)
@@ -174,6 +178,18 @@ impl Tenant {
             self.replace_group_roles(&mut tx, actor, in_projects)
                 .await?;
         }
+        if !kept.is_empty() {
+            // Nothing is kept for somebody who's blocked. Looking only now, with their row held, catches a block that comes at
+            // the same time.
+            sqlx::query(
+                "UPDATE brigalow.people p SET groups='{}' WHERE p.org_id=$1 AND p.actor=$2
+                   AND EXISTS (SELECT 1 FROM brigalow.access a WHERE a.org_id=$1 AND a.actor=$2 AND a.blocked)",
+            )
+            .bind(self.org_id)
+            .bind(actor)
+            .execute(&mut *tx)
+            .await?;
+        }
         let newest: Vec<String> = sqlx::query_scalar(
             "SELECT group_roles FROM brigalow.people WHERE org_id=$1 AND actor=$2",
         )
@@ -182,7 +198,47 @@ impl Tenant {
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(newest.iter().filter_map(|r| Role::parse(r)).collect())
+        Ok(Remembered {
+            roles: newest.iter().filter_map(|r| Role::parse(r)).collect(),
+            too_many_groups,
+        })
+    }
+    /// The keys of the groups that a policy names, also one that waits for a second administrator.
+    async fn named_groups(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<BTreeSet<String>, Error> {
+        let named: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT substr(a.entry, length($2)+1) FROM (
+                 SELECT record FROM brigalow.policies WHERE org_id=$1
+                 UNION ALL SELECT record FROM brigalow.policy_proposals WHERE org_id=$1) p
+             CROSS JOIN LATERAL jsonb_array_elements_text(
+                 CASE WHEN jsonb_typeof(p.record#>'{approval,approvers}')='array' THEN p.record#>'{approval,approvers}' ELSE '[]' END) a(entry)
+             WHERE starts_with(a.entry, $2)",
+        )
+        .bind(self.org_id)
+        .bind(brigalow_core::approvals::GROUP_PREFIX)
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(named.into_iter().collect())
+    }
+    /// Forgets groups that no policy names any more, after a proposal is removed.
+    pub(crate) async fn forget_other_groups(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), Error> {
+        // Somebody who looks after one project can't see what the others' policies name.
+        self.widen(tx).await?;
+        let named: Vec<String> = self.named_groups(tx).await?.into_iter().collect();
+        sqlx::query(
+            "UPDATE brigalow.people SET groups=ARRAY(SELECT g FROM unnest(groups) g WHERE g=ANY($2) ORDER BY g)
+             WHERE org_id=$1 AND NOT groups <@ $2",
+        )
+        .bind(self.org_id)
+        .bind(&named)
+        .execute(&mut **tx)
+        .await?;
+        self.narrow(tx).await
     }
     /// Current directory groups stored for `actor` (empty if unknown or `groups_left_out` is set).
     pub(crate) async fn groups_now(
@@ -265,37 +321,23 @@ impl Tenant {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_groups;
+    use super::*;
 
     #[test]
-    fn clean_groups_bounds_dedups_and_fails_closed_on_overage() {
-        let input: Vec<String> = vec![
-            "b-group".into(),
-            "a-group".into(),
-            "b-group".into(),
-            "".into(),
-            " leading".into(),
-            "trailing ".into(),
-            "bad\nline".into(),
-            "bad\0null".into(),
-            "hide\u{200b}me".into(),
-            "bidi\u{202e}id".into(),
-            "x".repeat(257),
-            "y".repeat(256),
-        ];
-        assert_eq!(
-            clean_groups(&input, false),
-            vec!["a-group", "b-group", &"y".repeat(256)]
-        );
-        // Entra overage: groups_left_out=true always stores empty.
-        assert!(clean_groups(&input, true).is_empty());
-        // Exactly MAX_GROUPS entries are kept; more than MAX_GROUPS fails closed.
-        let exact: Vec<String> = (0..200).map(|i| format!("g-{i:03}")).collect();
-        let kept = clean_groups(&exact, false);
-        assert_eq!(kept.len(), 200);
-        assert_eq!(kept.first().map(String::as_str), Some("g-000"));
-        assert_eq!(kept.last().map(String::as_str), Some("g-199"));
-        let too_many: Vec<String> = (0..201).map(|i| format!("g-{i:03}")).collect();
-        assert!(clean_groups(&too_many, false).is_empty());
+    fn only_groups_that_a_policy_names_are_kept() {
+        let all = |n: usize| (0..n).map(|i| format!("g-{i:03}")).collect::<Vec<_>>();
+        let named = |names: &[String]| names.iter().cloned().collect::<BTreeSet<_>>();
+        let theirs = ["b", "a", "b", "private"].map(String::from);
+        let policy = named(&["a", "b", "c"].map(String::from));
+        assert_eq!(groups_to_keep(&theirs, &policy).unwrap(), ["a", "b"]);
+        assert!(groups_to_keep(&theirs, &BTreeSet::new())
+            .unwrap()
+            .is_empty());
+        // It doesn't matter how many they're in, only how many of those a policy names.
+        assert_eq!(groups_to_keep(&all(250), &named(&all(3))).unwrap(), all(3));
+        let most = brigalow_core::approvals::MAX_GROUPS;
+        let kept = groups_to_keep(&all(250), &named(&all(most))).unwrap();
+        assert_eq!(kept.len(), most);
+        assert_eq!(groups_to_keep(&all(250), &named(&all(most + 1))), None);
     }
 }

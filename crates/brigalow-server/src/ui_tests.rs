@@ -4199,6 +4199,29 @@ fn pages() -> Vec<(&'static str, String)> {
         ("policies-key-off", policies_page(true)),
         ("policies-build-records", render(policies_with_records().render())),
         ("policies-missing", policies_named(false, "Uploads")),
+        ("policies-several-services", {
+            let mut page = policies_with(false, false, "uploads", &services(&["entra", "okta"]));
+            let mut said = "Uploads for review use it. There\u{2019}s nothing else to set up for it.".to_string();
+            let mut policy = any_policy("payroll-reviewed", Uuid::from_u128(1));
+            policy.approval = Some(Rule { approvers: vec![directory_group("payroll-approvers")], required: 2, ttl_seconds: 60 });
+            crate::manage::groups_count_from_now(&mut said, &policy);
+            page.notice = Some(("Policy created".into(), said));
+            page.entered = crate::manage::Entered(vec![("review".into(), "groups".into()), ("approver_groups".into(), "CN=Reviewers,OU=Groups,DC=corp".into())]);
+            render(page.render())
+        }),
+        (
+            "error-not-in-the-group",
+            render(
+                ErrorTemplate {
+                    marking: None,
+                    heading: "You can\u{2019}t decide about this one",
+                    support: None,
+                    advice: format!("Nothing was decided. {}", for_a_group(vec![Role::Approver])).into(),
+                    actions: vec![("/orgs/x/scripts/1".into(), "Go back"), ("/orgs/x/requests".into(), "Back to Approvals")],
+                }
+                .render(),
+            ),
+        ),
         ("policies-by-kind", render(policies_by_kind(Some(2)).render())),
         ("policies-program-missing", render(policies_by_kind(None).render())),
         ("marked", {
@@ -4427,7 +4450,33 @@ fn policies_page(off: bool) -> String {
 fn policies_template(off: bool, automatic: &str) -> crate::manage::PoliciesTemplate {
     policies_in(false, off, automatic)
 }
+const IDP: &str = "https://login.microsoftonline.com/example/v2.0";
+/// A directory group as a policy names it.
+fn directory_group(id: &str) -> String {
+    brigalow_core::approvals::group_entry(IDP, id)
+}
+fn services(names: &[&str]) -> crate::people::Services {
+    let issuer = |n: usize| match n {
+        0 => IDP.to_string(),
+        n => format!("https://idp-{n}.example.gov.au"),
+    };
+    let all = names.iter().enumerate();
+    crate::people::Services(all.map(|(n, name)| (issuer(n), name.to_string())).collect())
+}
+pub(crate) fn any_policy(name: &str, project: Uuid) -> brigalow_core::policy::Policy {
+    let mut key = signing_key(103, KeyState::Active, Purpose::Intake);
+    key.project = project;
+    upload_policy(200, name, &key)
+}
 fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::PoliciesTemplate {
+    policies_with(lab, off, automatic, &services(&["entra"]))
+}
+fn policies_with(
+    lab: bool,
+    off: bool,
+    automatic: &str,
+    services: &crate::people::Services,
+) -> crate::manage::PoliciesTemplate {
     let key = signing_key(100, KeyState::Active, Purpose::Release);
     let mut offline = signing_key(104, KeyState::Active, Purpose::Release);
     offline.offline = true;
@@ -4511,7 +4560,7 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
         policy(
             204,
             "payroll-reviewed",
-            rule(&["group:payroll-approvers"], 2),
+            rule(&[&directory_group("payroll-approvers")], 2),
             &[],
         ),
     ];
@@ -4531,6 +4580,7 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
             (key.project, automatic.into(), Uses::AUTOMATIC),
             (key.project, "uploads-reviewed".into(), Uses::REVIEWED),
         ],
+        services,
         vec![
             reviewer("alex", "Alex Nguyen", "alex.nguyen@example.gov.au"),
             reviewer("jo", "Jo Campbell", "jo.campbell@example.gov.au"),
@@ -4543,15 +4593,17 @@ fn policies_in(lab: bool, off: bool, automatic: &str) -> crate::manage::Policies
         None,
         None,
     );
+    let offer = |id: &str, only: &str| {
+        let entry = directory_group(id);
+        crate::manage::ApproverGroup {
+            id: services.group(brigalow_core::approvals::group_of(&entry).unwrap()),
+            entry,
+            only: only.into(),
+        }
+    };
     view.approver_groups = vec![
-        crate::manage::ApproverGroup {
-            id: "payroll-approvers".into(),
-            only: "Payroll".into(),
-        },
-        crate::manage::ApproverGroup {
-            id: "3f1c2a90-0000-4000-8000-000000000101".into(),
-            only: String::new(),
-        },
+        offer("payroll-approvers", "Payroll"),
+        offer("3f1c2a90-0000-4000-8000-000000000101", ""),
     ];
     view
 }
@@ -4634,6 +4686,7 @@ fn policies_by_kind(approvers: Option<u16>) -> crate::manage::PoliciesTemplate {
         ],
         &[],
         &used.map(|(name, uses)| (key.project, name.into(), uses)),
+        &Default::default(),
         vec![],
         Default::default(),
         true,
@@ -4695,7 +4748,10 @@ fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
         "2 approvers from group payroll-approvers",
         "2 approvers from groups fin-a, fin-b, within 24 hours",
         "People in these directory groups",
-        "name=\"approver_group\" value=\"payroll-approvers\"",
+        "name=\"approver_group\" value=\"group:[&#34;https://login.microsoftonline.com/example/v2.0&#34;,&#34;payroll-approvers&#34;]\"",
+        "<code>payroll-approvers</code>",
+        "One on each line. Commas can be part of a name.",
+        "have to sign in again before they count",
         "Approver in Payroll",
         "name=\"approver_groups\"",
     ] {
@@ -4704,6 +4760,59 @@ fn directory_group_approvers_render_in_policies_table_proposal_and_form() {
     assert!(
         !html.contains("Group: fin-a"),
         "small group list should not be duplicated after approval text"
+    );
+    // Nobody has to know about sign-in services where there's only one.
+    assert!(!html.contains("approver_service") && !html.contains("(entra)"));
+    let html = policies_with(false, false, "uploads", &services(&["entra", "okta"]))
+        .render()
+        .unwrap();
+    for expected in [
+        "2 approvers from group payroll-approvers (entra)",
+        "<code>payroll-approvers (entra)</code>",
+        "Where the groups you typed are from",
+        "<option value=\"okta\">okta</option>",
+    ] {
+        assert!(html.contains(expected), "missing {expected}");
+    }
+}
+/// AT-APR-09: what somebody reads about a request that's for a directory group they aren't in, and what the page says after a policy
+/// with one is made.
+fn for_a_group(roles: Vec<Role>) -> String {
+    let rule = Rule {
+        approvers: vec![directory_group("payroll-approvers")],
+        required: 1,
+        ttl_seconds: 86400,
+    };
+    let approval = Approval::new(rule, "sam".into(), NOW).unwrap();
+    let mut alex = person("alex");
+    alex.roles = roles;
+    let people = people("alex").with(services(&["entra"]));
+    crate::approvals::why_not(&approval, Uuid::nil(), &alex, &people).unwrap()
+}
+#[test]
+fn a_group_is_named_in_refusals_and_after_a_policy_is_made() {
+    let left = for_a_group(vec![Role::Approver]);
+    assert!(left.starts_with("Its policy only lets people in group payroll-approvers approve it, and you weren\u{2019}t in it when you last signed in."), "{left}");
+    let never = for_a_group(vec![Role::Auditor]);
+    assert!(
+        never.contains("they need the Approver role too. You don\u{2019}t have that."),
+        "{never}"
+    );
+    assert!(!left.contains(IDP) && !never.contains(IDP));
+    let mut policy = any_policy("payroll-reviewed", Uuid::from_u128(1));
+    let said = |policy: &brigalow_core::policy::Policy| {
+        let mut said = "It\u{2019}s used.".to_string();
+        crate::manage::groups_count_from_now(&mut said, policy);
+        said
+    };
+    assert_eq!(said(&policy), "It\u{2019}s used.");
+    policy.approval = Some(Rule {
+        approvers: vec![directory_group("payroll-approvers")],
+        required: 1,
+        ttl_seconds: 60,
+    });
+    assert!(
+        said(&policy).contains(" Ask the people in its directory groups to sign out and in again.")
     );
 }
 
@@ -7006,7 +7115,7 @@ fn every_page_uses_one_frame_and_no_inline_styles() {
         }
         assert_eq!(html.matches("<h1>").count(), 1, "{name}: one page title");
         assert!(!html.contains(" style="), "{name}: blocked by our own CSP");
-        let signed_in = !name.starts_with("sign-in") && name != "error";
+        let signed_in = !name.starts_with("sign-in") && !name.starts_with("error");
         assert_eq!(html.contains("aria-label=\"Primary\""), signed_in, "{name}");
         assert_eq!(html.contains(">Sign out<"), signed_in, "{name}");
         // At most one solid button competes for attention, apart from one per row to act on.

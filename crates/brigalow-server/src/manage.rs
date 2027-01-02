@@ -5,6 +5,7 @@ use crate::{
     intake::{InUse, Uses},
     keys::KeyService,
     outcome::When,
+    people::Services,
     revocation::Said,
     web::{self, Result, Shell, WebError},
     AppState,
@@ -18,8 +19,8 @@ use axum::{
 };
 use brigalow_core::{
     approvals::{
-        group_entry, group_name, valid_group_id, Rule as ApprovalRule, ANY_REVIEWER, GROUP_PREFIX,
-        MAX_GROUP_CHARS,
+        group_entry, group_of, group_parts, valid_group_id, Rule as ApprovalRule, ANY_REVIEWER,
+        GROUP_PREFIX, MAX_GROUP_CHARS,
     },
     keys::{binding_allowed, Algorithm, DigestAlgorithm, KeyRecord, KeyState},
     policy::{Policy, Timestamp},
@@ -606,6 +607,9 @@ pub(crate) struct Reviewer {
 
 /// A directory group already configured to give the Approver role, offered as a quick choice on the policy form.
 pub(crate) struct ApproverGroup {
+    /// The entry that goes into the policy.
+    pub entry: String,
+    /// What people see.
     pub id: String,
     /// The projects where it gives Approver, or empty if for the whole organisation.
     pub only: String,
@@ -642,6 +646,8 @@ pub(crate) struct PoliciesTemplate {
     pub offline_keys: Vec<KeyOption>,
     pub reviewers: Vec<Reviewer>,
     pub approver_groups: Vec<ApproverGroup>,
+    /// The organisation's sign-in services, if a typed group could be from more than one.
+    pub services: Vec<String>,
     /// Names that uploads are set to use, with no policy that they can use behind them.
     pub missing: Vec<String>,
     /// The same for each project, if people can upload to several.
@@ -686,7 +692,7 @@ impl PoliciesTemplate {
 
 /// What someone typed into a form, so they don't lose it when something needs fixing.
 #[derive(Default)]
-pub(crate) struct Entered(Vec<(String, String)>);
+pub(crate) struct Entered(pub(crate) Vec<(String, String)>);
 impl Entered {
     pub(crate) fn of<'a>(&'a self, name: &str, otherwise: &'a str) -> &'a str {
         if self.0.is_empty() {
@@ -1356,7 +1362,7 @@ fn keys_to_offer(
     (active, attestation, left_out)
 }
 /// Formats directory group names for policy tables and request summaries, showing up to 4 inline.
-pub(crate) fn list_groups(groups: &[&str]) -> String {
+pub(crate) fn list_groups(groups: &[String]) -> String {
     match groups {
         [only] => format!("group {only}"),
         first if first.len() <= 4 => format!("groups {}", first.join(", ")),
@@ -1374,6 +1380,7 @@ fn policy_row(
     keys: &[KeyRecord],
     said: &Said,
     in_use: &[InUse],
+    services: &Services,
     now: i64,
 ) -> PolicyRow {
     // The key's own page has the rest. Here, only what someone should notice.
@@ -1399,14 +1406,13 @@ fn policy_row(
                     }
                 )
             } else if rule.has_groups() {
-                let groups: Vec<_> = rule.groups().collect();
                 let named = rule.named_people().count();
                 let word = if rule.required == 1 {
                     "approver"
                 } else {
                     "approvers"
                 };
-                let listed = list_groups(&groups);
+                let listed = list_groups(&services.groups(rule));
                 match named {
                     0 => format!("{} {word} from {listed}", rule.required),
                     n => format!(
@@ -1490,6 +1496,7 @@ pub(crate) fn policies_view(
     policies: &[Policy],
     windows: &[ReleaseWindow],
     in_use: &[InUse],
+    services: &Services,
     reviewers: Vec<Reviewer>,
     (entered, entered_window): (Entered, Entered),
     can_manage_projects: bool,
@@ -1520,7 +1527,7 @@ pub(crate) fn policies_view(
     let missing = missing.iter().map(|(_, name, _)| name.clone()).collect();
     let policy_rows = policies
         .iter()
-        .map(|p| policy_row(p, projects, keys, said, in_use, now))
+        .map(|p| policy_row(p, projects, keys, said, in_use, services, now))
         .collect();
 
     let window_rows = windows
@@ -1627,6 +1634,7 @@ pub(crate) fn policies_view(
         unusable,
         reviewers,
         approver_groups: vec![],
+        services: services.several(),
         entered,
         entered_window,
         can_manage_projects,
@@ -2752,6 +2760,16 @@ pub async fn mutate_key_form(
     }
 }
 
+/// Brigalow only keeps the groups that a policy names, so it doesn't know yet who's in a new policy's groups.
+pub(crate) fn groups_count_from_now(detail: &mut String, policy: &Policy) {
+    if policy
+        .approval
+        .as_ref()
+        .is_some_and(|rule| rule.has_groups())
+    {
+        detail.push_str(" Ask the people in its directory groups to sign out and in again. Until they do, Brigalow doesn\u{2019}t know that they\u{2019}re in one, and they can\u{2019}t approve.");
+    }
+}
 pub async fn policies_list(
     State(state): State<AppState>,
     Path(org): Path<Uuid>,
@@ -2769,6 +2787,13 @@ pub async fn policies_list(
             let key = tenant.key(policy.key).await?;
             let in_use = crate::intake::policies_in_use(&state, org);
             *detail = what_now(&policy, &in_use, key.is_some_and(|k| k.offline));
+            groups_count_from_now(detail, &policy);
+        } else if done.done == "proposed" {
+            let waiting = tenant.proposals().await?.into_iter().map(|w| w.policy);
+            let theirs = |w: &Policy| w.id == id && may_see_in(p, w.project);
+            if let Some(policy) = waiting.into_iter().find(theirs) {
+                groups_count_from_now(detail, &policy);
+            }
         }
     }
     policies_page(&state, org, &credential, Default::default(), notice, None).await
@@ -2801,6 +2826,7 @@ pub(crate) async fn policies_page(
         }
     }
     let people = crate::people::People::load(&tenant, &p.actor, named.into_iter()).await?;
+    let services = Services::of(state, org);
     let status = match error {
         Some(_) => StatusCode::UNPROCESSABLE_ENTITY,
         None => StatusCode::OK,
@@ -2818,6 +2844,7 @@ pub(crate) async fn policies_page(
         &policies,
         &windows,
         &in_use,
+        &services,
         reviewers_for(&tenant, p).await?,
         entered,
         p.allows_somewhere(Action::ManageProject),
@@ -2845,6 +2872,7 @@ pub(crate) async fn policies_page(
             &keys,
             &said,
             &in_use,
+            &services,
             auth::now(),
         ),
         timestamp: match proposal.policy.timestamp {
@@ -2865,8 +2893,8 @@ pub(crate) async fn policies_page(
                 } else {
                     rule.approvers
                         .iter()
-                        .map(|a| match group_name(a) {
-                            Some(g) => format!("Group: {g}"),
+                        .map(|a| match group_of(a) {
+                            Some(key) => format!("Group: {}", services.group(key)),
                             None => people.mention(a),
                         })
                         .collect()
@@ -2898,7 +2926,7 @@ pub(crate) async fn policies_page(
     let waiting: Vec<Waiting> = waiting.collect();
     let mut page = PoliciesTemplate {
         waiting,
-        approver_groups: approver_groups_for(state, org, p, &projects),
+        approver_groups: approver_groups_for(state, org, p, &projects, &services),
         second_person: state.portal.second_person,
         halt: crate::intake::halt(state, p).await?,
         ..page
@@ -2976,6 +3004,7 @@ fn approver_groups_for(
     org: Uuid,
     p: &Principal,
     projects: &[(Uuid, String)],
+    services: &Services,
 ) -> Vec<ApproverGroup> {
     let mut wide = std::collections::BTreeSet::new();
     let mut scoped: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
@@ -2990,28 +3019,27 @@ fn approver_groups_for(
         };
         for (group, role) in &human.group_roles {
             if *role == Role::Approver {
-                wide.insert(group.clone());
+                wide.insert(group_entry(&authority.issuer, group));
             }
         }
         for gp in &human.group_projects {
             if gp.role == Role::Approver && p.allows_in(Action::ManageProject, gp.project) {
-                scoped.entry(gp.group.clone()).or_default().push(gp.project);
+                scoped
+                    .entry(group_entry(&authority.issuer, &gp.group))
+                    .or_default()
+                    .push(gp.project);
             }
         }
     }
-    let mut all: Vec<ApproverGroup> = wide
-        .iter()
-        .map(|id| ApproverGroup {
-            id: id.clone(),
-            only: String::new(),
-        })
-        .collect();
-    for (id, projs) in scoped {
-        if !wide.contains(&id) {
-            all.push(ApproverGroup {
-                id,
-                only: crate::teams::named(projects, projs),
-            });
+    let offer = |entry: &str, only: String| ApproverGroup {
+        id: services.group(group_of(entry).unwrap_or(entry)),
+        entry: entry.into(),
+        only,
+    };
+    let mut all: Vec<ApproverGroup> = wide.iter().map(|e| offer(e, String::new())).collect();
+    for (entry, projs) in scoped {
+        if !wide.contains(&entry) {
+            all.push(offer(&entry, crate::teams::named(projects, projs)));
         }
     }
     all.sort_by(|a, b| a.id.cmp(&b.id));
@@ -3070,7 +3098,7 @@ pub async fn create_policy_form(
         .filter(|v| !v.is_empty())
         .collect();
     let typed_groups: Vec<String> = one("approver_groups")
-        .split([',', '\n'])
+        .lines()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
@@ -3119,30 +3147,55 @@ pub async fn create_policy_form(
                 if !one("approver").is_empty() {
                     return render_err("You ticked people, but chose People in these directory groups. Choose Only the people ticked below, or untick them.".into()).await;
                 }
-                let mut groups: Vec<String> =
-                    ticked_groups.into_iter().chain(typed_groups).collect();
-                groups.sort_unstable();
-                groups.dedup();
-                if groups.is_empty() {
+                if !any_groups_entered {
                     return render_err("Enter or tick at least one directory group.".into()).await;
                 }
-                if groups.len() > 32 {
-                    return render_err("Choose no more than 32 directory groups.".into()).await;
-                }
-                if groups.iter().any(|g| g.starts_with(GROUP_PREFIX)) {
+                if typed_groups.iter().any(|g| g.starts_with(GROUP_PREFIX)) {
                     return render_err(
                         "Enter each directory group ID or name by itself, without a group: prefix."
                             .into(),
                     )
                     .await;
                 }
-                if groups.iter().any(|g| !valid_group_id(g)) {
+                if typed_groups.iter().any(|g| !valid_group_id(g)) {
                     return render_err(format!(
                         "A directory group ID can\u{2019}t be longer than {MAX_GROUP_CHARS} characters or have control or hidden characters."
                     ))
                     .await;
                 }
-                groups.into_iter().map(|g| group_entry(&g)).collect()
+                let services = Services::of(&state, org);
+                // The boxes come from the form, so they're looked at as well.
+                let known = |entry: &String| {
+                    let parts = group_of(entry).and_then(group_parts);
+                    parts.is_some_and(|(issuer, _)| services.has(&issuer))
+                };
+                if !ticked_groups.iter().all(known) {
+                    return render_err("One of the groups you ticked isn\u{2019}t from a sign-in service that\u{2019}s set up here. Choose again.".into()).await;
+                }
+                let mut groups = ticked_groups;
+                if !typed_groups.is_empty() {
+                    let from = match services.0.as_slice() {
+                        [only] => Some(only),
+                        all => all.iter().find(|(_, name)| name == one("approver_service")),
+                    };
+                    let Some((issuer, _)) = from else {
+                        return render_err(
+                            match services.0.is_empty() {
+                                true => "Nobody can sign in with a directory here yet, so a policy can\u{2019}t go by its groups.",
+                                false => "Choose which sign-in service the groups you typed are from. Two services can each have a group with the same name.",
+                            }
+                            .into(),
+                        )
+                        .await;
+                    };
+                    groups.extend(typed_groups.iter().map(|g| group_entry(issuer, g)));
+                }
+                groups.sort_unstable();
+                groups.dedup();
+                if groups.len() > 32 {
+                    return render_err("Choose no more than 32 directory groups.".into()).await;
+                }
+                groups
             };
             let rule = ApprovalRule {
                 required,
@@ -3272,6 +3325,10 @@ pub async fn create_policy_form(
     match crate::second::save(&state, &tenant, actor, &policy, lab).await {
         Ok(waits) => {
             let to = match waits {
+                // The page has more to say about one that names a group.
+                true if policy.approval.as_ref().is_some_and(|r| r.has_groups()) => {
+                    format!("/orgs/{org}/policies?policy={}&done=proposed", policy.id)
+                }
                 true => format!("/orgs/{org}/policies?done=proposed"),
                 false => format!("/orgs/{org}/policies?policy={}&done=policy", policy.id),
             };
@@ -3976,6 +4033,7 @@ pub(crate) mod tests {
                 (project, "disabled".into(), Uses::AUTOMATIC),
                 (project, "expired".into(), Uses::REVIEWED),
             ],
+            &Default::default(),
             vec![],
             Default::default(),
             true,
@@ -4101,6 +4159,7 @@ pub(crate) mod tests {
                 window(305, "Closed retired", retired.key.id, true),
             ],
             &[],
+            &Default::default(),
             vec![],
             Default::default(),
             true,
@@ -4414,6 +4473,7 @@ pub(crate) mod tests {
             &[policy_off, policy_ok],
             &[],
             &in_use,
+            &Default::default(),
             vec![],
             (Entered::default(), Entered::default()),
             true,

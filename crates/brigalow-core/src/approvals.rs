@@ -48,14 +48,25 @@ pub const ANY_REVIEWER: &str = "role:approver";
 pub const GROUP_PREFIX: &str = "group:";
 /// Longest directory group ID or name accepted in a policy or kept from a sign-in service, in characters.
 pub const MAX_GROUP_CHARS: usize = 256;
-/// Most directory groups kept from a sign-in service. A token with more than this fails closed as `groups_left_out`.
+/// Most directory groups kept for one person. Only groups that a policy names are kept, so nobody should get near it.
 pub const MAX_GROUPS: usize = 200;
-/// Turns a directory group ID or name into a `Rule::approvers` entry.
-pub fn group_entry(id: &str) -> String {
-    format!("{GROUP_PREFIX}{id}")
+/// A group the way a policy names it and the way it's kept for a person: the issuer of the sign-in service it comes from, and its
+/// ID or name, written together like an actor. Two services can each have a group called `reviewers`, and these never match.
+pub fn group_key(issuer: &str, id: &str) -> String {
+    serde_json::json!([issuer, id]).to_string()
 }
-/// The directory group ID or name behind an entry in `Rule::approvers`, if it is one.
-pub fn group_name(entry: &str) -> Option<&str> {
+/// The issuer and the ID or name behind a group's key. Only for one that's written exactly as `group_key` does, because keys are
+/// compared as texts.
+pub fn group_parts(key: &str) -> Option<(String, String)> {
+    let (issuer, id): (String, String) = serde_json::from_str(key).ok()?;
+    (group_key(&issuer, &id) == key).then_some((issuer, id))
+}
+/// Turns a directory group into a `Rule::approvers` entry.
+pub fn group_entry(issuer: &str, id: &str) -> String {
+    format!("{GROUP_PREFIX}{}", group_key(issuer, id))
+}
+/// The key of the directory group behind an entry in `Rule::approvers`, if it is one.
+pub fn group_of(entry: &str) -> Option<&str> {
     entry.strip_prefix(GROUP_PREFIX)
 }
 /// Whether `id` is a valid directory group ID or name (non-empty, trimmed, within `MAX_GROUP_CHARS`,
@@ -64,7 +75,6 @@ pub fn valid_group_id(id: &str) -> bool {
     !id.is_empty()
         && id == id.trim()
         && id.chars().count() <= MAX_GROUP_CHARS
-        && id.len() <= 2048 - GROUP_PREFIX.len()
         && !id
             .chars()
             .any(|c| c.is_control() || crate::text::disguises(c))
@@ -74,17 +84,18 @@ impl Rule {
         self.approvers.iter().any(|a| a == ANY_REVIEWER)
     }
     pub fn has_groups(&self) -> bool {
-        self.approvers.iter().any(|a| group_name(a).is_some())
+        self.approvers.iter().any(|a| group_of(a).is_some())
     }
+    /// The keys of the directory groups it names.
     pub fn groups(&self) -> impl Iterator<Item = &str> {
-        self.approvers.iter().filter_map(|a| group_name(a))
+        self.approvers.iter().filter_map(|a| group_of(a))
     }
     /// Entries in `approvers` that name individual people (neither `ANY_REVIEWER` nor `group:...`).
     pub fn named_people(&self) -> impl Iterator<Item = &str> {
         self.approvers
             .iter()
             .map(String::as_str)
-            .filter(|a| *a != ANY_REVIEWER && group_name(a).is_none())
+            .filter(|a| *a != ANY_REVIEWER && group_of(a).is_none())
     }
     /// Whether this rule lets `actor` decide by name alone (ignoring directory groups).
     /// They still need the Approver role in the request's project.
@@ -101,8 +112,9 @@ impl Rule {
             if s.is_empty() || s.len() > 2048 {
                 return false;
             }
-            if let Some(g) = group_name(s) {
-                return valid_group_id(g);
+            if let Some(key) = group_of(s) {
+                return group_parts(key)
+                    .is_some_and(|(issuer, id)| !issuer.is_empty() && valid_group_id(&id));
             }
             true
         };
@@ -301,10 +313,20 @@ mod tests {
     }
     #[test]
     fn group_rules_validate_and_require_role_membership_and_independence() {
-        assert_eq!(group_entry("sec-approvers"), "group:sec-approvers");
-        assert_eq!(group_name("group:sec-approvers"), Some("sec-approvers"));
-        assert_eq!(group_name("role:approver"), None);
-        assert_eq!(group_name("alice"), None);
+        const HERE: &str = "https://idp.test";
+        let group_entry = |id: &str| super::group_entry(HERE, id);
+        let sec = group_key(HERE, "sec-approvers");
+        let other = group_key(HERE, "other");
+        assert_eq!(sec, r#"["https://idp.test","sec-approvers"]"#);
+        assert_eq!(group_entry("sec-approvers"), format!("group:{sec}"));
+        assert_eq!(group_of(&group_entry("sec-approvers")), Some(&*sec));
+        assert_eq!(group_of("role:approver"), None);
+        assert_eq!(group_of("alice"), None);
+        // Whatever is in a name, it comes back as it was.
+        for name in ["CN=Reviewers,OU=Groups,DC=corp", r#"a "b" \c"#, "caf\u{e9}"] {
+            let parts = group_parts(&group_key(HERE, name)).unwrap();
+            assert_eq!(parts, (HERE.to_string(), name.to_string()));
+        }
 
         let rule = |approvers: Vec<String>, required| Rule {
             approvers,
@@ -321,22 +343,24 @@ mod tests {
         for bad in [
             "group:".to_string(),
             "group: ".into(),
-            "group: leading".into(),
-            "group:trailing ".into(),
-            "group:bad\nline".into(),
-            "group:bad\0null".into(),
-            "group:hide\u{200b}me".into(),
-            "group:bidi\u{202e}id".into(),
-            format!("group:{}", "x".repeat(MAX_GROUP_CHARS + 1)),
+            "group:sec-approvers".into(),
+            group_entry(""),
+            group_entry(" leading"),
+            group_entry("trailing "),
+            group_entry("bad\nline"),
+            group_entry("bad\0null"),
+            group_entry("hide\u{200b}me"),
+            group_entry("bidi\u{202e}id"),
+            group_entry(&"x".repeat(MAX_GROUP_CHARS + 1)),
+            super::group_entry("", "sec-approvers"),
+            // It means the same, and would never equal what's kept for a person.
+            r#"group:["https://idp.test", "sec-approvers"]"#.into(),
+            r#"group:["https://idp.test","sec-approvers","more"]"#.into(),
         ] {
             assert!(!rule(vec![bad.clone()], 1).valid(), "{bad:?}");
         }
-        assert!(rule(vec![format!("group:{}", "x".repeat(MAX_GROUP_CHARS))], 1).valid());
-        assert!(rule(
-            vec![format!("group:{}", "\u{e9}".repeat(MAX_GROUP_CHARS))],
-            1
-        )
-        .valid());
+        assert!(rule(vec![group_entry(&"x".repeat(MAX_GROUP_CHARS))], 1).valid());
+        assert!(rule(vec![group_entry(&"\u{e9}".repeat(MAX_GROUP_CHARS))], 1).valid());
         // Duplicate groups rejected; >32 groups rejected.
         assert!(!rule(vec![group_entry("a"), group_entry("a")], 1).valid());
         let thirty_three: Vec<String> = (0..33).map(|i| group_entry(&format!("g{i}"))).collect();
@@ -344,7 +368,7 @@ mod tests {
 
         let r = rule(vec![group_entry("sec-approvers")], 2);
         assert!(r.has_groups());
-        assert_eq!(r.groups().collect::<Vec<_>>(), ["sec-approvers"]);
+        assert_eq!(r.groups().collect::<Vec<_>>(), [&*sec]);
         assert!(r.named_people().next().is_none());
 
         let payroll = Uuid::from_u128(1);
@@ -352,26 +376,26 @@ mod tests {
         let mut approval = Approval::new(r, "req".into(), 100).unwrap();
         assert_eq!(
             approval.remaining().collect::<Vec<_>>(),
-            ["group:sec-approvers"]
+            [&group_entry("sec-approvers")]
         );
 
-        let member_a = pg("a", vec![Role::Approver], &["sec-approvers"]);
-        let member_b = pg("b", vec![Role::Approver], &["sec-approvers", "other"]);
-        let outsider = pg("c", vec![Role::Approver], &["other"]);
-        let submitter_in_group = pg("d", vec![Role::Submitter], &["sec-approvers"]);
-        let custodian_in_group = pg(
-            "e",
-            vec![Role::Approver, Role::KeyCustodian],
-            &["sec-approvers"],
-        );
-        let requester_in_group = pg("req", vec![Role::Approver], &["sec-approvers"]);
-        let mut wrong_project = pg("f", vec![], &["sec-approvers"]);
+        let member_a = pg("a", vec![Role::Approver], &[&sec]);
+        let member_b = pg("b", vec![Role::Approver], &[&sec, &other]);
+        let outsider = pg("c", vec![Role::Approver], &[&other]);
+        let submitter_in_group = pg("d", vec![Role::Submitter], &[&sec]);
+        let custodian_in_group = pg("e", vec![Role::Approver, Role::KeyCustodian], &[&sec]);
+        // The same name, from the organisation's other sign-in service.
+        let elsewhere = group_key("https://other.test", "sec-approvers");
+        let namesake = pg("g", vec![Role::Approver], &[&elsewhere]);
+        let requester_in_group = pg("req", vec![Role::Approver], &[&sec]);
+        let mut wrong_project = pg("f", vec![], &[&sec]);
         wrong_project
             .in_projects
             .insert(finance, vec![Role::Approver]);
 
         for refused in [
             &outsider,
+            &namesake,
             &submitter_in_group,
             &custodian_in_group,
             &requester_in_group,

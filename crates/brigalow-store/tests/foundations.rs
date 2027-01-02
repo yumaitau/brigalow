@@ -2171,12 +2171,12 @@ async fn at_team_07_the_database_keeps_people_to_their_own_projects() {
         left.iter().map(|r| r.from_group).collect::<Vec<_>>(),
         [true]
     );
-    let who = all.approvers().await.unwrap();
+    let who = all.approvers(&[]).await.unwrap();
     assert!(who.of(projects[0]).next().is_none());
     give("priya", vec![(Role::Approver, projects[0])])
         .await
         .unwrap();
-    let who = all.approvers().await.unwrap();
+    let who = all.approvers(&[]).await.unwrap();
     assert_eq!(who.of(projects[0]).collect::<Vec<_>>(), ["kim"]);
     assert!(who.of(projects[1]).next().is_none());
     let users = all.users().await.unwrap();
@@ -2570,7 +2570,7 @@ async fn at_team_16_somebody_in_two_teams_has_a_place_in_each() {
     let store = Store::connect(app).await.unwrap();
     let able = store
         .whole(org, brigalow_store::Why::Tests)
-        .approvers()
+        .approvers(&[])
         .await
         .unwrap();
     assert_eq!(able.of(small).collect::<Vec<_>>(), ["ana"]);
@@ -2579,16 +2579,461 @@ async fn at_team_16_somebody_in_two_teams_has_a_place_in_each() {
     admin.close().await;
 }
 
+const IDP: &str = "https://idp.test";
+/// A group of the organisation's sign-in service, as it's kept for a person and as a policy names it.
+fn key(id: &str) -> String {
+    brigalow_core::approvals::group_key(IDP, id)
+}
+fn entry(id: &str) -> String {
+    brigalow_core::approvals::group_entry(IDP, id)
+}
+/// A policy for uploads, with a key of its own.
+async fn group_policy(
+    tenant: &brigalow_store::Whole,
+    project: Uuid,
+    name: &str,
+    approvers: Vec<String>,
+    required: u16,
+) -> Uuid {
+    let policy = new_policy(tenant, project, name, approvers, required).await;
+    tenant.create_policy("admin", &policy, true).await.unwrap();
+    policy.id
+}
+async fn new_policy(
+    tenant: &brigalow_store::Whole,
+    project: Uuid,
+    name: &str,
+    approvers: Vec<String>,
+    required: u16,
+) -> brigalow_core::policy::Policy {
+    use brigalow_core::{
+        keys::{Algorithm, Key, KeyRecord, KeyState},
+        Purpose,
+    };
+    let key = KeyRecord {
+        key: Key {
+            id: Uuid::new_v4(),
+            algorithm: Algorithm::Rsa3072,
+            purpose: Purpose::Intake,
+        },
+        project,
+        backend: "store-test".into(),
+        state: KeyState::Active,
+        offline: false,
+        trust: brigalow_core::TrustTier::Lab,
+        anchor: None,
+        public_key: vec![0x30; 65],
+        chain: vec![],
+        profile_ekus: vec![],
+        revision: 0,
+    };
+    tenant.insert_key("custodian", &key, true).await.unwrap();
+    brigalow_core::policy::Policy {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        project,
+        key: key.key.id,
+        purpose: Purpose::Intake,
+        claims: Default::default(),
+        algorithms: vec![Algorithm::Rsa3072],
+        timestamp: brigalow_core::policy::Timestamp::Disabled,
+        approval: Some(brigalow_core::approvals::Rule {
+            approvers,
+            required,
+            ttl_seconds: 3600,
+        }),
+        gates: vec![],
+        attestation: false,
+        attestation_key: None,
+        digest: Default::default(),
+    }
+}
+/// Somebody with the Approver role everywhere, as their session has them.
+fn approver(org: Uuid, actor: &str, groups: &[&str]) -> brigalow_core::rbac::Principal {
+    brigalow_core::rbac::Principal {
+        org_id: org,
+        actor: actor.into(),
+        credential_owner: None,
+        roles: vec![brigalow_core::rbac::Role::Approver],
+        scope: None,
+        human: true,
+        claims: Default::default(),
+        in_projects: Default::default(),
+        groups: groups.iter().map(|g| key(g)).collect(),
+    }
+}
+/// A request that waits for approval under this policy.
+async fn asks(tenant: &brigalow_store::Whole, org: Uuid, project: Uuid, policy: Uuid) -> Uuid {
+    let sender = brigalow_core::rbac::Principal {
+        roles: vec![brigalow_core::rbac::Role::Submitter],
+        ..approver(org, "sub", &[])
+    };
+    let id = Uuid::new_v4();
+    let submission = brigalow_core::policy::Submission {
+        request_id: id,
+        policy,
+        digest_alg: Default::default(),
+        digest: vec![1; 32],
+        artifact_name: "Test.ps1".into(),
+        format: brigalow_core::policy::Format::Raw,
+        metadata: Default::default(),
+    };
+    let asked = tenant.prepare_sign(&sender, project, submission, true);
+    asked.await.unwrap();
+    id
+}
+/// They sign in now, with the Approver role everywhere.
+async fn arrives(
+    tenant: &brigalow_store::Whole,
+    actor: &str,
+    groups: &[String],
+) -> brigalow_store::people::Remembered {
+    let roles = [brigalow_core::rbac::Role::Approver];
+    let now = i64::from(i32::MAX);
+    let signed_in =
+        tenant.remember_sign_in(actor, actor, true, None, (&roles, &[]), groups, false, now);
+    signed_in.await.unwrap()
+}
+/// A database with one organisation and one project, for the tests about groups.
+async fn with_a_project() -> (PgPool, Store, brigalow_store::Whole, Uuid, Uuid) {
+    let login = options("postgres", "BRIGALOW_TEST_ADMIN_PASSWORD_FILE");
+    let admin = PgPool::connect_with(login).await.unwrap();
+    MIGRATOR.run(&admin).await.unwrap();
+    website_login(&admin).await;
+    let (org, project) = (Uuid::new_v4(), Uuid::new_v4());
+    run(&admin, format!("INSERT INTO brigalow.organisations VALUES ('{org}','Groups'); INSERT INTO brigalow.projects VALUES ('{org}','{project}','Payroll');")).await;
+    let app = options("brigalow_runtime", "BRIGALOW_TEST_APP_PASSWORD_FILE");
+    let store = Store::connect(app).await.unwrap();
+    let tenant = store.whole(org, brigalow_store::Why::Tests);
+    (admin, store, tenant, org, project)
+}
+/// What's really in the table, whatever Brigalow would say.
+async fn kept(admin: &PgPool, org: Uuid, actor: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT groups FROM brigalow.people WHERE org_id=$1 AND actor=$2")
+        .bind(org)
+        .bind(actor)
+        .fetch_one(admin)
+        .await
+        .unwrap()
+}
+
+/// AT-APR-09: Brigalow only keeps the groups that a policy names, and none for somebody who's blocked.
+#[tokio::test]
+async fn at_apr_09_only_groups_that_a_policy_names_are_kept() {
+    let _guard = DB_SERIAL.lock().await;
+    let (admin, store, tenant, org, project) = with_a_project().await;
+    let theirs = ["reviewers", "waiting", "private"].map(key);
+    // No policy names one yet, as after an upgrade.
+    arrives(&tenant, "ann", &theirs).await;
+    assert!(kept(&admin, org, "ann").await.is_empty());
+    group_policy(&tenant, project, "review", vec![entry("reviewers")], 1).await;
+    // Nobody knows that she's in it until she signs in again.
+    assert!(kept(&admin, org, "ann").await.is_empty());
+    let proposed = new_policy(&tenant, project, "later", vec![entry("waiting")], 1).await;
+    let proposal = tenant.propose_policy("priya", &proposed, true);
+    proposal.await.unwrap();
+    let remembered = arrives(&tenant, "ann", &theirs).await;
+    assert!(!remembered.too_many_groups);
+    assert_eq!(
+        kept(&admin, org, "ann").await,
+        ["reviewers", "waiting"].map(key)
+    );
+    // The proposal goes, and so does what was only kept for it.
+    tenant.remove_proposal("priya", proposed.id).await.unwrap();
+    assert_eq!(kept(&admin, org, "ann").await, [key("reviewers")]);
+
+    // 250 groups are fine. What counts is how many of them policies name.
+    let mut many: Vec<String> = (0..249).map(|n| key(&format!("g-{n:03}"))).collect();
+    many.push(key("reviewers"));
+    assert!(!arrives(&tenant, "ann", &many).await.too_many_groups);
+    assert_eq!(kept(&admin, org, "ann").await, [key("reviewers")]);
+    for (n, some) in many[..201].chunks(32).enumerate() {
+        let some = some.iter().map(|k| format!("group:{k}")).collect();
+        group_policy(&tenant, project, &format!("many-{n}"), some, 1).await;
+    }
+    let remembered = arrives(&tenant, "ann", &many).await;
+    assert!(remembered.too_many_groups && kept(&admin, org, "ann").await.is_empty());
+    assert_eq!(remembered.roles, [brigalow_core::rbac::Role::Approver]);
+
+    // Blocked, they have none, also if they try to sign in after that.
+    arrives(&tenant, "ann", &theirs).await;
+    assert_eq!(kept(&admin, org, "ann").await, [key("reviewers")]);
+    let access = |blocked| brigalow_store::access::Access {
+        blocked,
+        ..Default::default()
+    };
+    let (blocked, back) = (access(true), access(false));
+    let block = tenant.set_access("priya", "ann", &blocked);
+    block.await.unwrap();
+    assert!(kept(&admin, org, "ann").await.is_empty());
+    arrives(&tenant, "ann", &theirs).await;
+    assert!(kept(&admin, org, "ann").await.is_empty());
+    let unblock = tenant.set_access("priya", "ann", &back);
+    unblock.await.unwrap();
+    arrives(&tenant, "ann", &theirs).await;
+    assert_eq!(kept(&admin, org, "ann").await, [key("reviewers")]);
+    store.close().await;
+    admin.close().await;
+}
+
+/// AT-APR-09: an approval from a group lasts 12 hours after the last sign-in, like any other, and a file that waited for a service
+/// goes back to the reviewers once too few are left in the group. A group of another service with the same name never counts.
+#[tokio::test]
+async fn at_apr_09_a_group_is_looked_at_again_before_a_file_is_signed() {
+    use brigalow_core::{approvals::Decision::Approve, policy::RequestState};
+    let _guard = DB_SERIAL.lock().await;
+    let (admin, store, tenant, org, project) = with_a_project().await;
+    let policy = group_policy(&tenant, project, "pair", vec![entry("reviewers")], 2).await;
+    let group = [key("reviewers")];
+    let namesake = [brigalow_core::approvals::group_key(
+        "https://other.test",
+        "reviewers",
+    )];
+    let [ann, bob] = ["ann", "bob"].map(|who| approver(org, who, &["reviewers"]));
+    let seen = |hours: i32| {
+        sqlx::query("UPDATE brigalow.people SET seen_at=clock_timestamp()-make_interval(hours=>$2) WHERE org_id=$1 AND actor='ann'")
+            .bind(org)
+            .bind(hours)
+            .execute(&admin)
+    };
+    let why = |id: Uuid| {
+        sqlx::query_scalar::<_, String>("SELECT entry->'details'->>'reason' FROM brigalow.audit_entries WHERE org_id=$1 AND entry->>'action'='approval.lapsed' AND entry->>'subject'=$2")
+            .bind(org)
+            .bind(id.to_string())
+            .fetch_all(&admin)
+    };
+    for (hours, state, reasons) in [
+        (11, RequestState::Signing, vec![]),
+        (13, RequestState::AwaitingApproval, vec!["not_confirmed"]),
+    ] {
+        arrives(&tenant, "ann", &group).await;
+        arrives(&tenant, "bob", &group).await;
+        let id = asks(&tenant, org, project, policy).await;
+        tenant.decide(&ann, id, Approve, None, true).await.unwrap();
+        seen(hours).await.unwrap();
+        let last = tenant.decide(&bob, id, Approve, None, true).await.unwrap();
+        assert_eq!(last.state, state, "{hours}");
+        assert_eq!(why(id).await.unwrap(), reasons);
+    }
+    // Both approved it, and then it waited for a service.
+    for (now, hours, left) in [
+        (&group[..], 0, None),
+        (&group[..], 13, Some("not_confirmed")),
+        (&[][..], 0, Some("left_group")),
+        (&namesake[..], 0, Some("left_group")),
+    ] {
+        arrives(&tenant, "ann", &group).await;
+        arrives(&tenant, "bob", &group).await;
+        let id = asks(&tenant, org, project, policy).await;
+        for who in [&ann, &bob] {
+            tenant.decide(who, id, Approve, None, true).await.unwrap();
+        }
+        let mark = Uuid::new_v4();
+        sqlx::query("UPDATE brigalow.sign_requests SET dispatched=true, claim=$3 WHERE org_id=$1 AND id=$2 AND state='signing'")
+            .bind(org)
+            .bind(id)
+            .bind(mark)
+            .execute(&admin)
+            .await
+            .unwrap();
+        arrives(&tenant, "ann", now).await;
+        seen(hours).await.unwrap();
+        // Just before it's signed, only the time is left out.
+        let gone = |who: &str| {
+            (
+                who.to_string(),
+                true,
+                who == "ann" && left == Some("left_group"),
+            )
+        };
+        let mut facts = tenant.fixed_facts(id).await.unwrap().unwrap().1;
+        facts.sort();
+        assert_eq!(facts, [gone("ann"), gone("bob")]);
+        let again = tenant.ask_again(id, mark).await.unwrap();
+        assert_eq!(again.is_some(), left.is_some(), "{left:?}");
+        assert_eq!(why(id).await.unwrap(), Vec::from_iter(left));
+        if let Some(request) = again {
+            assert_eq!(request.state, RequestState::AwaitingApproval);
+            let counted = request.approval.unwrap().decisions;
+            assert_eq!(counted.keys().collect::<Vec<_>>(), ["bob"]);
+        }
+    }
+    store.close().await;
+    admin.close().await;
+}
+
+/// AT-APR-09: the list of who can approve stops at a hundred, and looks for a group's people before that.
+#[tokio::test]
+async fn at_apr_09_a_groups_people_are_found_behind_a_hundred_others() {
+    let _guard = DB_SERIAL.lock().await;
+    let (admin, store, tenant, org, project) = with_a_project().await;
+    let named = entry("reviewers");
+    group_policy(&tenant, project, "review", vec![named.clone()], 1).await;
+    arrives(&tenant, "ann", &[key("reviewers")]).await;
+    // Once for everything, and once in a project.
+    run(&admin, format!(
+        "UPDATE brigalow.people SET seen_at=now()-interval '1 day' WHERE org_id='{org}';
+         INSERT INTO brigalow.people (org_id,actor,name,seen_at,groups) VALUES ('{org}','pat','Pat',now()-interval '1 day',ARRAY['{}']);
+         INSERT INTO brigalow.people (org_id,actor,name,seen_at,group_roles)
+             SELECT '{org}', 'w'||n, 'Wide '||n, now(), '{{approver}}' FROM generate_series(1,120) n;
+         INSERT INTO brigalow.people (org_id,actor,name,seen_at) SELECT '{org}', 'p'||n, 'Person '||n, now() FROM generate_series(1,120) n;
+         INSERT INTO brigalow.project_roles (org_id,actor,role,project_id,source,given_by)
+             SELECT '{org}', who, 'approver', '{project}', 'given', 'x' FROM (SELECT 'p'||n FROM generate_series(1,120) n UNION ALL SELECT 'pat') a(who);",
+        key("reviewers"),
+    )).await;
+    let rule = |approvers| brigalow_core::approvals::Rule {
+        approvers,
+        required: 1,
+        ttl_seconds: 60,
+    };
+    let able = tenant.approvers(&[key("reviewers")]).await.unwrap();
+    let by_group = rule(vec![named]);
+    let mut found: Vec<_> = able.of_for(project, &by_group).collect();
+    found.sort();
+    assert_eq!(found, ["ann", "pat"]);
+    // Without one, the list is what it was.
+    let able = tenant.approvers(&[]).await.unwrap();
+    assert_eq!(able.of(project).count(), 200);
+    assert!(!able.everybody().any(|a| ["ann", "pat"].contains(&&**a)));
+    store.close().await;
+    admin.close().await;
+}
+
+/// AT-APR-09: a request that waited before migration 44 is decided by the same people as before, and what 1.122 asks the database
+/// still works afterwards, while both versions run.
+#[tokio::test]
+async fn at_apr_09_an_upgrade_changes_nothing_without_a_group() {
+    use brigalow_core::{approvals::Decision::Approve, policy::RequestState};
+    // 1.122's own statements, as they are in its source.
+    const SIGNS_IN: &str = "INSERT INTO brigalow.people (org_id,actor,name,login,group_roles,groups_left_out,seen_at)
+             VALUES ($1,$2,$3,$4,$5,$6,least(clock_timestamp(),to_timestamp($7::double precision)))
+             ON CONFLICT (org_id,actor) DO UPDATE SET
+                 name=CASE WHEN $8 OR people.name=people.login THEN excluded.name ELSE people.name END,
+                 login=coalesce(excluded.login,people.login),
+                 group_roles=excluded.group_roles, groups_left_out=excluded.groups_left_out, seen_at=excluded.seen_at
+             WHERE people.seen_at <= excluded.seen_at";
+    const STANDING: &str = "CASE WHEN coalesce(x.blocked,false) THEN 'blocked'
+              WHEN NOT 'approver'=ANY(coalesce(p.group_roles,'{}')||coalesce(x.roles,'{}'))
+               AND NOT EXISTS (SELECT 1 FROM brigalow.project_roles j WHERE j.org_id=p.org_id AND j.actor=p.actor
+                   AND j.role='approver' AND j.project_id=$4) THEN 'no_role' END";
+    let lapsed = format!("SELECT actor, why FROM (SELECT a.actor, coalesce({STANDING}, CASE WHEN coalesce(p.seen_at,'-infinity') < clock_timestamp() - make_interval(hours=>$3) THEN 'not_confirmed' END) AS why FROM unnest($2::text[]) a(actor)
+               LEFT JOIN brigalow.people p ON p.org_id=$1 AND p.actor=a.actor
+               LEFT JOIN brigalow.access x ON x.org_id=$1 AND x.actor=a.actor) s
+             WHERE why IS NOT NULL ORDER BY actor");
+    let _guard = DB_SERIAL.lock().await;
+    let db = Before::new().await;
+    Before::steps(44).run(&db.old).await.unwrap();
+    let (org, project) = (Uuid::new_v4(), Uuid::new_v4());
+    run(&db.old, format!("INSERT INTO brigalow.organisations VALUES ('{org}','Old'); INSERT INTO brigalow.projects VALUES ('{org}','{project}','Payroll');")).await;
+    let login = options("brigalow_runtime", "BRIGALOW_TEST_APP_PASSWORD_FILE");
+    let store = Store::connect(login.database(&db.name)).await.unwrap();
+    let tenant = store.whole(org, brigalow_store::Why::Tests);
+    let anyone = group_policy(&tenant, project, "anyone", vec!["role:approver".into()], 2).await;
+    let named = group_policy(
+        &tenant,
+        project,
+        "named",
+        ["ann", "bob"].map(String::from).into(),
+        2,
+    )
+    .await;
+    let waiting = [
+        asks(&tenant, org, project, anyone).await,
+        asks(&tenant, org, project, named).await,
+    ];
+    // Back to what 1.122 has. Nothing in a policy or a request is different, so only the column goes.
+    run(&db.old, "ALTER TABLE brigalow.people DROP COLUMN groups; DELETE FROM _sqlx_migrations WHERE version=44;".into()).await;
+    let server = db.server().await;
+    let signs_in = |who: &'static str, role: &'static str| {
+        let server = server.clone();
+        async move {
+            let mut tx = server.begin().await.unwrap();
+            as_server(&mut tx, org).await;
+            sqlx::query(SIGNS_IN)
+                .bind(org)
+                .bind(who)
+                .bind(who)
+                .bind(None::<String>)
+                .bind([role].map(String::from).to_vec())
+                .bind(false)
+                .bind(i64::from(i32::MAX))
+                .bind(true)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+    };
+    for who in ["ann", "bob", "cat"] {
+        signs_in(who, "approver").await;
+    }
+    Before::steps(44).run(&db.old).await.unwrap();
+
+    let decides = |who: &str, id| {
+        let (tenant, who) = (&tenant, approver(org, who, &[]));
+        async move { tenant.decide(&who, id, Approve, None, true).await }
+    };
+    for id in waiting {
+        let first = decides("ann", id).await.unwrap();
+        assert_eq!(first.state, RequestState::AwaitingApproval);
+    }
+    // Cat isn't named by the second one, and that's still what decides.
+    assert!(matches!(
+        decides("cat", waiting[1]).await,
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(
+        decides("cat", waiting[0]).await.unwrap().state,
+        RequestState::Signing
+    );
+    assert_eq!(
+        decides("bob", waiting[1]).await.unwrap().state,
+        RequestState::Signing
+    );
+    let facts = tenant.fixed_facts(waiting[1]).await.unwrap().unwrap().1;
+    assert!(
+        facts.iter().all(|(_, yes, gone)| *yes && !gone),
+        "{facts:?}"
+    );
+
+    // A server that hasn't been upgraded yet lets people in, and looks at who approved.
+    signs_in("ann", "submitter").await;
+    signs_in("new", "approver").await;
+    let mut tx = server.begin().await.unwrap();
+    as_server(&mut tx, org).await;
+    let all: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(lapsed))
+        .bind(org)
+        .bind(["ann", "bob", "new"].map(String::from).to_vec())
+        .bind(12)
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(all, [("ann".to_string(), "no_role".to_string())]);
+    tx.commit().await.unwrap();
+    assert!(kept(&db.old, org, "new").await.is_empty());
+    server.close().await;
+    store.close().await;
+    db.close().await;
+}
+/// What the server says before it asks the database anything.
+async fn as_server(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) {
+    sqlx::query("SELECT set_config('brigalow.org_id',$1,true), set_config('brigalow.reach','all',true), set_config('brigalow.projects','',true), set_config('brigalow.person','',true), set_config('brigalow.requests','all',true)")
+        .bind(org.to_string())
+        .execute(&mut **tx)
+        .await
+        .unwrap();
+}
+
 /// AT-APR-09 (store): migration 0044 grants under `brigalow_app`, tenant RLS on `people.groups`,
 /// stale-`confirmed` timestamp preservation, `Approvers::of_for`, and `lapsed` with `left_group`.
 #[tokio::test]
 async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
     use brigalow_core::{
-        approvals::{group_entry, Decision, Rule},
-        keys::{Algorithm, DigestAlgorithm, Key, KeyRecord, KeyState},
-        policy::{Format, Policy, RequestState, Submission, Timestamp},
+        approvals::{Decision, Rule},
+        keys::DigestAlgorithm,
+        policy::{Format, RequestState, Submission},
         rbac::{Principal, Role},
-        Purpose, TrustTier,
     };
 
     let _guard = DB_SERIAL.lock().await;
@@ -2598,7 +3043,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
     website_login(&admin).await;
 
     let (org_a, org_b) = (Uuid::new_v4(), Uuid::new_v4());
-    let (proj_a1, proj_a2) = (Uuid::new_v4(), Uuid::new_v4());
+    let (proj_a1, proj_a2, proj_b) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     run(
         &admin,
         format!(
@@ -2613,6 +3058,18 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
     let ta = store.whole(org_a, brigalow_store::Why::Tests);
     let tb = store.whole(org_b, brigalow_store::Why::Tests);
 
+    // Only groups that a policy names are kept.
+    run(
+        &admin,
+        format!("INSERT INTO brigalow.projects VALUES ('{org_b}','{proj_b}','Payroll');"),
+    )
+    .await;
+    let all = ["sec-a", "shared", "stale-group", "other"]
+        .map(entry)
+        .to_vec();
+    group_policy(&ta, proj_a1, "names-all", all, 1).await;
+    group_policy(&tb, proj_b, "names-b", vec![entry("sec-b")], 1).await;
+
     let t_new = ta.clock().await.unwrap() - 60;
     let t_old = t_new - 3600;
 
@@ -2623,7 +3080,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
         true,
         Some("alice@a.test"),
         (&[], &[(Role::Approver, proj_a1)]),
-        &["sec-a".into(), "shared".into()],
+        &[key("sec-a"), key("shared")],
         false,
         t_new,
     )
@@ -2631,7 +3088,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
     .unwrap();
     assert_eq!(
         ta.person_groups("alice").await.unwrap(),
-        vec!["sec-a", "shared"]
+        [key("sec-a"), key("shared")]
     );
 
     // Tenant RLS: org B cannot see org A's `people.groups` for the same actor name.
@@ -2642,16 +3099,16 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
         true,
         Some("alice@b.test"),
         (&[Role::Approver], &[]),
-        &["sec-b".into()],
+        &[key("sec-b")],
         false,
         t_new,
     )
     .await
     .unwrap();
-    assert_eq!(tb.person_groups("alice").await.unwrap(), vec!["sec-b"]);
+    assert_eq!(tb.person_groups("alice").await.unwrap(), [key("sec-b")]);
     assert_eq!(
         ta.person_groups("alice").await.unwrap(),
-        vec!["sec-a", "shared"]
+        [key("sec-a"), key("shared")]
     );
 
     // Stale `confirmed` timestamp must preserve newer `people.groups` and `groups_left_out`.
@@ -2661,7 +3118,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
         true,
         Some("alice@a.test"),
         (&[], &[(Role::Approver, proj_a1)]),
-        &["stale-group".into()],
+        &[key("stale-group")],
         true,
         t_old,
     )
@@ -2669,7 +3126,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
     .unwrap();
     assert_eq!(
         ta.person_groups("alice").await.unwrap(),
-        vec!["sec-a", "shared"]
+        [key("sec-a"), key("shared")]
     );
 
     // `groups_left_out = true` with a newer timestamp clears `person_groups` (fail closed).
@@ -2680,7 +3137,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
         true,
         Some("alice@a.test"),
         (&[], &[(Role::Approver, proj_a1)]),
-        &["sec-a".into()],
+        &[key("sec-a")],
         true,
         t_newer,
     )
@@ -2702,7 +3159,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
             true,
             Some(&format!("{actor}@a.test")),
             (&[], &[(Role::Approver, proj)]),
-            &[grp.into()],
+            &[key(grp)],
             false,
             t_now,
         )
@@ -2712,11 +3169,11 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
 
     // `Approvers::of_for` filters by BOTH project role AND group membership.
     let rule = Rule {
-        approvers: vec![group_entry("sec-a")],
+        approvers: vec![entry("sec-a")],
         required: 2,
         ttl_seconds: 3600,
     };
-    let approvers = ta.approvers().await.unwrap();
+    let approvers = ta.approvers(&[key("sec-a")]).await.unwrap();
     let mut matching: Vec<&str> = approvers
         .of_for(proj_a1, &rule)
         .map(String::as_str)
@@ -2725,43 +3182,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
     assert_eq!(matching, ["alice", "bob"]);
 
     // `decide` + `lapsed` with `"left_group"` when Alice leaves `sec-a` while keeping Approver role.
-    let key_id = Uuid::new_v4();
-    let key = KeyRecord {
-        key: Key {
-            id: key_id,
-            algorithm: Algorithm::Rsa3072,
-            purpose: Purpose::Intake,
-        },
-        project: proj_a1,
-        backend: "store-test".into(),
-        state: KeyState::Active,
-        offline: false,
-        trust: TrustTier::Lab,
-        anchor: None,
-        public_key: vec![0x30; 65],
-        chain: vec![],
-        profile_ekus: vec![],
-        revision: 0,
-    };
-    ta.insert_key("custodian", &key, true).await.unwrap();
-    let pol_id = Uuid::new_v4();
-    let policy = Policy {
-        id: pol_id,
-        name: "grp-store".into(),
-        project: proj_a1,
-        key: key_id,
-        purpose: Purpose::Intake,
-        claims: Default::default(),
-        algorithms: vec![Algorithm::Rsa3072],
-        timestamp: Timestamp::Disabled,
-        approval: Some(rule),
-        gates: vec![],
-        attestation: false,
-        attestation_key: None,
-        people_and_tokens: false,
-        digest: DigestAlgorithm::Sha256,
-    };
-    ta.create_policy("admin", &policy, true).await.unwrap();
+    let pol_id = group_policy(&ta, proj_a1, "grp-store", rule.approvers, 2).await;
     let req_id = Uuid::new_v4();
     let sender = Principal {
         org_id: org_a,
@@ -2794,7 +3215,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
         human: true,
         claims: Default::default(),
         in_projects: [(proj_a1, vec![Role::Approver])].into(),
-        groups: groups.iter().map(|g| (*g).into()).collect(),
+        groups: groups.iter().map(|g| key(g)).collect(),
     };
     let alice_p = mk_approver("alice", &["sec-a"]);
     let bob_p = mk_approver("bob", &["sec-a"]);
@@ -2813,7 +3234,7 @@ async fn at_apr_09_person_groups_migration_rls_and_lapsing() {
         true,
         Some("alice@a.test"),
         (&[], &[(Role::Approver, proj_a1)]),
-        &["other".into()],
+        &[key("other")],
         false,
         t_now,
     )

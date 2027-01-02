@@ -1238,7 +1238,7 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
         .or_else(|| person.login.clone())
         .unwrap_or_else(|| crate::people::short_id(&actor));
     let groups = std::mem::take(&mut person.principal.roles);
-    let groups = tenant
+    let remembered = tenant
         .remember_sign_in(
             &actor,
             &name,
@@ -1250,8 +1250,11 @@ async fn admit(state: &AppState, org: Uuid, person: &mut auth::SignedIn) -> Resu
             person.confirmed,
         )
         .await?;
+    if remembered.too_many_groups {
+        tracing::warn!(%org, actor, most = brigalow_core::approvals::MAX_GROUPS, "somebody is in more groups that policies name than Brigalow keeps, so none of them counts for approving");
+    }
     let access = tenant.access(&actor).await?;
-    person.principal.roles = brigalow_store::access::combined(&groups, &access.roles);
+    person.principal.roles = brigalow_store::access::combined(&remembered.roles, &access.roles);
     person.principal.in_projects = tenant.in_projects(&actor).await?;
     person.principal.groups = tenant.person_groups(&actor).await?;
     if access.blocked || !person.principal.has_a_role() {

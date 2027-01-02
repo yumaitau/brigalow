@@ -49,7 +49,7 @@ pub struct User {
     pub seen_at: i64,
     /// Roles their groups gave them at the last sign-in.
     pub group_roles: Vec<Role>,
-    /// Directory groups from the sign-in service (empty if `groups_left_out` is true).
+    /// The keys of their directory groups that a policy names, by their last sign-in.
     pub groups: Vec<String>,
     /// Their identity provider wouldn't list their groups then, because there were too many.
     pub groups_left_out: bool,
@@ -126,7 +126,7 @@ fn project_role((role, project, from_group, by, at): RoleRow) -> Option<ProjectR
 /// People who could approve something now, as far as Brigalow knows, whoever signed in last first.
 #[derive(Debug, Clone, Default)]
 pub struct Approvers {
-    /// Each person, the projects where they can (`None` is everywhere), and their directory groups.
+    /// Each person, the projects where they can (`None` is everywhere), and the keys of their directory groups.
     all: Vec<(String, Option<Vec<Uuid>>, Vec<String>)>,
 }
 impl Approvers {
@@ -591,6 +591,13 @@ impl Tenant {
         .execute(&mut *tx)
         .await?;
         }
+        if access.blocked {
+            sqlx::query("UPDATE brigalow.people SET groups='{}' WHERE org_id=$1 AND actor=$2 AND groups<>'{}'")
+                .bind(self.org_id)
+                .bind(actor)
+                .execute(&mut *tx)
+                .await?;
+        }
         let ended = self.end_sessions(&mut tx, actor, access.blocked).await?;
         // One entry for each kind of change, and none for a kind that didn't, or an alert would go off for nothing.
         if !same {
@@ -826,11 +833,12 @@ impl Whole {
 }
 impl Tenant {
     /// People who could approve something now, and where. Not somebody whose address belongs to someone else now, because whoever
-    /// writes to them would reach the wrong person.
-    pub async fn approvers(&self) -> Result<Approvers, Error> {
+    /// writes to them would reach the wrong person. `groups` are the keys of the directory groups that somebody asks about.
+    pub async fn approvers(&self, groups: &[String]) -> Result<Approvers, Error> {
         let mut tx = self.begin().await?;
         // A hundred for the whole organisation, and a hundred more for each project, so that no team crowds out another. Somebody
-        // in several teams has a place in each.
+        // in several teams has a place in each. Each group has a hundred places of its own there, or its members could all come after
+        // the hundred others who signed in last.
         let all = sqlx::query_as(concat!(
             "WITH able AS (
                  SELECT p.actor, p.seen_at,
@@ -839,18 +847,23 @@ impl Tenant {
                  FROM brigalow.people p LEFT JOIN brigalow.access a ON a.org_id=p.org_id AND a.actor=p.actor
                  WHERE p.org_id=$1 AND NOT coalesce(a.blocked,false) AND NOT ",
             address_moved!(),
-            "), placed AS (
-                 SELECT actor, seen_at, groups, NULL::uuid AS project, row_number() OVER (ORDER BY seen_at DESC, actor) AS place
-                 FROM able WHERE everywhere
+            "), spots AS (
+                 SELECT actor, seen_at, groups, NULL::uuid AS project FROM able WHERE everywhere
                  UNION ALL
-                 SELECT p.actor, p.seen_at, p.groups, r.project_id, row_number() OVER (PARTITION BY r.project_id ORDER BY p.seen_at DESC, p.actor)
+                 SELECT p.actor, p.seen_at, p.groups, r.project_id
                  FROM able p JOIN (SELECT DISTINCT actor, project_id FROM brigalow.project_roles WHERE org_id=$1 AND role='approver') r
                      ON r.actor=p.actor
-                 WHERE NOT p.everywhere)
-             SELECT actor, array_agg(project ORDER BY project) FILTER (WHERE project IS NOT NULL), groups FROM placed WHERE place <= 100
+                 WHERE NOT p.everywhere),
+             placed AS (
+                 SELECT s.*, row_number() OVER (PARTITION BY s.project ORDER BY s.seen_at DESC, s.actor) AS place FROM spots s
+                 UNION ALL
+                 SELECT s.*, row_number() OVER (PARTITION BY g.id, s.project ORDER BY s.seen_at DESC, s.actor)
+                 FROM spots s JOIN unnest($2::text[]) AS g(id) ON g.id=ANY(s.groups))
+             SELECT actor, array_agg(DISTINCT project ORDER BY project) FILTER (WHERE project IS NOT NULL), groups FROM placed WHERE place <= 100
              GROUP BY actor, seen_at, groups ORDER BY seen_at DESC, actor"
         ))
         .bind(self.org_id)
+        .bind(groups)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
