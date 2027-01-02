@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, suite-258]
   pull_request:
 
 permissions:
