@@ -98,6 +98,11 @@ pub async fn create_policy(
         if !services.write_groups(&mut rule.approvers) {
             return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
         }
+        // Everybody with the role could approve then, and the group would mean nothing. Whoever wrote both meant one of them. This is
+        // only asked of new policies, so that one that's there already goes on.
+        if rule.any_reviewer() && rule.has_groups() {
+            return Err(WebError(StatusCode::UNPROCESSABLE_ENTITY));
+        }
     }
     let backend = state
         .keys
@@ -815,14 +820,14 @@ async fn attestor(
     }
     Ok(record)
 }
-/// Whether the key for build records is there and on where it's kept. Asking for its public key signs nothing.
+/// Whether the key for build records is there and on where it's kept. Asking signs nothing.
 async fn answers(
     service: &crate::keys::KeyService,
     attestor: &KeyRecord,
 ) -> std::result::Result<(), Unsigned> {
     use brigalow_crypto::Error;
     let (backend, key) = (service.backend.clone(), attestor.key.clone());
-    let public = tokio::task::spawn_blocking(move || backend.public_key(&key)).await;
+    let public = tokio::task::spawn_blocking(move || backend.public_key_if_on(&key)).await;
     let public = public.map_err(|_| Error::Backend).and_then(|p| p);
     match public.map_err(Unsigned::RecordKey)? == attestor.public_key {
         true => Ok(()),

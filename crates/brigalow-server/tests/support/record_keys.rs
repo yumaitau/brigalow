@@ -12,9 +12,11 @@ use std::{
 };
 
 /// A vault where somebody can turn a key off without telling Brigalow. Like a real one, it says so when it's asked for the
-/// public key. It writes down which key made each signature.
+/// public key. As an `hsm` it goes on giving that one out, and only the private key is off. It writes down which key made each
+/// signature.
 pub(super) struct Vault {
     keys: Arc<dyn KeyBackend>,
+    hsm: std::sync::atomic::AtomicBool,
     off: Mutex<BTreeSet<Uuid>>,
     signed: Mutex<Vec<Uuid>>,
 }
@@ -22,6 +24,7 @@ impl Vault {
     pub(super) fn new(keys: Arc<dyn KeyBackend>) -> Arc<Self> {
         Arc::new(Self {
             keys,
+            hsm: Default::default(),
             off: Default::default(),
             signed: Default::default(),
         })
@@ -50,6 +53,12 @@ impl KeyBackend for Vault {
         self.keys.generate(algorithm, purpose)
     }
     fn public_key(&self, key: &Key) -> Result<Vec<u8>> {
+        if !self.hsm.load(std::sync::atomic::Ordering::SeqCst) {
+            self.check(key)?;
+        }
+        self.keys.public_key(key)
+    }
+    fn public_key_if_on(&self, key: &Key) -> Result<Vec<u8>> {
         self.check(key)?;
         self.keys.public_key(key)
     }
@@ -63,7 +72,10 @@ impl KeyBackend for Vault {
         self.keys.disable(key)
     }
     fn off_where_kept(&self) -> BTreeSet<Uuid> {
-        self.off.lock().unwrap().clone()
+        match self.hsm.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Default::default(),
+            false => self.off.lock().unwrap().clone(),
+        }
     }
     fn is_lab(&self) -> bool {
         true
@@ -199,6 +211,38 @@ async fn at_att_03_a_record_key_thats_off_costs_no_signature() {
     let page = s.page(file).await;
     assert!(page.contains("Your organisation has turned off the key for its build record."));
     assert_eq!(vault.made_by(&s.sign_key), before + 2);
+    s.close().await;
+}
+
+/// An HSM hands out the public key for as long as it's there, so that says nothing about whether the key can sign.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_att_03_a_record_key_thats_off_in_an_hsm_costs_no_signature() {
+    let (s, vault) = vault_site(true).await;
+    vault.hsm.store(true, std::sync::atomic::Ordering::SeqCst);
+    vault.turn(&s.auto_attest, false);
+    assert!(vault.public_key(&s.auto_attest.key).is_ok());
+    let before = vault.made_by(&s.sign_key);
+    let (file, now) = s.build_sends("Hardware.ps1", "Get-Date\r\n").await;
+    assert_eq!(now["status"], "awaiting_approval", "{now}");
+    for _ in 0..3 {
+        s.try_again(file).await;
+    }
+    let waits = s.request(file).await;
+    assert_eq!(waits.state, RequestState::Signing);
+    assert_eq!(
+        waits.failure.as_deref(),
+        Some("build_record_key_unavailable")
+    );
+    assert_eq!(vault.made_by(&s.sign_key), before);
+
+    vault.turn(&s.auto_attest, true);
+    s.try_again(file).await;
+    let now = settle(&s.f, &s.admin, file).await;
+    assert_eq!(
+        (&now["status"], &now["has_attestation"]),
+        (&json!("signed"), &json!(true))
+    );
+    assert_eq!(vault.made_by(&s.sign_key), before + 1);
     s.close().await;
 }
 

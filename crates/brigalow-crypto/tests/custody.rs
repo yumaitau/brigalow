@@ -218,7 +218,15 @@ fn at_key_03_and_cert_01_02_softhsm() {
     for algorithm in [Algorithm::Rsa3072, Algorithm::P256] {
         let key = backend.generate(algorithm, Purpose::Release).unwrap();
         assert_eq!(backend.protections(&key).unwrap(), (true, false));
+        let public = backend.public_key(&key).unwrap();
+        assert_eq!(backend.public_key_if_on(&key).unwrap(), public);
         backend.disable(&key).unwrap();
+        // It can still be read, which says nothing about whether the key can sign.
+        assert_eq!(backend.public_key(&key).unwrap(), public);
+        assert!(matches!(
+            backend.public_key_if_on(&key),
+            Err(brigalow_crypto::Error::Backend)
+        ));
     }
     each_hash_through_an_hsm(&backend);
     exercise(&backend, &[Algorithm::Rsa3072, Algorithm::P256]);

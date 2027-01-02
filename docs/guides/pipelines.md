@@ -438,13 +438,14 @@ fi
 
 In the browser, choose **Download build record** on the file's page (`GET /orgs/$ORG/scripts/$ID/attestation`).
 
-To check the build record independently, have an administrator, project administrator, key custodian or auditor fetch and pin the attestation key's public key (`GET /v1/orgs/$ORG/keys/<attestation_key_id>`, or from **Keys** in the browser; scoped build tokens get 404 on key routes). Then follow the OpenSSL steps in [Brigalow provenance v1](../attestation-v1.md#verifying-a-build-record). Check that the signature verifies, that `subject[0].digest.sha256` matches the SHA-256 of the downloaded signed file, and that `externalParameters` matches the repository, commit and workflow you expect.
+To check the build record independently, have an administrator, project administrator, key custodian or auditor fetch and pin the attestation key's public key (`GET /v1/orgs/$ORG/keys/<attestation_key_id>`, or from **Keys** in the browser; scoped build tokens get 404 on key routes). Then use the script in [Brigalow provenance v1](../attestation-v1.md#verifying-a-build-record). You give it the signed file, its record, the public key, and the build system, repository and commit that you expect. It says **Good** only if all of that fits. Don't check the signature alone: that says nothing about the file you have.
 
 ### Limits
 
 - **People and API tokens don't get build records.** If the policy lets them use it, Brigalow signs their files as usual, `has_attestation` is `false`, and `/attestation` returns 404.
 - **One key per policy.** You can't share one attestation key between two policies.
 - **Stopped, disabled or deleted files.** If a file is stopped, named on a threat list, or its signing key or attestation key is turned off in Brigalow, `/attestation` returns 409 and `has_attestation` becomes `false`. Once retention deletes a file, `/attestation` returns 410 Gone and `has_attestation` becomes `false`. In all of these, `GET /v1/orgs/$ORG/requests/$ID` leaves out `attestation` too.
+- **An unchanged file keeps its first record.** A later build that sends exactly the same file gets the signed copy that's there already, so the record names the earlier commit.
 - **SHA-384 and SHA-512 upload policies work.** The build record's subject is always the SHA-256 of the downloaded signed file, even when Authenticode signs with SHA-384 or SHA-512.
 
 ### When something goes wrong
@@ -464,7 +465,7 @@ To check the build record independently, have an administrator, project administ
 Existing policies keep working unchanged, and nothing gets a build record by itself. Previously signed files don't gain one either. The `GET /v1/orgs/{org}/scripts/{id}` response adds `has_attestation` (boolean), which existing clients such as `Send-ForSigning.ps1` ignore safely.
 
 - **An upload policy that already has a key for build records** still refuses people and API tokens, as 1.122 did. To let them in, make a new policy.
-- **Records that 1.122 made for uploads aren't offered for download.** They have the hash that was signed, and not the SHA-256 of the file that people download, so nobody can compare them with it. They're still in `GET /v1/orgs/{org}/requests/{id}`, as before. Send the file again for a record that can be checked.
+- **Records that 1.122 made for uploads aren't offered for download.** They have the hash that was signed, and not the SHA-256 of the file that people download, so nobody can compare them with it. They're still in `GET /v1/orgs/{org}/requests/{id}`, as before. That route leaves a record out, old or new, once the file is stopped or deleted, or one of its keys is turned off in Brigalow. For a record that can be checked, the file has to change, because an unchanged one isn't signed again. A new comment is enough.
 - **Don't make a policy that lets people and API tokens in while an old copy of Brigalow is still running** on the same database. That version can't read it, and its pages such as **Policies** and **Approvals** would stop working. To go back to 1.122, you need the copy of the database from before the upgrade (SOP 14).
 
 ### Keep the pipeline itself safe

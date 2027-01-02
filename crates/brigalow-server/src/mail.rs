@@ -548,7 +548,7 @@ fn key_off_item(id: Uuid, purpose: Purpose, project: Option<&str>, link: String)
     ));
     lines.push((
         "What to do",
-        format!("If it was a mistake, ask whoever looks after the vault to turn it on again. {then} If it was on purpose, disable the key in Brigalow too and follow SOP 8."),
+        format!("If it was a mistake, ask whoever looks after the vault to turn it on again. {then} If it was on purpose, disable the key in Brigalow too, and replace it with SOP 8. If no other project has a key, have this one turned on again first, and leave it on until SOP 8 has disconnected it: Brigalow can\u{2019}t start again while it\u{2019}s off."),
     ));
     Item {
         title: match project {

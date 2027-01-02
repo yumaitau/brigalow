@@ -287,6 +287,11 @@ async fn at_apr_09_directory_groups_as_policy_approvers() {
             )],
         ),
         ("api-dup-grp", vec![group_entry("dup"), group_entry("dup")]),
+        // Everybody with the role could approve, and the group would mean nothing.
+        (
+            "api-anyone-too",
+            vec!["role:approver".into(), group_entry("sec-approvers")],
+        ),
         ("api-33-grps", too_many_groups),
     ] {
         let bad = json!({

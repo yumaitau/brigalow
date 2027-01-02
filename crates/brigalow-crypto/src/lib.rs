@@ -61,6 +61,11 @@ pub trait KeyBackend: Send + Sync {
         &[Algorithm::Rsa3072, Algorithm::P256]
     }
     fn public_key(&self, key: &Key) -> Result<Vec<u8>>;
+    /// The same, but only if the key could sign now, as far as can be told without signing anything. It's an error that can pass if
+    /// the key is off.
+    fn public_key_if_on(&self, key: &Key) -> Result<Vec<u8>> {
+        self.public_key(key)
+    }
     fn sign_digest(&self, key: &Key, algorithm: DigestAlgorithm, digest: &[u8]) -> Result<Vec<u8>>;
     /// Message signing for PKCS#10 and other ASN.1 protocols. Ed25519 must override this.
     fn sign_message(&self, key: &Key, message: &[u8]) -> Result<Vec<u8>> {

@@ -302,6 +302,17 @@ impl KeyBackend for Hsm {
     fn public_key(&self, key: &Key) -> Result<Vec<u8>> {
         self.connection.repeat(|s| Self::public_key_in(s, key))
     }
+    /// The public key can be read for as long as it's there. Turning a key off, or taking it away, only touches the private one.
+    fn public_key_if_on(&self, key: &Key) -> Result<Vec<u8>> {
+        self.connection.repeat(|s| {
+            let object = Self::find(s, key, ObjectClass::PRIVATE_KEY)?;
+            let attributes = s.get_attributes(object, &[AttributeType::Sign])?;
+            if attributes.contains(&Attribute::Sign(false)) {
+                return Err(Error::Backend.into());
+            }
+            Self::public_key_in(s, key)
+        })
+    }
     /// The HSM is asked for a signature once. If the connection is lost after that, it may have made one that never arrived.
     /// Asking again here would hide that from the queue, which knows whether the request may be signed again: an upload keeps
     /// its one place in a release window and is signed later, and a build's request fails, so the build sends a new one that

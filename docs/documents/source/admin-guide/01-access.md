@@ -458,7 +458,7 @@ A policy can ask for people in one or more directory groups, such as a security 
 6. Set **How many must approve** and **Hours they have to decide**. Several approvals can come from one group.
 7. Choose **Create policy**, or **Propose policy** if a second administrator has to confirm it.
 8. **Ask everybody in the group to sign out and in again.** Brigalow only keeps the groups that a policy names, so it doesn't know yet who's in this one. Until they've signed in again, they don't count, get no email and can't approve.
-9. Look at **Users**. If a policy that files use has a group where nobody can approve, or fewer people than it needs, it says so at the top.
+9. Once the server's settings name the new policy for uploads, look at **Users**. If a policy that files use has a group where nobody can approve, or fewer people than it needs, it says so at the top.
 
 ![Choosing who approves. The groups that are set up already are there to tick](images/policy-groups.png){.part}
 
@@ -2065,7 +2065,7 @@ If several projects have keys and somebody turns one of them off in the vault, o
 Brigalow notices when it starts, when it next needs the key, or when `/healthz` gets to it. If your monitoring opens that address every minute, it gets to one key each time, so ten keys take about ten minutes. Once it notices, administrators and key custodians get one email naming the key and its project, with no extra setting needed. It doesn't repeat while the key stays off, even after a restart. If the key is turned back on and later off again, they get another email. If it comes back on or is disabled in Brigalow while email is down, the waiting email isn't sent. On an upgrade, any active key already off in the vault triggers the email once email is on.
 
 - **If it was a mistake,** turn it on again in the vault. You don't have to restart anything. Brigalow asks again within a minute, and signs what waits within about ten. Files that have waited for 24 hours say **Couldn't finish**, and have to be sent again.
-- **If it was on purpose,** choose **Disable key** in Brigalow too. Then the files that wait are closed, and nobody can download what it signed. Replace it with SOP 8.
+- **If it was on purpose,** choose **Disable key** in Brigalow too. Then the files that wait are closed, and nobody can download what it signed. Replace it with SOP 8. **If no other project has a key, have it turned on again in the vault first, and leave it on until step 12 of SOP 8 has disconnected it.** Brigalow can't start again while it's off.
 
 **Limits.** Brigalow only emails once it has checked the vault, so keep monitoring `/healthz` (`keys_off`) as well if a team uploads rarely. If email itself isn't working, the **Email** page says why and **Overview**, **Keys** and **Policies** still show the warning.
 

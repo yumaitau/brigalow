@@ -258,6 +258,159 @@ mod tests {
         serde_json::from_slice(&payload).unwrap()
     }
 
+    /// AT-ATT-02: what the guide tells people to run, word for word. It may only say "Good" if everything fits.
+    #[cfg(unix)]
+    #[test]
+    fn the_guides_check_of_a_build_record_never_passes_by_mistake() {
+        use sha2::{Digest, Sha256};
+        let guide = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/attestation-v1.md");
+        let guide = std::fs::read_to_string(guide).unwrap();
+        let script = guide.split("```bash\n").skip(1);
+        let script = script.map(|b| b.split("```").next().unwrap());
+        let script = script
+            .filter(|b| b.contains("# check-record.sh"))
+            .collect::<Vec<_>>();
+        assert_eq!(script.len(), 1);
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let write = |name: &str, bytes: &[u8]| std::fs::write(d.join(name), bytes).unwrap();
+        write("check-record.sh", script[0].as_bytes());
+
+        const GITHUB: &str = "https://token.actions.githubusercontent.com";
+        let commit = "1".repeat(40);
+        let backend = Software::new(true).unwrap();
+        let key = |algorithm| backend.generate(algorithm, Purpose::Attestation).unwrap();
+        let (ours, theirs) = (key(Algorithm::Rsa3072), key(Algorithm::Rsa3072));
+        write("key", &backend.public_key(&ours).unwrap());
+        let request = workload_request(
+            GITHUB,
+            &[
+                ("iss", GITHUB),
+                ("sub", "repo:example/tools:ref:refs/heads/main"),
+                ("repository", "example/tools"),
+                ("ref", "refs/heads/main"),
+                ("sha", &commit),
+                ("workflow", "Sign"),
+            ],
+            DigestAlgorithm::Sha256,
+        );
+        let record_of = |key: &Key, file: &[u8]| {
+            let hash: String = Sha256::digest(file)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            provenance_for_file(
+                &backend,
+                key,
+                &request,
+                "Get-Report.ps1",
+                &hash,
+                &"b".repeat(64),
+            )
+            .unwrap()
+        };
+        let (file, other) = (b"Get-Date\r\n".as_slice(), b"Get-Date #\r\n".as_slice());
+        write("file", file);
+        write("other", other);
+        let good = record_of(&ours, file);
+        write("record", good.to_string().as_bytes());
+
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("bash")
+                .current_dir(d)
+                .arg("check-record.sh")
+                .args(args)
+                .output()
+                .unwrap();
+            let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+            (out.status.success(), text(&out.stdout), text(&out.stderr))
+        };
+        let fits = ["file", "record", "key", GITHUB, "example/tools", &commit];
+        let (ok, said, wrong) = run(&fits);
+        assert!(ok && said.starts_with("Good: "), "{said}{wrong}");
+        assert!(said.contains("example/tools") && said.contains("refs/heads/main"));
+
+        // What the guide used to leave behind, from a check of the file that does fit.
+        let payload = STANDARD.decode(good["payload"].as_str().unwrap()).unwrap();
+        let mut signed = format!(
+            "DSSEv1 {} {PAYLOAD_TYPE} {} ",
+            PAYLOAD_TYPE.len(),
+            payload.len()
+        );
+        signed.push_str(std::str::from_utf8(&payload).unwrap());
+        let signature = STANDARD
+            .decode(good["signatures"][0]["sig"].as_str().unwrap())
+            .unwrap();
+        for (name, left) in [
+            ("pae.bin", signed.as_bytes()),
+            ("signed", signed.as_bytes()),
+            ("sig.bin", &signature),
+            ("signature", &signature),
+            ("payload", &payload),
+        ] {
+            write(name, left);
+        }
+
+        // The record says it's for the other file, and nobody has signed that.
+        let mut swapped = good.clone();
+        let for_other = record_of(&ours, other);
+        swapped["payload"] = for_other["payload"].clone();
+        let mut another_kind = good.clone();
+        another_kind["payloadType"] = "text/plain".into();
+        let mut unsigned = good.clone();
+        unsigned["signatures"] = serde_json::json!([]);
+        let whole = good.to_string();
+        for (name, bytes) in [
+            ("swapped", swapped.to_string()),
+            ("another-key", record_of(&theirs, file).to_string()),
+            ("another-kind", another_kind.to_string()),
+            ("unsigned", unsigned.to_string()),
+            ("cut-off", whole[..whole.len() / 2].to_string()),
+            ("empty", String::new()),
+            ("a-list", "[]".into()),
+        ] {
+            write(name, bytes.as_bytes());
+        }
+        let with = |at: usize, what: &'static str| {
+            let mut args = fits;
+            args[at] = what;
+            args
+        };
+        let all = [
+            with(0, "other"),
+            with(0, "missing"),
+            with(1, "swapped"),
+            with(1, "another-key"),
+            with(1, "another-kind"),
+            with(1, "unsigned"),
+            with(1, "cut-off"),
+            with(1, "empty"),
+            with(1, "a-list"),
+            with(1, "missing"),
+            with(2, "file"),
+            with(2, "missing"),
+            with(3, "https://gitlab.example"),
+            with(4, "example/other"),
+            with(5, "2222222222222222222222222222222222222222"),
+        ];
+        for args in &all {
+            let (ok, said, wrong) = run(args);
+            assert!(
+                !ok && said.is_empty() && !wrong.is_empty(),
+                "{args:?}: {said}"
+            );
+        }
+        // Both files wrong in the same way still isn't good: the other file, with its record changed to fit.
+        let mut args = with(0, "other");
+        args[1] = "swapped";
+        let (ok, said, _) = run(&args);
+        assert!(!ok && said.is_empty(), "{said}");
+        for few in [&fits[..0], &fits[..3], &fits[..5]] {
+            let (ok, said, _) = run(few);
+            assert!(!ok && said.is_empty());
+        }
+    }
+
     #[test]
     fn provenance_for_file_works_across_ci_systems_and_algorithms() {
         let backend = Software::new(true).unwrap();
